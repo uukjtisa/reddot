@@ -238,7 +238,10 @@ function paintPane() {
 // ------------------------------------------------------------ sessions
 
 const unfinishedOf = (list) => list.filter((s) => !s.attached && (s.finished ? s.rough?.length : s.unsaved || s.state === 'stopped'));
-const liveOf = (list) => list.filter((s) => s.attached && s.state === 'recording');
+// In the order they started, so they hold still: the list comes newest-
+// updated first, and three recordings updating every second kept swapping
+// places (each swap rebuilt the page).
+const liveOf = (list) => list.filter((s) => s.attached && s.state === 'recording').sort((a, b) => (a.created || 0) - (b.created || 0) || (a.id < b.id ? -1 : 1));
 
 // Rows keyed by id: a list whose ids didn't change only swaps the rows that
 // did, without their arrival animation (a refresh every 1.5 s must not

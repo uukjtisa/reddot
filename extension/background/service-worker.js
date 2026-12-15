@@ -256,6 +256,7 @@ async function summaries() {
         thumb: s.thumb || null,
         state: s.state,
         updated: s.updated,
+        created: s.created || 0,
         leftAt: s.leftAt ?? null,
         closedAt: s.closedAt || null,
         attached: attached.has(s.id) ? { tabId: attached.get(s.id).tabId } : null,
