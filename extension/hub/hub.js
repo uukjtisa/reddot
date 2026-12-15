@@ -944,6 +944,26 @@ addEventListener('resize', () => {
   if (was !== narrow()) showTab();
 });
 
+// Saves running now, shown above every tab: the dock shows a save only in
+// the tab it came from, so a save started from elsewhere (or several at
+// once) had no progress anywhere. Asked of the worker once a second.
+const JOB_DONE = /saved|done|fail|error|cancel|skipped/;
+async function paintSaving() {
+  const jobs = ((await chrome.runtime.sendMessage({ to: 'sw', op: 'jobs' }).catch(() => null)) || []).filter((j) => j.phase && !JOB_DONE.test(j.phase));
+  $('saving').hidden = !jobs.length;
+  if (!jobs.length) return;
+  $('savingList').innerHTML = jobs
+    .map((j) => {
+      const s = S.sessions.find((x) => x.id === j.sessionId);
+      const what = j.direct ? 'Direct copy' : j.kind === 'part' ? 'Part' : 'Recording';
+      const pct = Number.isFinite(j.pct) ? Math.round(Math.min(100, Math.max(0, j.pct > 1 ? j.pct : j.pct * 100))) : null;
+      return `<div class="sjob"><b>${esc(j.name || (s ? nameOf(s) : what))}</b><span>${esc(what)} · ${esc(j.phase)}${pct != null ? ` <span class="pct">${pct}%</span>` : ''}</span><div class="sbar"><i style="width:${pct ?? 0}%"></i></div></div>`;
+    })
+    .join('');
+}
+setInterval(paintSaving, 1000);
+paintSaving();
+
 chrome.runtime.onMessage.addListener((msg) => {
   if (!msg?.type) return;
   if (msg.type === 'sessions-changed' || msg.type === 'job' || msg.type === 'keep') refreshSessions();

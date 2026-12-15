@@ -184,6 +184,17 @@ button.sw.custom.on { border-color: var(--c-accent); }
   background: linear-gradient(125deg, color-mix(in srgb, var(--c-accent) 22%, var(--c-scrim)), var(--c-scrim) 55%, color-mix(in srgb, var(--c-rec) 18%, var(--c-scrim)));
 }
 
+/* Saves running now, above every tab (the dock shows them only in its own tab) */
+.saving { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised); }
+.saving h3 { margin: 0 0 8px; font-size: var(--f-s); color: var(--c-textDim); letter-spacing: .06em; text-transform: uppercase; }
+.sjob { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 6px 0; }
+.sjob + .sjob { border-top: 1px solid var(--c-line); }
+.sjob b { font-weight: var(--f-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sjob span { color: var(--c-textDim); font-size: var(--f-s); }
+.sjob .pct { font-family: var(--f-mono); color: var(--c-text); }
+.sjob .sbar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--c-missing); overflow: hidden; }
+.sjob .sbar i { display: block; height: 100%; background: var(--c-accent); transition: width .4s; }
+
 /* About: the signature card (vendor/signature-about) takes RedDot's palette */
 #about {
   --sig-surface: var(--c-surfaceRaised); --sig-raised: var(--c-surface); --sig-accent: var(--c-accent);
