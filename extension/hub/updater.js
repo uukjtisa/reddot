@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Update now (About > Version, on a computer): writes the new release into
 // the folder RedDot was loaded from, then reloads RedDot.
 //

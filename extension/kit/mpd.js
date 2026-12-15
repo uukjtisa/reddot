@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // MPEG-DASH manifest reading for the fast path: picks the best video and
 // audio representation and lists every segment URL. Handles SegmentTemplate
 // (with or without SegmentTimeline), SegmentList and single-file

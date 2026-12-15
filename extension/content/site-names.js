@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Names for videos on sites that say who posted a clip and what it is, in
 // places the generic search cannot reach (a TikTok caption sits beside the
 // player, not above it; a YouTube title is far from the player).

@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // HLS playlist reading, just enough to decide whether the fast path can take
 // a stream: is it a master or media playlist, which variant is best, is it
 // encrypted, is it live.

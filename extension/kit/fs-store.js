@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Folders picked with the browser's folder picker (File System Access), kept
 // across restarts in the extension's own IndexedDB:
 //   save:   Settings > Saving > Save to (PC)

@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // A small ZIP reader for the updater: the release's RedDot.zip, read in the
 // browser with no library. Stored and deflated entries (what every zip tool
 // writes), checked against their CRC-32. Reads the central directory, so

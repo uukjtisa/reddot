@@ -1,18 +1,17 @@
-// Screenshots of the dock on the e2e suite's test page and of the hub page
-// (computer and phone layouts) with demo data, in Playwright's Chromium with
-// RedDot loaded. For checking the look and for the README's pictures: only
-// test pages and made-up history, never a real profile or a real site.
+// Screenshots of the hub page (computer and phone layouts) with demo data, in
+// Playwright's Chromium with RedDot loaded. For checking the look and for the
+// README's pictures: made-up history only, never a real profile or a real
+// site. The pictures of RedDot in use are scripts/shoot-use.mjs.
 //
 //   node scripts/shoot-hub.mjs <out-dir>     (npm run shots: docs/screenshots)
 //
 // Prints every console error the hub logs, and exits 1 if there were any.
 
 import { chromium } from 'playwright-core';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serve } from '../tests/e2e/server.mjs';
 
 const EXT = fileURLToPath(new URL('../extension/', import.meta.url)).replace(/[\\/]$/, '');
 const CHROME = process.env.REDDOT_CHROME || join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1228', 'chrome-win64', 'chrome.exe');
@@ -68,33 +67,7 @@ try {
   await sw.evaluate((h) => chrome.storage.local.set({ history: h }), HISTORY);
   // A fresh update check (on the latest release), so About shows the version
   // row as a user sees it, without a check toast over it.
-  await sw.evaluate((v) => chrome.storage.local.set({ update: { checkedAt: Date.now(), current: v, latest: v, available: false, page: 'https://github.com/uukjtisa/reddot/releases/latest' } }), '1.2.0');
-  // The dock, recording the test clip.
-  const { server, port } = await serve();
-  try {
-    const page = await ctx.newPage();
-    page.on('pageerror', (e) => errors.push(`dock page: ${e.message}`));
-    await page.setViewportSize({ width: 1400, height: 820 });
-    await page.goto(`http://127.0.0.1:${port}/play.html?src=sync30.mp4`);
-    await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2);
-    await page.bringToFront();
-    await sw.evaluate(async () => {
-      const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      await globalThis.__reddot.toggleDock(t.id);
-    });
-    const frame = await waitFor(() => page.frames().find((f) => f.url().includes('/dock/dock.html')));
-    await page.waitForTimeout(1500);
-    const rec = await frame.locator('#actions .btn.rec').first().boundingBox();
-    if (rec) await page.mouse.click(rec.x + rec.width / 2, rec.y + rec.height / 2);
-    await page.evaluate(() => document.querySelector('video').play());
-    await page.waitForFunction(() => document.querySelector('video').currentTime >= 9, null, { timeout: 30000 });
-    await page.evaluate(() => document.querySelector('video').pause());
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: join(OUT, 'dock.png') });
-    await page.close();
-  } finally {
-    server.close();
-  }
+  await sw.evaluate((v) => chrome.storage.local.set({ update: { checkedAt: Date.now(), current: v, latest: v, available: false, page: 'https://github.com/uukjtisa/reddot/releases/latest' } }), JSON.parse(readFileSync(join(EXT, 'manifest.json'), 'utf8')).version);
   const shots = [
     ['hub-now', 'now', 1400, 900],
     ['hub-unfinished', 'unf', 1400, 900],

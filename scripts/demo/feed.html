@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>For you · example videos</title>
+<link rel="stylesheet" href="demo.css">
+<header class="top"><a class="brand"><i></i>example videos</a><div class="search">Search</div><div class="me"></div></header>
+<main class="feed">
+  <h1>For you</h1>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+  // A home feed whose previews play while the pointer is on them, as feeds do.
+  const ITEMS = [['fractal', 'Into the Mandelbrot set'], ['life', 'Game of Life'], ['rule110', 'Rule 110'], ['drift', 'Colour drift'], ['carpet', 'Sierpinski carpet'], ['seahorse', 'The other side of the set']];
+  const grid = document.getElementById('grid');
+  for (const [id, title] of ITEMS) {
+    const a = document.createElement('article');
+    a.innerHTML = `<video muted loop playsinline preload="auto" poster="/media/${id}.jpg" src="/media/${id}-preview.mp4"></video><h3>${title}</h3><div class="meta">Pattern lab · 0:30</div>`;
+    const v = a.querySelector('video');
+    a.addEventListener('mouseenter', () => v.play());
+    a.addEventListener('mouseleave', () => { v.pause(); v.currentTime = 0; });
+    grid.append(a);
+  }
+</script>

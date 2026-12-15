@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Records one <video> element onto its own timeline.
 //
 // Video: requestVideoFrameCallback hands over every presented frame with its

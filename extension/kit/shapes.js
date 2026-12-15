@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // What kind of page the dock is looking at, read from the videos it reports.
 // The dock never asks; it re-reads the page every second.
 //

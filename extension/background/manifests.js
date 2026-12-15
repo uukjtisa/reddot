@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Direct copies ("Download instantly"): the manifests (.m3u8 / .mpd) a tab
 // requests are noted per tab (with the frame that asked), then probed on
 // request. Streams that are encrypted or live cannot be copied; plain files

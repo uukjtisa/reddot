@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Where a recording can be found again. Each session keeps at most one link
 // of each kind, updated while it records, so "continue where you left off"
 // can offer every way back without the list growing:

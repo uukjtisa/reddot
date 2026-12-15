@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Media-time coverage for one recording session.
 //
 // A run is one uninterrupted stretch of captured frames, stamped with the

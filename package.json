@@ -12,7 +12,7 @@
     "e2e:bg": "node tests/e2e/background.mjs",
     "spec": "node scripts/mock-spec.mjs",
     "pack": "node scripts/pack.mjs",
-    "shots": "node scripts/shoot-hub.mjs docs/screenshots"
+    "shots": "node scripts/shoot-use.mjs docs/screenshots && node scripts/shoot-hub.mjs docs/screenshots"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0"

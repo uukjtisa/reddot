@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Tabs: keeping a recording tab alive in the background, muting it while
 // it is, sending you back to it, and "continue where you left off".
 //

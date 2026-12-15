@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Every setting the hub's Settings page shows, with its default, kept in
 // chrome.storage.local under one key. Any context (page agent, dock, hub,
 // worker, sink) reads them with getSettings() and hears changes with

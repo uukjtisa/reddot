@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // File names and session keys.
 
 const ILLEGAL = /[<>:"/\\|?*\u0000-\u001f]+/g;

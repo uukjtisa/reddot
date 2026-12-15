@@ -1,3 +1,4 @@
+/* RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md) */
 /* The hub page: Recording now, Unfinished, History, Settings (About inside).
    Every colour, size and font comes from kit/tokens.js and the Appearance
    settings (kit/theme.js) through CSS variables. The look is the approved
@@ -193,6 +194,7 @@ button.sw.custom.on { border-color: var(--c-accent); }
 #about .sig-upd-bar { height: 4px; margin: 2px 0; border-radius: 2px; background: var(--c-missing); overflow: hidden; }
 #about .sig-upd-bar i { display: block; height: 100%; width: 0; background: var(--c-accent); transition: width .25s; }
 #about .sig-upd-note b { color: var(--sig-on); font-weight: var(--f-medium); }
+#about .about-note { margin: 10px 14px 2px; text-align: center; font-size: var(--f-xs); color: var(--c-textDim); }
 .updauto { display: flex; align-items: center; gap: 10px; margin: 10px 14px 0; font-size: 10.5px; color: var(--c-textDim); cursor: pointer; }
 .updauto .tg { transform: scale(.8); }
 

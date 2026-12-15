@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Fast path: save a stream the page is already pulling, without waiting for
 // playback. Runs in the sink (an extension page), which may fetch any site
 // with the user's cookies. Encrypted and live streams never get here; the

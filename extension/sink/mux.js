@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Builds the MP4 for a recording session straight from storage.
 //
 // Runs are laid end to end in media order. Inside a run every packet keeps

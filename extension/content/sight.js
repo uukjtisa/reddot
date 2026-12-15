@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The sight: RedDot's highlight on a video in the page (replaces the v1.1
 // outline). Shown on a video while its card in the dock is hovered, when
 // hover mode catches a preview, and on a phone when a video is tapped or an

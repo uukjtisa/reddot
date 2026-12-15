@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Base64 for binary over extension messaging, which only carries JSON.
 
 export function toB64(bytes) {

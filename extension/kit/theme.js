@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The look the Appearance settings ask for, applied to a page or a shadow
 // root host: theme (dark / light / system), accent palette or own colour,
 // the highlight's colour and thickness, animations, dock size, surface and

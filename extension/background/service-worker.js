@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // RedDot service worker.
 //
 // - The toolbar icon / Alt+Shift+R injects the page agent and toggles the dock.

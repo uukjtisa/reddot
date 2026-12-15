@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // THE design tokens. The only file in the extension allowed to hold a colour,
 // a font stack or a shadow literal (scripts/check-standard.mjs enforces it).
 // Pages read them as CSS variables via applyTokens() and applyTheme(); the

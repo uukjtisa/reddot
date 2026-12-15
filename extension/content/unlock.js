@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Recording a video the page plays from another site without CORS. Such an
 // element is "tainted": the browser forbids reading its pixels, so neither a
 // canvas nor WebCodecs can take frames from it. The service worker adds the

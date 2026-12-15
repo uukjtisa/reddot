@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Network rules (declarativeNetRequest session rules) that get the extension
 // past two walls a site can put up:
 //

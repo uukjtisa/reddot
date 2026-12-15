@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // A WritableStream target for the MP4 muxer that keeps the file as Blobs.
 //
 // Chrome keeps large Blob data in browser-side storage and pages it to disk,

@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The hover tool, per frame.
 //
 // PC: hover mode (the dock's crosshair, or Alt+Shift+H) catches every preview

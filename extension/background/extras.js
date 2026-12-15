@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The worker's round-B duties, kept out of service-worker.js:
 //   - the hub page (open or focus it, from the dock, the icon's menu, options)
 //   - shortcut keys: grab the video under the pointer, hover mode

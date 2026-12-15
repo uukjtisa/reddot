@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Into the Mandelbrot set · example videos</title>
+<link rel="stylesheet" href="demo.css">
+<header class="top"><a class="brand"><i></i>example videos</a><div class="search">Search</div><div class="me"></div></header>
+<main class="watch">
+  <section class="player">
+    <video id="v" controls playsinline></video>
+    <h1>Into the Mandelbrot set</h1>
+    <div class="meta">12K views · 3 days ago</div>
+    <div class="chan"><i></i><div><b>Pattern lab</b><span class="meta">48K subscribers</span></div><button>Subscribe</button></div>
+    <div class="desc">A thirty-second dive into the seahorse valley, drawn frame by frame. No camera, no footage: every pixel is maths.</div>
+  </section>
+  <aside class="next">
+    <h2>Up next</h2>
+    <div id="next"></div>
+  </aside>
+</main>
+<script>
+  // ?hls=1 plays it as a stream (the page asks for the HLS manifest, as a
+  // stream player does, and plays the clip through Media Source); slow=1
+  // asks for it on the route that answers each segment late. Otherwise the
+  // page plays the MP4 file.
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById('v');
+  if (q.get('hls')) {
+    fetch(`/${q.get('slow') ? 'slow' : 'media'}/hls/master.m3u8`).then((r) => r.text());
+    const ms = new MediaSource();
+    v.src = URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen', async () => {
+      const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
+      const buf = await (await fetch('/media/fractal-frag.mp4')).arrayBuffer();
+      sb.addEventListener('updateend', () => ms.endOfStream(), { once: true });
+      sb.appendBuffer(buf);
+    });
+  } else {
+    v.src = '/media/fractal.mp4';
+  }
+  const NEXT = [['seahorse', 'The other side of the set', '0:30'], ['life', 'Game of Life', '0:30'], ['rule110', 'Rule 110', '0:30'], ['carpet', 'Sierpinski carpet', '0:30'], ['drift', 'Colour drift', '0:30']];
+  document.getElementById('next').innerHTML = NEXT.map(([id, t, d]) => `<a class="row"><img src="/media/${id}.jpg" alt=""><div><b>${t}</b><span>Pattern lab · ${d}</span></div></a>`).join('');
+</script>

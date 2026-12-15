@@ -34,9 +34,13 @@ function walk(dir) {
 const DOS_TIME = 0;
 const DOS_DATE = (0 << 9) | (1 << 5) | 1;
 
+// The licence and its additional terms travel with every copy (GPL-3.0
+// sections 4 and 7), beside the manifest.
+const LEGAL = ['LICENSE', 'ADDITIONAL-TERMS.md'].map((n) => ({ p: join(ROOT, n), name: `${TOP}/${n}` }));
 const files = walk(EXT)
   .map((p) => ({ p, name: `${TOP}/${relative(EXT, p).split('\\').join('/')}` }))
-  .filter((f) => !SKIP.test(f.name));
+  .filter((f) => !SKIP.test(f.name))
+  .concat(LEGAL);
 const enc = new TextEncoder();
 const locals = [];
 const central = [];

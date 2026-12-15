@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The hub page: Recording now (computer only), Unfinished, History and
 // Settings, with About (the signature card, credits, the update check) as
 // Settings' last group. Opened from the dock (grid button, Open hub, the
@@ -849,6 +850,10 @@ function renderAbout() {
     onOpen: openUrl,
     onVersion: () => checkNow(),
   });
+  const note = document.createElement('p');
+  note.className = 'about-note';
+  note.textContent = "Save only what you're allowed to. RedDot doesn't break DRM.";
+  $('about').querySelector('.sig-wrap')?.after(note);
   paintUpd();
 }
 

@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RedDot banner</title>
+<!-- The README's banner: the dock minimised to its pill, floating over a
+     playing video, at three times its size. Drawn with the extension's own
+     tokens (kit/tokens.js) and the pill's real geometry (dock/dock.css .mpill)
+     so it stays the pill. Rendered by scripts/shoot-use.mjs at 1280x400, 2x. -->
+<style>
+  html, body { margin: 0; width: 1280px; height: 400px; overflow: hidden; background: var(--c-page); font-family: var(--f-family); color: var(--c-text); }
+  .stage { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
+  .video { position: absolute; inset: 0; background: url(/media/fractal-deep.png) center 40% / cover; filter: brightness(.36) saturate(.95) blur(1.5px);
+    -webkit-mask-image: radial-gradient(ellipse 75% 95% at 50% 50%, #000 35%, transparent 100%); mask-image: radial-gradient(ellipse 75% 95% at 50% 50%, #000 35%, transparent 100%); }
+  .col { position: relative; display: grid; justify-items: center; gap: 30px; }
+  .zoom { zoom: 3; }
+  /* dock.css .mpill, as it looks recording one video */
+  .mpill { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 14px; border-radius: var(--r-pill); border: 1px solid var(--c-line);
+    background: var(--c-glass); backdrop-filter: blur(14px); box-shadow: var(--shadow-win); white-space: nowrap; }
+  .logo { position: relative; width: 10px; height: 10px; border-radius: var(--r-pill); background: var(--c-rec); box-shadow: var(--glow-rec); }
+  .logo::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--c-rec); opacity: .35; }
+  .what { font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: .04em; }
+  .time { font-family: var(--f-mono); font-size: var(--f-s); color: var(--c-textDim); }
+  .ring { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(var(--c-covered) calc(var(--p) * 1%), var(--c-missing) 0); display: grid; place-items: center; }
+  .ring::after { content: ''; width: 18px; height: 18px; border-radius: 50%; background: var(--c-surface); }
+  .icon { width: 26px; height: 26px; display: grid; place-items: center; color: var(--c-textDim); }
+  .tag { font-size: 20px; color: var(--c-text); opacity: .78; letter-spacing: .01em; text-shadow: 0 1px 10px var(--c-black), 0 0 2px var(--c-black); }
+  .tag b { color: var(--c-text); font-weight: var(--f-medium); }
+</style>
+<div class="stage">
+  <div class="video"></div>
+  <div class="col">
+    <div class="zoom">
+      <div class="mpill">
+        <span class="logo"></span><span class="what">RedDot</span><span class="time">4:12</span><span class="ring" style="--p: 68"></span>
+        <span class="icon"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9l3-3 3 3"/></svg></span>
+      </div>
+    </div>
+    <div class="tag">Records the videos a page plays, <b>on each video's own timeline</b>.</div>
+  </div>
+</div>
+<script type="module">
+  import { applyTokens } from '/kit/tokens.js';
+  applyTokens();
+  const img = new Image();
+  img.src = '/media/fractal-deep.png';
+  await img.decode();
+  document.documentElement.dataset.ready = '1';
+</script>

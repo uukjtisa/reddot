@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Recording storage: IndexedDB in the extension's own origin.
 //
 // The recording lives here, never in the page, so an ad redirect, a replaced

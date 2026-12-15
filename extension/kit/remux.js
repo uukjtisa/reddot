@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Copy already-encoded tracks into one MP4 without re-encoding. Used by the
 // fast path (HLS variants, DASH video + audio files).
 

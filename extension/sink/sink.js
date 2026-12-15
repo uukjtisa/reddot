@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The sink: an offscreen document that turns stored recordings and fast-path
 // streams into MP4 files. It makes the blob URL; the service worker hands it
 // to chrome.downloads (offscreen documents have no downloads API) and tells

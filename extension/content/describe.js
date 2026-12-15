@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // What the agent knows about each <video> on the page: where it is, how much
 // of it is on screen, a name a person recognises, the clip's own address,
 // a thumbnail and a picture fingerprint. The dock builds its cards from this.

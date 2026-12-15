@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // State shared by the service worker's modules. Memory only: the worker can
 // be stopped at any time, so whatever must outlive that (jobs, pending
 // downloads, tombstones, held tabs) lives in chrome.storage.session instead.

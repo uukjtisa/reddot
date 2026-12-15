@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // "Open by itself when a page plays a video" (Settings, Dock). Registered on
 // every page only while that setting is on. It does nothing but wait for a
 // real video (not a tiny muted loop) to start playing, then asks the worker

@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Saving. The sink builds the MP4 and hands back a blob URL; the browser
 // writes it to disk. Every save is a job whose phase is kept in
 // storage.session, so a dock that missed a message, or a worker that was

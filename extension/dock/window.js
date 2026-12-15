@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The dock's window: where it sits, how big it is, and how it moves.
 //
 // One floating window on every screen (docs/mocks/round-b.html, makeFloat).

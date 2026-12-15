@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Hosts the dock in the top frame: a closed shadow root holding an iframe of
 // dock/dock.html. Being an extension page, the dock is immune to the site's
 // CSS and scripts.

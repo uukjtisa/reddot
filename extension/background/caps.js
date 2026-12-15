@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // What this browser offers. Every Chromium browser installs the extension,
 // but not every one implements every API: a phone build may have no tab
 // capture or download manager, an older one no offscreen documents. A

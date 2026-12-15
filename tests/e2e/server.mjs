@@ -24,9 +24,15 @@ const TYPES = {
   '.ts': 'video/mp2t',
   '.m3u8': 'application/vnd.apple.mpegurl',
   '.mpd': 'application/dash+xml',
+  '.css': 'text/css',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
 };
 
-export function serve(port = 0, { cors = true, referer = null } = {}) {
+// site and media are the folders behind / and /media/ (the README's
+// screenshots serve their demo site with them); mounts maps more prefixes
+// to folders, e.g. { '/kit/': <extension/kit> }.
+export function serve(port = 0, { cors = true, referer = null, site = join(ROOT, 'site'), media = join(ROOT, 'media'), mounts = {} } = {}) {
   const hung = new Set();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -54,8 +60,10 @@ export function serve(port = 0, { cors = true, referer = null } = {}) {
       return;
     }
     const allow = cors ? { 'Access-Control-Allow-Origin': '*' } : {};
-    const file = normalize(join(ROOT, p.startsWith('/media/') ? p : join('site', p === '/' ? 'play.html' : p)));
-    if (!file.startsWith(ROOT) || !existsSync(file)) {
+    const mount = Object.keys(mounts).find((m) => p.startsWith(m));
+    const base = normalize(mount ? mounts[mount] : p.startsWith('/media/') ? media : site);
+    const file = normalize(join(base, mount ? p.slice(mount.length) : p.startsWith('/media/') ? p.slice(7) : p === '/' ? 'play.html' : p));
+    if (!file.startsWith(base) || !existsSync(file) || statSync(file).isDirectory()) {
       res.writeHead(404).end('not found');
       return;
     }

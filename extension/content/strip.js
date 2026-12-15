@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The thin coverage strip along the top edge of the recorded video, so the
 // covered / missing / stalled parts are visible on the player itself. It
 // never takes clicks and sits at the top so the site's own scrub bar stays

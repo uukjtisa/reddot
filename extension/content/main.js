@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The page agent. One copy runs in every frame of a tab once the extension
 // is activated there (or once a page with a recording in progress comes
 // back). It reports every video to the dock each second, runs one recorder

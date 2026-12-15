@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The dock: the one control surface. It lives in an extension iframe in the
 // tab's top frame, talks to the page agents with tabs.sendMessage and to the
 // service worker with runtime messages, and never holds recording data.

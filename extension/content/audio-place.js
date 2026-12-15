@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // Places captured audio on the video's own timeline at a fixed 48 kHz.
 //
 // Captured audio arrives on the wall clock at the element's output rate, and

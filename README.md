@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/screenshots/dock.png" width="100%" alt="RedDot's floating dock beside a test video page: the playback card open with its status, the recorded bar, the name, speed and output, and Record, Save now and Stop">
+<img src="docs/screenshots/banner.png" width="100%" alt="RedDot's dock minimised to its pill (the red dot, RedDot, the recorded time and how much of the video is recorded) floating over a playing video">
 
 [![Licence](https://img.shields.io/badge/Licence-GPL--3.0-4E7382?style=for-the-badge)](LICENSE)
 [![Chromium](https://img.shields.io/badge/Chromium-120%2B-4E7382?style=for-the-badge&logo=googlechrome&logoColor=white)](#installing-it)
@@ -50,6 +50,7 @@ paid tier coming. Nothing is locked, and nothing ever will be.
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Building and checking it](#building-and-checking-it)
 - [Permissions](#permissions)
+- [Using it legally](#using-it-legally)
 - [Credits](#credits)
 - [Licence](#licence)
 
@@ -83,19 +84,58 @@ Free and open source. No ads, no accounts, no telemetry, no paid tier.
 ## A glimpse of it
 
 <p align="center">
-  <img src="docs/screenshots/hub-history.png" width="49%" alt="The hub page's History: saved recordings and direct copies as a grid, each with its length, size and when it was saved">
-  <img src="docs/screenshots/hub-settings.png" width="49%" alt="The hub page's Settings: Saving, Recording, Dock, Hover tool, Storage and history, Appearance, Private windows and About">
+  <img src="docs/screenshots/dock.png" width="100%" alt="The dock beside a playing video: its card records, following the video's timeline. The bar shows two recorded stretches and the gaps left by a skip ahead, each with Go fill, and the page's own file offered as a direct copy">
 </p>
 
+<p align="center"><sub>
+<b>Recording</b>, after a skip ahead: the gap it left waits for <b>Go fill</b>, and the file the
+page plays is offered as a <b>direct copy</b>
+</sub></p>
+
 <p align="center">
-  <img src="docs/screenshots/phone-settings.png" width="24%" alt="The hub on a phone: settings as a list you tap into, with three tabs at the bottom">
+  <img src="docs/screenshots/trim.png" width="49%" alt="Trim: two handles on the recorded bar pick 0:15 to 0:20, with the start, the end, the part's length and the file name it saves as">
+  <img src="docs/screenshots/multi.png" width="49%" alt="A lesson page with three videos: two of them recording at once in the dock, one with a rough stretch flagged for an optional re-pass">
+</p>
+
+<p align="center"><sub>
+<b>Trim</b>: pick a part on the recorded bar and save just that &middot; <b>Several at once</b>:
+two videos recording side by side (the test machine was busy, so one flags a rough stretch and
+offers to re-pass it)
+</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/hover.png" width="49%" alt="Hover mode on a feed: the preview under the pointer is outlined by the sight, caught into the dock and recording">
+  <img src="docs/screenshots/direct.png" width="49%" alt="A direct copy of the stream a page plays, part way through at 57%">
+</p>
+
+<p align="center"><sub>
+<b>Hover tool</b>: a feed preview caught into the dock, the sight on it &middot; a <b>direct
+copy</b> of the stream the page plays, part way through
+</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/pill.png" width="49%" alt="The dock minimised to its pill in the corner of the page while it records: REC, the recorded time and a ring for how much is recorded">
+  <img src="docs/screenshots/hub-history.png" width="49%" alt="The hub page's History: saved recordings and direct copies as a grid, each with its length, size and when it was saved">
+</p>
+
+<p align="center"><sub>
+<b>Minimised</b> to a pill that keeps counting &middot; the <b>hub</b>, with the history of
+everything saved
+</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/phone-dock.png" width="24%" alt="The dock on a phone, recording the video above it">
   <img src="docs/screenshots/phone-appearance.png" width="24%" alt="Appearance on a phone: theme, palette, and the highlight's style, animation, colour and thickness with a live preview">
   <img src="docs/screenshots/about.png" width="49%" alt="About: the RedDot card, Support, Report a problem, Source, Licence, the libraries it is built on, and the version with the update check">
 </p>
 
 <p align="center"><sub>
-The <b>hub</b>: Recording now, Unfinished, History and Settings &middot; on a <b>phone</b>, the
-same hub with its tabs at the bottom &middot; and <b>About</b>, with the update check
+On a <b>phone</b>: the dock and the hub's settings &middot; <b>About</b>, with the update check
+</sub></p>
+
+<p align="center"><sub>
+Every picture is taken on a made-up demo site, with videos drawn by ffmpeg
+(<a href="scripts/shoot-use.mjs"><code>scripts/shoot-use.mjs</code></a>), never on a real site.
 </sub></p>
 
 ---
@@ -177,6 +217,7 @@ npm test                          # unit tests
 npm run check                     # the design standard's checker
 node scripts/make-test-media.mjs  # once, needs ffmpeg: the e2e suite's test videos
 npm run e2e                       # end-to-end, in Playwright's Chromium
+npm run shots                     # the README's pictures, on the demo site (needs ffmpeg)
 ```
 
 The end-to-end suite loads the extension into Playwright's own Chromium build (branded Chrome
@@ -213,6 +254,22 @@ machine until you save or discard them.
 
 ---
 
+## Using it legally
+
+RedDot saves what your browser is already playing. What you save, and whether you have the right
+to, is up to you:
+
+- **Save only what you're allowed to:** your own videos, videos whose licence allows it, or
+  videos the site lets you download.
+- **RedDot doesn't break DRM.** Protected video (most paid streaming) is refused, not recorded.
+- **Recording a video doesn't make it yours.** Copyright and each site's terms still apply to the
+  file you save.
+
+RedDot comes with no warranty, and its author isn't liable for how it's used (sections 15 and 16
+of the licence).
+
+---
+
 ## Credits
 
 <div align="center">
@@ -232,5 +289,15 @@ GPL-3.0.
 
 ## Licence
 
-GPL-3.0. See [`LICENSE`](LICENSE). The libraries RedDot is built on and their licences are listed
-under [Built on](#built-on).
+GPL-3.0 only. See [`LICENSE`](LICENSE). The libraries RedDot is built on and their licences are
+listed under [Built on](#built-on).
+
+RedDot's own files carry a few additional terms that section 7 of the GPL allows, in
+[`ADDITIONAL-TERMS.md`](ADDITIONAL-TERMS.md):
+
+- keep the notices and the author credit;
+- a modified version says it's modified;
+- the name "RedDot" and its icon aren't licensed for other versions;
+- anyone who adds a warranty covers the author for it.
+
+They take nothing away from what the GPL lets you do.

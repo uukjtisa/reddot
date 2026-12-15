@@ -1,3 +1,4 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
 // The update check (About > Version): asks GitHub for RedDot's latest release
 // and keeps the answer in storage.local ("update"), where the dock's footer
 // and the hub read it. The release carries RedDot.zip: the extension folder,
