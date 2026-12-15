@@ -7,7 +7,8 @@
 //   referer: 'x'    refuse (403) media requests whose Referer does not start
 //                   with x (a hotlink check)
 // and /hang/<path> serves /media/<path>, except that segments (.ts, .m4s)
-// are never answered (a stream that stalls mid-copy).
+// are never answered (a stream that stalls mid-copy); /slow/<path> answers
+// each segment 1.5 s late (a copy long enough to watch its progress).
 
 import { createServer } from 'node:http';
 import { createReadStream, statSync, existsSync } from 'node:fs';
@@ -27,7 +28,7 @@ const TYPES = {
 
 export function serve(port = 0, { cors = true, referer = null } = {}) {
   const hung = new Set();
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     let p = decodeURIComponent(url.pathname);
     // Every page asks for one; a 404 here was the unexplained console error
@@ -42,6 +43,10 @@ export function serve(port = 0, { cors = true, referer = null } = {}) {
         req.on('close', () => hung.delete(res));
         return; // never answered
       }
+      p = `/media/${p.slice(6)}`;
+    }
+    if (p.startsWith('/slow/')) {
+      if (/\.(ts|m4s)$/.test(p)) await new Promise((r) => setTimeout(r, 1500));
       p = `/media/${p.slice(6)}`;
     }
     if (referer && p.startsWith('/media/') && !(req.headers.referer || '').startsWith(referer)) {

@@ -324,6 +324,15 @@ function noteJob(job) {
   const was = S.jobs.get(job.jobId);
   if (was && ENDED.has(was.phase) && job.phase && !ENDED.has(job.phase)) return;
   const next = { ...was, ...job, seenAt: Date.now() };
+  // Progress inside one phase only moves forward. The sink's live messages
+  // reach the dock directly, while the worker stores them a tenth at a time
+  // (noteSinkJob), so the polled job list lags: taken as-is, it flipped a
+  // copy at 67% back to 60% every poll. A refused download that restarts as
+  // the extension's own fetch (fellBack) is the one real restart.
+  const restart = !!job.fellBack && !was?.fellBack;
+  if (was && !restart && (job.phase ?? was.phase) === was.phase) {
+    for (const k of ['pct', 'wpct']) if (was[k] != null && next[k] != null && next[k] < was[k]) next[k] = was[k];
+  }
   S.jobs.set(job.jobId, next);
   const m = S.moved.get(job.jobId);
   if (!m || m.pct !== next.pct || m.phase !== next.phase) S.moved.set(job.jobId, { pct: next.pct, phase: next.phase, at: Date.now() });

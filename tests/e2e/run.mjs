@@ -1226,6 +1226,42 @@ const scenarios = {
     return fastpath(env, '/stream.html?manifest=/media/hls/master.m3u8', /HLS 720p/, 16);
   },
 
+  // A slow direct copy (segments 1.5 s late): its percent never goes back
+  // within a phase. The sink's live progress and the worker's stored copy
+  // (kept a tenth at a time) both reach the dock, and the stored one flipped
+  // 67% back to 60% on every poll.
+  async fastprogress(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/stream.html?manifest=/slow/hls/master.m3u8`);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /HLS 720p/, 20000);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    const seen = [];
+    let back = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 90000) {
+      const row = await dock.evaluate(() => {
+        const j = document.querySelector('#jobs .job');
+        return j && { what: j.querySelector('.job-what')?.textContent || '', pct: j.querySelector('.pct')?.textContent || '', all: j.textContent };
+      }).catch(() => null);
+      if (row && /Saved/.test(row.all)) break;
+      const m = row && /^(\d+)%$/.exec(row.pct.trim());
+      if (m) {
+        const s = { phase: row.what.replace(/\d+%?/g, '').trim(), pct: Number(m[1]) };
+        const prev = seen[seen.length - 1];
+        if (prev && prev.phase === s.phase && s.pct < prev.pct && !back) back = `${prev.pct} -> ${s.pct} (${s.phase})`;
+        if (!prev || prev.pct !== s.pct || prev.phase !== s.phase) seen.push(s);
+      }
+      await sleep(60);
+    }
+    await newDownload(env, since);
+    const trail = seen.map((s) => s.pct).join(',');
+    expect(seen.length >= 4, 'the copy ran long enough to watch its percent', { trail });
+    expect(!back, `the copy percent went back: ${back}`, { trail });
+    return { steps: seen.length, trail };
+  },
+
   // A video from another site that sends no CORS: unreadable as served. The
   // recorder gets it readable (a network rule plus a reload at the same
   // spot) and records it like any other.
