@@ -1,0 +1,1540 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RedDot: round B mock (window, phone dock, hover tool, highlight, hub, settings)</title>
+<style>
+/* Tokens: the shipped kit/tokens.js values, plus the new ones this round adds
+   (accent, glass, motion curves). Light theme and palettes override them live. */
+:root{
+  --c-surface:#15171c;--c-surfaceRaised:#1d2027;--c-line:#2b303a;--c-lineStrong:#3a4150;--c-text:#e9ebef;--c-textDim:#9aa3b1;
+  --c-rec:#e5484d;--c-recSoft:rgba(229,72,77,.16);--c-recText:#ff8a8d;--c-covered:#3fb37f;--c-coveredSoft:rgba(63,179,127,.14);
+  --c-stall:#f5a524;--c-stallSoft:rgba(245,165,36,.15);--c-missing:#353b46;--c-button:#272b34;--c-buttonHover:#323845;
+  --c-primary:#e9ebef;--c-onPrimary:#15171c;--c-danger:#ff6b6b;--c-scrim:rgba(0,0,0,.72);
+  --c-glass:rgba(21,23,28,.78);--c-headTop:rgba(255,255,255,.035);--c-page:#0b0c0f;--c-pageCard:#14161b;--c-skel:#1f232b;
+  --c-accent:#34e3c8;--c-accentSoft:rgba(52,227,200,.15);--c-accentWash:rgba(52,227,200,.06);--c-onAccent:#06201b;
+  --c-hl:#34e3c8;--c-hlGlow:rgba(52,227,200,.55);--c-hlSoft:rgba(52,227,200,.18);--c-hlDash:#f5a524;
+  --r-s:6px;--r-m:10px;--r-l:14px;--r-pill:999px;--dock-r:14px;
+  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;
+  --f-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--f-mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --f-xs:10px;--f-s:11px;--f-m:12.5px;--f-l:14px;--f-medium:550;--f-bold:650;
+  --shadow-card:0 6px 18px rgba(0,0,0,.35);--shadow-win:0 24px 60px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);--glow-rec:0 0 0 3px rgba(229,72,77,.18);
+  --m-fast:150ms;--m-med:220ms;--m-slow:320ms;
+  --e-out:cubic-bezier(.2,.8,.2,1);--e-emph:cubic-bezier(.2,0,0,1);--e-spring:cubic-bezier(.34,1.45,.64,1);
+  --hl-t:3px;--thumb-w:64px;--thumb-h:36px;
+}
+:root.light{
+  --c-surface:#f7f8fa;--c-surfaceRaised:#ffffff;--c-line:#e2e5ea;--c-lineStrong:#cdd2da;--c-text:#15171c;--c-textDim:#5d6573;
+  --c-recSoft:rgba(229,72,77,.12);--c-recText:#c8323a;--c-coveredSoft:rgba(63,179,127,.14);--c-covered:#23905f;
+  --c-stallSoft:rgba(245,165,36,.16);--c-stall:#b97508;--c-missing:#dfe3e9;--c-button:#eef0f3;--c-buttonHover:#e3e6eb;
+  --c-primary:#15171c;--c-onPrimary:#ffffff;--c-glass:rgba(250,251,252,.8);--c-headTop:rgba(0,0,0,.02);
+  --c-page:#eceef2;--c-pageCard:#ffffff;--c-skel:#e2e5ea;--c-hlDash:#d08a00;
+  --shadow-card:0 6px 18px rgba(20,24,32,.1);--shadow-win:0 24px 60px rgba(20,24,32,.22),0 2px 8px rgba(20,24,32,.12);
+}
+:root.motion-off *,:root.motion-off *::before,:root.motion-off *::after{animation:none!important;transition:none!important}
+:root.motion-reduced{--m-med:120ms;--m-slow:160ms;--e-spring:var(--e-out)}
+:root.motion-reduced .sweep::after,:root.motion-reduced .vid.playing,:root.motion-reduced .th.playing .shot,:root.motion-reduced .hl .br,:root.motion-reduced .hl.s-ring::before{animation:none!important}
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--f-family);font-size:var(--f-m);color:var(--c-text);background:var(--c-page);-webkit-font-smoothing:antialiased;transition:background var(--m-slow)}
+button,select,input{font:inherit;color:inherit}
+input[type=range]{accent-color:var(--c-accent);width:160px}
+[hidden]{display:none!important}
+svg{display:block}
+
+/* ------------------------------------------------ mock bar (not part of the design) */
+.mbar{position:sticky;top:0;z-index:100;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 14px;background:#0f1115;border-bottom:1px solid #2b303a;color:#e9ebef;font-size:12px}
+.mbar b{margin:0 2px 0 6px;color:#9aa3b1;font-weight:600}
+.mbar button{background:#272b34;border:1px solid #2b303a;border-radius:6px;padding:4px 10px;cursor:pointer;color:#e9ebef}
+.mbar button.on{background:#e9ebef;color:#15171c;border-color:#e9ebef}
+.mbar .sep{width:1px;height:20px;background:#2b303a;margin:0 4px}
+body.marks .new{outline:1.5px dashed #f5a524;outline-offset:3px}
+
+/* ------------------------------------------------ shared dock parts (as built, kept) */
+.icon{width:28px;height:28px;flex:none;border:0;border-radius:var(--r-s);background:transparent;color:var(--c-textDim);cursor:pointer;display:grid;place-items:center;transition:background var(--m-fast),color var(--m-fast)}
+.icon:hover{background:var(--c-button);color:var(--c-text)}
+.icon.on{background:var(--c-accentSoft);color:var(--c-accent)}
+.logo{position:relative;width:10px;height:10px;flex:none;border-radius:var(--r-pill);background:var(--c-rec);box-shadow:var(--glow-rec)}
+.logo.live::after{content:'';position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--c-rec);opacity:0;animation:ring 1.8s var(--e-out) infinite}
+@keyframes ring{0%{transform:scale(.4);opacity:.9}100%{transform:scale(1.5);opacity:0}}
+.title{font-size:var(--f-l);font-weight:var(--f-bold);white-space:nowrap;letter-spacing:-.01em}
+.count{font-size:var(--f-s);color:var(--c-textDim);background:var(--c-button);border-radius:var(--r-pill);padding:2px var(--s-2);white-space:nowrap}
+.count.live{background:var(--c-recSoft);color:var(--c-recText)}
+.sec{display:flex;align-items:center;justify-content:space-between;gap:var(--s-2);padding:0 var(--s-1)}
+.playbacks,.caughtsec,.block{display:flex;flex-direction:column;gap:10px}
+.sec-t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--f-s);font-weight:var(--f-bold);letter-spacing:.06em;text-transform:uppercase;color:var(--c-textDim)}
+.sub{color:var(--c-textDim);font-size:var(--f-s);line-height:1.45}
+.dot{width:9px;height:9px;border-radius:var(--r-pill);background:var(--c-missing);flex:none;display:inline-block}
+.dot.rec{background:var(--c-rec)}
+.pill{display:inline-flex;align-items:center;gap:var(--s-1);flex:none;font-size:var(--f-xs);font-weight:var(--f-bold);letter-spacing:.05em;border-radius:var(--r-pill);padding:1px 7px;background:var(--c-button);color:var(--c-textDim)}
+.pill.rec{background:var(--c-recSoft);color:var(--c-recText)}
+.pill.rec::before{content:'';width:6px;height:6px;border-radius:var(--r-pill);background:var(--c-rec);animation:blink 1.2s ease-in-out infinite}
+.pill.ready{background:var(--c-coveredSoft);color:var(--c-covered)}
+.pill.fast{background:var(--c-accentSoft);color:var(--c-accent)}
+.pill.caught{background:var(--c-accent);color:var(--c-onAccent)}
+.pill.held{background:var(--c-stallSoft);color:var(--c-stall)}
+@keyframes blink{50%{opacity:.35}}
+.btn{flex:1;height:34px;border:1px solid var(--c-line);border-radius:var(--r-s);background:var(--c-button);cursor:pointer;font-weight:var(--f-medium);transition:background var(--m-fast),transform var(--m-fast),border-color var(--m-fast)}
+.btn:hover{background:var(--c-buttonHover)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--c-primary);color:var(--c-onPrimary);border-color:var(--c-primary)}
+.btn.rec{background:var(--c-rec);color:#fff;border-color:var(--c-rec);display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2)}
+.btn.rec::before{content:'';width:9px;height:9px;border-radius:var(--r-pill);background:#fff}
+.btn.small{flex:none;height:26px;padding:0 var(--s-2);font-size:var(--f-s);display:inline-flex;align-items:center;gap:5px}
+
+/* NEW: compact buttons that replace the underlined text links */
+.gbtn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:var(--r-pill);border:1px solid var(--c-line);background:transparent;color:var(--c-textDim);font-size:var(--f-s);font-weight:var(--f-medium);cursor:pointer;white-space:nowrap;flex:none;transition:background var(--m-fast),color var(--m-fast),border-color var(--m-fast),transform var(--m-fast)}
+.gbtn:hover{background:var(--c-button);color:var(--c-text);border-color:var(--c-lineStrong)}
+.gbtn:active{transform:scale(.95)}
+.gbtn svg,.btn svg{width:12px;height:12px;flex:none}
+.gbtn .rd{width:7px;height:7px;border-radius:50%;background:var(--c-rec)}
+.btn.acc,.gbtn.acc{color:var(--c-accent);border-color:color-mix(in srgb,var(--c-accent) 45%,transparent);background:var(--c-accentWash)}
+.btn.acc:hover,.gbtn.acc:hover{background:var(--c-accentSoft)}
+.caret{font-size:9px;opacity:.85;transition:transform var(--m-fast) var(--e-out)}
+.open-pop .caret{transform:rotate(180deg)}
+
+.cards{display:flex;flex-direction:column;gap:var(--s-2)}
+.card{border:1px solid var(--c-line);border-radius:var(--r-m);background:var(--c-surfaceRaised);overflow:hidden;transition:border-color var(--m-fast),box-shadow var(--m-med),transform var(--m-med) var(--e-out);animation:cardIn var(--m-slow) var(--e-out) both;animation-delay:calc(var(--i,0)*45ms)}
+@keyframes cardIn{from{opacity:0;transform:translateY(6px)}}
+.card:hover{border-color:var(--c-buttonHover);transform:translateY(-1px)}
+.card.open{border-color:var(--c-lineStrong);box-shadow:var(--shadow-card)}
+.card.recording{border-left:3px solid var(--c-rec)}
+.card.lit{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accentSoft),var(--shadow-card)}
+.card-head{width:100%;display:flex;align-items:center;gap:var(--s-3);padding:var(--s-2) var(--s-3);border:0;background:transparent;cursor:pointer;text-align:left}
+.thumbwrap{position:relative;flex:none;display:block}
+.thumb{width:var(--thumb-w);height:var(--thumb-h);display:block;flex:none;border-radius:var(--r-s);background:var(--c-missing);background-size:cover}
+.dur{position:absolute;right:3px;bottom:3px;padding:0 3px;border-radius:3px;font-size:var(--f-xs);font-family:var(--f-mono);background:var(--c-scrim);color:#fff}
+.card-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.card-name{font-weight:var(--f-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-meta{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
+.card-meta .pill{flex:none}
+.card-meta .sub{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chev{flex:none;color:var(--c-textDim);font-size:var(--f-s);transition:transform var(--m-med) var(--e-out)}
+.card.open .chev{transform:rotate(90deg)}
+.mini{position:relative;height:3px;background:var(--c-missing);overflow:hidden}
+.mini i{position:absolute;top:0;bottom:0;left:0;background:var(--c-covered);transition:width .6s linear}
+.cb{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--m-med) var(--e-emph)}
+.card.open .cb{grid-template-rows:1fr}
+.cb>div{overflow:hidden;min-height:0}
+.card-body{display:flex;flex-direction:column;gap:var(--s-3);padding:var(--s-3);border-top:1px solid var(--c-line)}
+.status{display:flex;align-items:center;gap:var(--s-2);font-weight:var(--f-medium)}
+.status-text{flex:1}
+.bar{position:relative;height:8px;border-radius:var(--r-pill);background:var(--c-missing);overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--c-covered);border-radius:var(--r-pill);transition:width .6s linear}
+.scale{display:flex;justify-content:space-between;color:var(--c-textDim);font-size:var(--f-s);font-family:var(--f-mono)}
+.grid{display:grid;grid-template-columns:52px 1fr;gap:var(--s-2);align-items:center}
+.label{color:var(--c-textDim)}
+.stack{display:flex;flex-direction:column;gap:3px;min-width:0}
+.select{width:100%;min-width:0;height:28px;padding:0 var(--s-2);background:var(--c-button);border:1px solid var(--c-line);border-radius:var(--r-s)}
+.seg{justify-self:start;display:inline-flex;background:var(--c-button);border:1px solid var(--c-line);border-radius:var(--r-s);padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;border-radius:4px;padding:3px var(--s-3);cursor:pointer;color:var(--c-textDim);transition:background var(--m-fast),color var(--m-fast)}
+.seg button.on{background:var(--c-buttonHover);color:var(--c-text)}
+.field{position:relative;display:flex;align-items:center}
+.nm{width:100%;min-width:0;height:28px;padding:0 28px 0 var(--s-2);color:var(--c-text);background:var(--c-button);border:1px solid var(--c-line);border-radius:var(--r-s);outline:none;transition:border-color var(--m-fast),box-shadow var(--m-fast)}
+.nm:focus{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accentSoft)}
+.actions{display:flex;gap:var(--s-2)}
+.dc{display:flex;flex-direction:column;gap:var(--s-2);padding:var(--s-2) var(--s-3);border:1px dashed var(--c-lineStrong);border-radius:var(--r-s);background:var(--c-accentWash)}
+.dc-head{display:flex;align-items:center;gap:var(--s-2)}
+.dc-title{flex:1;min-width:0;font-weight:var(--f-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saveas b{color:var(--c-text);font-weight:var(--f-medium)}
+.job{display:flex;flex-direction:column;gap:5px;padding:var(--s-2) var(--s-3);border-radius:var(--r-s);background:var(--c-surface);border:1px solid var(--c-line)}
+.job-top{display:flex;align-items:center;gap:var(--s-2)}
+.job-what{flex:1;min-width:0;font-size:var(--f-s);color:var(--c-textDim)}
+.job-what b{font-weight:var(--f-medium);color:var(--c-text)}
+.jbar{position:relative;height:4px;border-radius:var(--r-pill);background:var(--c-missing);overflow:hidden}
+.jbar i{position:absolute;top:0;bottom:0;left:0;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--c-accent),color-mix(in srgb,var(--c-accent) 55%,#fff));background-size:200% 100%;animation:shimmer 1.4s linear infinite;transition:width .5s linear}
+@keyframes shimmer{to{background-position:-200% 0}}
+.list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s-2)}
+.list li{display:flex;align-items:center;gap:var(--s-2);padding:var(--s-2);border:1px solid var(--c-line);border-radius:var(--r-s);background:var(--c-surfaceRaised)}
+.list .meta{flex:1;min-width:0}
+.list .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list .thumb{width:48px;height:27px}
+.list li.ur{flex-direction:column;align-items:stretch;gap:var(--s-2)}
+.ur-top{display:flex;align-items:center;gap:var(--s-2);min-width:0}
+.ur-acts{display:flex;align-items:center;gap:6px}
+.ur-acts .sp{flex:1}
+
+/* ------------------------------------------------ NEW: the RedDot card (Filet's signature banner, same contract) */
+@font-face{font-family:'Fraunces';src:url('../../extension/vendor/fonts/fraunces.ttf') format('truetype');font-weight:100 900;font-display:block}
+.sigwrap{padding:10px 10px 4px}   /* #29: full width, edge to edge with the Support card and rows below */
+/* Filet: diagonal high -> accentDim (0.55) -> surface, radius 22, 1px lineSoft border */
+.sig{position:relative;overflow:hidden;border-radius:22px;padding:18px;
+  --sigHigh:color-mix(in srgb,#fff 5.5%,var(--c-surface));
+  --sigDim:color-mix(in srgb,color-mix(in srgb,var(--c-accent) 45%,#7b878c) 27%,var(--c-surface));
+  background:linear-gradient(to bottom right,var(--sigHigh) 0%,var(--sigDim) 55%,var(--c-surface) 100%);
+  border:1px solid color-mix(in srgb,#fff 4%,var(--c-surface))}
+:root.light .sig{--sigHigh:color-mix(in srgb,#000 8%,var(--c-surface));--sigDim:color-mix(in srgb,color-mix(in srgb,var(--c-accent) 45%,#7b878c) 22%,#fff);border-color:color-mix(in srgb,#000 7%,var(--c-surface))}
+/* the struck edge (a hairline of light on top, of shade below) and the light pool behind the name */
+.sig::before{content:'';position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(circle 280px at 22% 30%,rgba(255,255,255,.055),transparent);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07),inset 0 -1px 0 rgba(0,0,0,.18)}
+/* the maker's mark as the watermark: 158, rotated -12, 9%, bleeding off the bottom-right */
+.sig .wm{position:absolute;right:-28px;bottom:-24px;width:158px;height:158px;transform:rotate(-12deg);color:var(--c-text);opacity:.09;pointer-events:none}
+.sig .hd{position:relative;display:flex;align-items:center;gap:8px}
+.sig .appic{width:20px;height:20px;flex:none}
+.sig .by{font-size:9.5px;letter-spacing:.22em;font-weight:700;color:var(--c-textDim)}
+/* the name: Fraunces 700, 37/37, its own paint carries the glare (2.6 s streak, 6.4 s rest) */
+.sig .signame{position:relative;display:inline-block;margin:7px 0 -6px;padding:2px 4px 6px 0;font-family:'Fraunces',Georgia,serif;font-size:37px;line-height:37px;letter-spacing:.005em;font-weight:700;cursor:default;user-select:none;
+  --lit:color-mix(in srgb,var(--c-accent) 45%,#fff);
+  background:linear-gradient(90deg,var(--c-text) 0 48.32%,var(--lit) 49.58% 50.42%,var(--c-text) 51.68% 100%) 12.333% 0/400% 100% no-repeat;-webkit-background-clip:text;background-clip:text;color:transparent;
+  animation:glare 9s linear infinite}
+:root.light .sig .signame{--lit:color-mix(in srgb,var(--c-accent) 75%,#000)}
+.sig .signame.tap{animation:glareTap 1.1s linear}
+@keyframes glare{0%{background-position:73.667% 0}28.889%,100%{background-position:12.333% 0}}
+@keyframes glareTap{from{background-position:73.667% 0}to{background-position:12.333% 0}}
+:root.motion-reduced .sig .signame{animation:none}
+/* the flourish: 210 x 14, draws ONCE on arrival, 1100 ms OutCubic after 120 ms */
+.sig .flo{position:relative;display:block;margin:12px 0 10px;color:var(--c-accent)}
+.sig.arrive .flo{animation:floIn 1100ms cubic-bezier(.2,.85,.3,1) 120ms backwards}
+@keyframes floIn{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+:root.motion-reduced .sig.arrive .flo{animation:none}
+.sig .line{position:relative;font-size:12px;line-height:17px;color:var(--c-textDim)}
+/* Filet's AboutRow: full width, 14/10, icon 17 fg2, gap 12, title 13 regular, subtitle 10.5 fg3, trailing arrow */
+#g-about{--fg3:color-mix(in srgb,var(--c-textDim) 72%,var(--c-surfaceRaised))}
+.arow{display:flex;align-items:center;gap:12px;width:100%;margin:0;padding:10px 14px;border:0;border-radius:0;background:transparent;color:var(--c-text);text-align:left;font:inherit;cursor:pointer}
+.arow:hover{background:var(--c-button)}
+.arow .ai{width:17px;height:17px;flex:none;color:var(--c-textDim)}
+.arow .at{flex:1;min-width:0;display:flex;flex-direction:column;gap:0}
+.arow .at b{font-size:13px;font-weight:400}
+.arow .at span{font-size:10.5px;color:var(--fg3)}
+.arow .go{color:var(--fg3);font-size:13px}
+/* Filet's SupportCard: 10/4 outside, 12/11 inside, radius 12, accent at 11%, heart 17, gap 11 */
+.arow.support{width:calc(100% - 20px);margin:4px 10px;padding:11px 12px;border-radius:12px;gap:11px;background:color-mix(in srgb,var(--c-accent) 11%,transparent);align-items:flex-start}
+.arow.support:hover{background:color-mix(in srgb,var(--c-accent) 16%,transparent)}
+.arow.support .ai{color:var(--c-accent)}
+.arow.support .at b{font-weight:600}
+.arow.support .at span{line-height:15px;color:var(--c-textDim);margin-top:2px}
+.arow.support .at .kf{color:var(--c-accent);margin-top:3px}
+.arow.static{cursor:default}.arow.static:hover{background:transparent}
+/* Filet's SectionLabel: 9.5, letter-spacing .9, medium, fg3, 12/7 */
+.asec{padding:7px 12px;font-size:9.5px;letter-spacing:.9px;font-weight:500;color:var(--fg3);text-transform:uppercase}
+.credits{margin:0 10px;padding:4px 0;border-radius:12px;border:1px solid color-mix(in srgb,#fff 4%,var(--c-surface));background:var(--c-surface)}
+.cr{display:flex;align-items:center;gap:10px;padding:7px 12px}
+.cr .at{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.cr .at b{font-size:12.5px;font-weight:var(--f-medium)}
+.cr .at span{font-size:10px;color:var(--fg3)}
+.cr .lic{font-size:9px;color:var(--c-textDim);padding:2px 7px;border-radius:20px;border:1px solid var(--c-line);white-space:nowrap}
+.updbox{display:flex;flex-direction:column;gap:6px;padding-bottom:12px}
+.updbox .arow .at span.av{color:var(--c-accent)}
+.updpanel{margin:0 10px;padding:10px 12px;border-radius:12px;border:1px solid color-mix(in srgb,var(--c-accent) 45%,transparent);background:var(--c-accentWash);display:flex;flex-direction:column;gap:8px}
+.updbox .ubar{margin:0 22px}
+.updauto{margin:0 22px}
+.updbox .ubtns{display:flex;gap:6px;flex-wrap:wrap}
+.updbox .ubar{height:4px;border-radius:2px;background:var(--c-missing);overflow:hidden}.updbox .ubar i{display:block;height:100%;width:0;background:var(--c-accent);transition:width .25s}
+.updbox .steps{font-size:10.5px;line-height:15px;color:var(--c-textDim)}
+.fpath{display:inline-flex;align-items:center;gap:5px;color:var(--c-text);font-family:var(--f-mono);font-size:var(--f-s)}
+.fpath svg{color:var(--c-accent);flex:none}
+
+/* ------------------------------------------------ NEW: trim (recordings only) */
+.trimwrap{position:relative}
+.card.trim .trimwrap{padding-top:22px}
+.card.trim .bar{height:12px;border-radius:4px}
+.tsel,.tout{position:absolute;top:0;bottom:0;display:none;pointer-events:none}
+.tsel{border-top:2px solid var(--c-accent);border-bottom:2px solid var(--c-accent)}
+.tout{background:repeating-linear-gradient(135deg,rgba(0,0,0,.5) 0 4px,rgba(0,0,0,.28) 4px 8px)}
+.tout.l{left:0}.tout.r{right:0}
+.card.trim .tsel,.card.trim .tout{display:block}
+.hdl{position:absolute;top:17px;width:12px;height:22px;margin-left:-6px;border-radius:4px;background:var(--c-accent);box-shadow:0 2px 6px rgba(0,0,0,.4);cursor:ew-resize;touch-action:none;display:none;z-index:2;transition:transform var(--m-fast) var(--e-spring)}
+.hdl::before{content:'';position:absolute;inset:-6px -8px}
+.hdl::after{content:'';position:absolute;left:4px;right:4px;top:6px;bottom:6px;border-left:1.5px solid var(--c-onAccent);border-right:1.5px solid var(--c-onAccent);opacity:.55}
+.hdl.dragging{transform:scale(1.15)}
+.card.trim .hdl{display:block}
+.hdl .tip{position:absolute;bottom:calc(100% + 3px);left:50%;transform:translateX(-50%);font:650 10px var(--f-mono);color:var(--c-accent);white-space:nowrap;pointer-events:none}
+.pwin .hdl{width:22px;height:34px;margin-left:-11px;top:12px}
+.pwin .hdl::before{inset:-10px -14px}
+.pwin .hdl::after{left:6px;right:6px;top:8px;bottom:8px}
+.trimctl{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--c-accent) 35%,transparent);border-radius:var(--r-s);background:var(--c-accentWash);animation:drop var(--m-med) var(--e-out)}
+.trow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.trow .label{width:34px}
+.tin{width:62px;height:26px;border-radius:6px;border:1px solid var(--c-line);background:var(--c-button);padding:0 6px;font-family:var(--f-mono);font-size:var(--f-s);text-align:center;outline:none}
+.tin:focus{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accentSoft)}
+.pwin .tin{height:32px;width:70px}.pwin .tnow{height:32px}
+.tsave b{color:var(--c-text);font-weight:var(--f-medium)}
+.parts{display:flex;gap:5px;flex-wrap:wrap}
+.part{display:inline-flex;align-items:center;gap:4px;font:550 10.5px var(--f-mono);padding:2px 7px;border-radius:999px;background:var(--c-coveredSoft);color:var(--c-covered);animation:pillIn var(--m-med) var(--e-spring)}
+.part::before{content:'\2713'}
+.gbtn.on{color:var(--c-accent);border-color:var(--c-accent);background:var(--c-accentSoft)}
+.status .gbtn{margin-left:auto}
+.pvchip{position:absolute;left:12px;top:12px;padding:3px 9px;border-radius:999px;background:var(--c-accent);color:var(--c-onAccent);font:650 11px var(--f-mono);opacity:0;transition:opacity var(--m-fast);pointer-events:none;z-index:2}
+.pvchip.on{opacity:1}
+
+/* ------------------------------------------------ NEW: menu (continue-on picker, row menus) */
+.pop{position:fixed;z-index:300;min-width:250px;max-width:320px;padding:6px;border-radius:12px;background:var(--c-surfaceRaised);border:1px solid var(--c-lineStrong);box-shadow:var(--shadow-win);transform-origin:var(--ox,left) var(--oy,top);animation:popIn 160ms var(--e-emph)}
+@keyframes popIn{from{opacity:0;transform:scale(.95)}}
+.pop-h{padding:6px 8px 4px;font-size:var(--f-xs);color:var(--c-textDim);font-weight:var(--f-bold);letter-spacing:.06em;text-transform:uppercase}
+.opt{width:100%;display:flex;align-items:center;gap:10px;padding:7px 8px;border:0;border-radius:8px;background:none;text-align:left;cursor:pointer;transition:background var(--m-fast)}
+.opt:hover{background:var(--c-button)}
+.opt .fav{width:26px;height:26px;border-radius:7px;flex:none;display:grid;place-items:center;font-size:11px;font-weight:var(--f-bold);background:var(--c-accentSoft);color:var(--c-accent)}
+.opt .ot{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.opt .ot b{font-weight:var(--f-medium)}
+.opt .ot span{font-size:var(--f-xs);color:var(--c-textDim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--f-mono)}
+.opt.danger{color:var(--c-danger)}
+.opt .oi{width:26px;display:grid;place-items:center;color:var(--c-textDim)}
+.pop-sep{height:1px;background:var(--c-line);margin:4px 6px}
+.paste{display:flex;gap:6px;padding:4px 6px 6px}
+.paste input{flex:1;min-width:0;height:28px;border-radius:7px;border:1px solid var(--c-line);background:var(--c-button);padding:0 8px;outline:none;font-size:var(--f-s)}
+.paste input:focus{border-color:var(--c-accent)}
+
+/* ------------------------------------------------ NEW: the floating window (PC and phone) */
+.win{position:absolute;display:flex;flex-direction:column;width:340px;height:600px;
+  background:var(--c-surface);border:1px solid var(--c-line);border-radius:var(--dock-r);box-shadow:var(--shadow-win);overflow:hidden;z-index:30;
+  transform-origin:top right;animation:winIn var(--m-slow) var(--e-spring)}
+:root.surface-glass .win,:root.surface-glass .mpill{background:var(--c-glass);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4)}
+@keyframes winIn{from{opacity:0;transform:scale(.92) translateY(-8px)}}
+.win.settle{transition:left var(--m-slow) var(--e-spring),top var(--m-slow) var(--e-spring),width var(--m-slow) var(--e-spring),height var(--m-slow) var(--e-spring)}
+.win.away{opacity:0;transform:scale(.3);pointer-events:none;transition:opacity var(--m-med) var(--e-out),transform var(--m-med) var(--e-emph)}
+.wbar{position:relative;display:flex;align-items:center;gap:6px;height:44px;flex:none;padding:0 6px 0 14px;border-bottom:1px solid var(--c-line);background:linear-gradient(180deg,var(--c-headTop),transparent);cursor:grab;user-select:none;touch-action:none}
+.wbar:active{cursor:grabbing}
+.wbar .title{margin-left:2px}
+.wbar .sp{flex:1}
+.scroll{flex:1;min-height:0;overflow-y:auto;padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-3);scrollbar-width:thin}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);color:var(--c-textDim);font-size:var(--f-s);border-top:1px solid var(--c-line);padding:6px var(--s-3) 6px var(--s-4);flex:none}
+.foot .links{display:flex;gap:6px}
+.win{container-type:inline-size}
+@container (max-width:300px){.foot .gbtn .gl{display:none}.foot .gbtn{padding:0 7px}}
+@container (max-width:270px){.card-meta{flex-wrap:wrap;row-gap:3px}.wbar .icon,.pwin .wbar .icon{width:30px}}
+.vbtn{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 6px;margin-left:-6px;border:0;border-radius:6px;background:transparent;color:var(--c-textDim);font:inherit;cursor:pointer;white-space:nowrap}
+.vbtn:hover{background:var(--c-button);color:var(--c-text)}
+.vbtn .upd{display:none;align-items:center;gap:4px;color:var(--c-accent);font-weight:var(--f-medium)}
+.vbtn .upd::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--c-accent);box-shadow:0 0 8px var(--c-accent)}
+:root.has-upd .vbtn .upd{display:inline-flex}
+@container (max-width:300px){:root.has-upd .vbtn .vt{display:none}}
+.rz{position:absolute;z-index:3;touch-action:none}
+.rz.n{top:0;left:14px;right:14px;height:6px;cursor:ns-resize}
+.rz.s{bottom:0;left:14px;right:14px;height:6px;cursor:ns-resize}
+.rz.e{right:0;top:14px;bottom:14px;width:6px;cursor:ew-resize}
+.rz.w{left:0;top:14px;bottom:14px;width:6px;cursor:ew-resize}
+.rz.nw{left:0;top:0;width:14px;height:14px;cursor:nwse-resize}
+.rz.ne{right:0;top:0;width:14px;height:14px;cursor:nesw-resize}
+.rz.se{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+.rz.sw{left:0;bottom:0;width:14px;height:14px;cursor:nesw-resize}
+.rz.se::after{content:'';position:absolute;right:3px;bottom:3px;width:7px;height:7px;border-right:2px solid var(--c-lineStrong);border-bottom:2px solid var(--c-lineStrong);border-bottom-right-radius:3px}
+/* hover-mode strip under the title bar */
+.hoverbar{display:flex;flex-direction:column;gap:6px;padding:var(--s-2) var(--s-3);background:var(--c-accentWash);border-bottom:1px solid var(--c-line);animation:drop var(--m-med) var(--e-out)}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}}
+.hoverbar .row{display:flex;align-items:center;gap:var(--s-2)}
+.hoverbar .row b{color:var(--c-accent);font-weight:var(--f-bold);font-size:var(--f-s);letter-spacing:.05em}
+#win .ph-only,#setBody .ph-only{display:none}
+.pwin .pc-only,.phub .pc-only{display:none}
+.kbd{font-family:var(--f-mono);font-size:var(--f-xs);padding:1px 5px;border:1px solid var(--c-lineStrong);border-bottom-width:2px;border-radius:4px;color:var(--c-text);background:var(--c-surfaceRaised);white-space:nowrap}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:var(--f-s);padding:2px 8px;border-radius:var(--r-pill);border:1px solid var(--c-line);background:var(--c-surface);cursor:pointer;color:var(--c-textDim)}
+.chip.on{border-color:var(--c-accent);color:var(--c-text)}
+.chip.on::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--c-accent)}
+:root.dock-compact .win{font-size:11.5px;--thumb-w:52px;--thumb-h:29px}
+:root.dock-large .win{font-size:13.5px;--thumb-w:76px;--thumb-h:43px}
+.guide{position:absolute;z-index:25;background:var(--c-accent);opacity:0;transition:opacity var(--m-fast);pointer-events:none;border-radius:2px;box-shadow:0 0 12px var(--c-accent)}
+.guide.on{opacity:.75}
+.guide.l,.guide.r{top:calc(var(--gt) + 8px);bottom:8px;width:3px}.guide.l{left:4px}.guide.r{right:4px}
+.guide.t,.guide.b{left:8px;right:8px;height:3px}.guide.t{top:calc(var(--gt) + 4px)}.guide.b{bottom:4px}
+
+/* NEW: PC minimised pill */
+.mpill{position:absolute;z-index:31;display:flex;align-items:center;gap:8px;height:40px;padding:0 6px 0 14px;border-radius:var(--r-pill);
+  background:var(--c-surface);border:1px solid var(--c-line);box-shadow:var(--shadow-win);cursor:grab;user-select:none;touch-action:none;animation:pillIn var(--m-slow) var(--e-spring)}
+.mpill:active{cursor:grabbing}
+@keyframes pillIn{from{opacity:0;transform:scale(.6)}}
+.mpill .what{font-size:var(--f-s);font-weight:var(--f-bold);letter-spacing:.04em}
+.mpill .time{font-family:var(--f-mono);font-size:var(--f-s);color:var(--c-textDim)}
+.mpill .ring{width:26px;height:26px;border-radius:50%;background:conic-gradient(var(--c-covered) calc(var(--p,0)*1%),var(--c-missing) 0);display:grid;place-items:center}
+.mpill .ring::after{content:'';width:18px;height:18px;border-radius:50%;background:var(--c-surface)}
+.mpill .icon{width:26px;height:26px}
+
+/* NEW: the highlight (sight) */
+.hl{position:absolute;z-index:20;pointer-events:none;opacity:0;transition:opacity var(--m-fast)}
+.hl.on{opacity:1}
+.hl .br{position:absolute;width:24px;height:24px;border:var(--hl-t) solid var(--c-hl);filter:drop-shadow(0 0 6px var(--c-hlGlow))}
+.hl .br.tl{left:-7px;top:-7px;border-right:0;border-bottom:0;border-top-left-radius:7px;--bx:-3px;--by:-3px}
+.hl .br.tr{right:-7px;top:-7px;border-left:0;border-bottom:0;border-top-right-radius:7px;--bx:3px;--by:-3px}
+.hl .br.bl{left:-7px;bottom:-7px;border-right:0;border-top:0;border-bottom-left-radius:7px;--bx:-3px;--by:3px}
+.hl .br.brr{right:-7px;bottom:-7px;border-left:0;border-top:0;border-bottom-right-radius:7px;--bx:3px;--by:3px}
+.hl .ret{position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--c-rec);box-shadow:0 0 0 3px rgba(229,72,77,.25),0 0 14px rgba(229,72,77,.8)}
+.hl .ret::after{content:'';position:absolute;inset:-9px;border-radius:50%;border:1.5px solid rgba(229,72,77,.7);animation:ring 1.6s var(--e-out) infinite}
+.hl .tag{position:absolute;left:-7px;top:-34px;display:flex;align-items:center;gap:0;padding:3px 9px 3px 7px;border-radius:var(--r-pill);background:var(--c-hl);color:var(--c-onAccent);font-size:11px;font-weight:var(--f-bold);white-space:nowrap;max-width:calc(100% + 14px);overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.hl .tag::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--c-rec);margin-right:6px;flex:none}
+.hl.tagin .tag{top:8px;left:8px}
+.hl .tag .hlname{overflow:hidden;text-overflow:ellipsis}
+.hl .tv:not(:empty){margin-right:4px}
+.hl.on.a-lock{animation:lockon 460ms var(--e-spring)}
+@keyframes lockon{from{transform:scale(1.18);opacity:0}}
+.hl.on.a-lock .br{animation:breathe 1.6s ease-in-out .46s infinite}
+.hl.on.a-pulse .br{animation:breathe 1.4s ease-in-out infinite,glow 1.4s ease-in-out infinite}
+@keyframes glow{50%{filter:drop-shadow(0 0 16px var(--c-hlGlow));opacity:.6}}
+@keyframes flash{0%,35%{filter:drop-shadow(0 0 18px var(--c-hl)) brightness(1.6)}}
+@keyframes breathe{50%{transform:translate(var(--bx),var(--by))}}
+.hl .sweep{position:absolute;inset:0;overflow:hidden;border-radius:6px;display:none}
+.hl.a-sweep .sweep{display:block}
+.hl .sweep::after{content:'';position:absolute;left:0;right:0;height:34%;background:linear-gradient(180deg,transparent,var(--c-hlSoft),transparent);animation:sweep 1.8s linear infinite}
+@keyframes sweep{from{top:-34%}to{top:100%}}
+.hl.s-ring .br,.hl.s-frame .br{display:none}
+.hl.s-ring::before{content:'';position:absolute;inset:-5px;border-radius:12px;padding:var(--hl-t);background:conic-gradient(from var(--ang,0deg),var(--c-hl),transparent 30%,var(--c-hl) 50%,transparent 80%,var(--c-hl));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;filter:drop-shadow(0 0 6px var(--c-hlGlow))}
+.hl.s-ring:not(.a-sweep)::before{background:var(--c-hl)}
+.hl.s-ring.a-sweep::before{animation:spin 1.8s linear infinite}
+@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
+@keyframes spin{to{--ang:360deg}}
+.hl.s-frame::before{content:'';position:absolute;inset:-4px;border:var(--hl-t) solid var(--c-hl);border-radius:8px;filter:drop-shadow(0 0 6px var(--c-hlGlow))}
+.hl.on.a-lock.s-ring::before,.hl.on.a-lock.s-frame::before{animation:flash 700ms var(--e-out)}
+.hl.on.a-pulse.s-ring::before,.hl.on.a-pulse.s-frame::before{animation:glow 1.4s ease-in-out infinite}
+.hl.dim{box-shadow:0 0 0 9999px rgba(0,0,0,.35)}
+.hl .dash{position:absolute;inset:-3px;border:1.5px dashed var(--c-hlDash);pointer-events:none}
+.hl.nodash .dash{display:none}
+
+/* ------------------------------------------------ the sample page (stand-in for any site) */
+.views{padding:18px}
+.split{display:flex;gap:22px;align-items:flex-start}
+.desk{position:relative;flex:none;width:1080px;height:680px;border-radius:12px;overflow:hidden;background:var(--c-page);border:1px solid var(--c-line);box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.bchrome{height:38px;display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--c-pageCard);border-bottom:1px solid var(--c-line)}
+.bchrome .dots{display:flex;gap:6px}.bchrome .dots i{width:10px;height:10px;border-radius:50%;background:var(--c-skel)}
+.url{flex:1;min-width:0;height:24px;border-radius:12px;background:var(--c-surface);border:1px solid var(--c-line);color:var(--c-textDim);font-size:11px;display:flex;align-items:center;padding:0 12px;white-space:nowrap;overflow:hidden}
+.ext{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;cursor:pointer}
+.ext:hover{background:var(--c-button)}
+.site{padding:18px 24px;display:flex;flex-direction:column;gap:14px}
+.site-top{display:flex;align-items:center;gap:12px}
+.skel{height:10px;border-radius:5px;background:var(--c-skel)}
+.vid{position:relative;border-radius:10px;overflow:hidden;background:linear-gradient(125deg,#1b2a4a,#3b1d4a 40%,#4a2a1b 70%,#173c35);background-size:300% 300%;cursor:pointer}
+.vid.playing{animation:vidplay 9s ease-in-out infinite}
+@keyframes vidplay{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+.vid .ctl{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;background:linear-gradient(0deg,rgba(0,0,0,.55),transparent);display:flex;align-items:center;gap:10px;color:#fff;font-size:11px;font-family:var(--f-mono)}
+.vid .ctl .track{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.25);position:relative}
+.vid .ctl .track i{position:absolute;left:0;top:0;bottom:0;width:38%;background:#fff;border-radius:2px}
+.strip{position:absolute;left:0;right:0;top:0;height:4px;background:var(--c-missing);opacity:.92}
+.strip i{position:absolute;top:0;bottom:0;left:0;background:var(--c-covered)}
+.row-t{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--c-textDim)}
+.ths{display:flex;gap:12px}
+.th{position:relative;width:138px;display:flex;flex-direction:column;gap:6px;cursor:pointer;user-select:none;-webkit-user-select:none}
+.th .shot{position:relative;height:78px;border-radius:8px;background-size:300% 300%;overflow:hidden}
+.th.playing .shot{animation:vidplay 3s ease-in-out infinite}
+.th .badge{position:absolute;left:6px;top:6px;font-size:9px;font-weight:700;letter-spacing:.06em;padding:1px 6px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;opacity:0;transition:opacity var(--m-fast)}
+.th.playing .badge{opacity:1}
+.th .pbar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.2)}
+.th.playing .pbar i{position:absolute;left:0;top:0;bottom:0;background:#fff;animation:fill 3s linear infinite}
+@keyframes fill{from{width:0}to{width:100%}}
+/* press-and-hold feedback on the phone */
+.th .press{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;opacity:0;background:conic-gradient(#fff calc(var(--hp,0)*1%),rgba(255,255,255,.25) 0);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 4px));mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 4px))}
+.th.pressing .press{opacity:1;animation:hold 450ms linear forwards}
+@property --hp{syntax:'<number>';inherits:false;initial-value:0}
+@keyframes hold{to{--hp:100}}
+.toast{position:absolute;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;z-index:80;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:var(--c-surfaceRaised);border:1px solid var(--c-line);box-shadow:var(--shadow-win);font-size:12px;max-width:90%;transition:opacity var(--m-med) var(--e-out),transform var(--m-med) var(--e-spring);pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast i{width:8px;height:8px;border-radius:50%;background:var(--c-accent);box-shadow:0 0 10px var(--c-accent);flex:none}
+#toastHub{position:fixed}
+#toastPh{top:84px;bottom:auto;transform:translate(-50%,-14px);width:max-content}
+#toastPh.on{transform:translate(-50%,0)}
+.how{width:300px;flex:none;color:var(--c-textDim);font-size:12px;line-height:1.55}
+.how h3{color:var(--c-text);font-size:13px;margin:0 0 6px}
+.how ul{margin:0 0 14px;padding-left:18px}.how li{margin:3px 0}
+.how b{color:var(--c-text)}
+
+/* ------------------------------------------------ NEW: phone */
+.phonewrap{display:flex;gap:30px;align-items:flex-start}
+/* round 12: the frames take a screen preset's real size and are drawn smaller to fit this window (--fz);
+   the screen inside keeps its real CSS size, so every rule reads the true screen */
+.phone,.desk{zoom:var(--fz,1)}
+.phone.tablet{border-radius:26px}
+/* #30: the phone pill is the minimised dock, so it takes the dock's scale */
+.phone .mpill{zoom:var(--pz,.8)}
+.scrgrp{display:inline-flex;gap:6px;align-items:center}.scrgrp[hidden]{display:none}
+.scrnote{margin:0 0 12px;padding:8px 10px;border-radius:8px;border:1px dashed var(--c-line);font-size:11.5px;line-height:1.5;color:var(--c-textDim)}.scrnote b{color:var(--c-text)}
+.phone{position:relative;width:360px;height:740px;border-radius:40px;border:10px solid #050608;background:var(--c-page);overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.45);flex:none}
+.psbar{position:absolute;top:0;left:0;right:0;height:26px;z-index:60;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:11px;color:var(--c-textDim);background:var(--c-pageCard)}
+.pscreen{position:absolute;top:26px;left:0;right:0;bottom:0;display:flex;flex-direction:column}
+.purl{height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 4px 0 10px;background:var(--c-pageCard);border-bottom:1px solid var(--c-line)}
+.purl .tabsn{width:22px;height:22px;border:1.5px solid var(--c-textDim);border-radius:5px;display:grid;place-items:center;font-size:10px;color:var(--c-textDim);flex:none}
+.pscroll{position:relative;flex:1;overflow-y:auto;scrollbar-width:none}
+.pscroll .site{padding:12px;gap:10px}
+.pscroll .ths{flex-wrap:wrap;gap:10px}.pscroll .th{width:calc(50% - 5px)}.pscroll .th .shot{height:86px}
+.win.pwin{width:auto;transform-origin:bottom center}
+/* phone scale: the dock takes about the same share of a phone as the PC dock takes of a desktop */
+:root .phone .win.pwin{--s-2:6px;--s-3:9px;--s-4:12px;--f-xs:9.5px;--f-s:10.5px;--f-m:12px;--f-l:13px;--thumb-w:60px;--thumb-h:34px;font-size:12px}   /* thumbnail +25% (round 12) */
+/* rounds 8-9 (#26, #27): everything inside the phone dock, text included, at 0.8 of round 5.
+   Round 11 (#28): the scale follows the window's width (--pz, set on every move and resize), so a
+   corner drag scales the whole dock like a pop-up window instead of reflowing it. Full width = .8 */
+/* every part of the window except the corner grips (the body arrives from a template, so there is no single
+   wrapper to zoom: rounds 8-9 zoomed a .dockslot that the template had already replaced, so only the title bar shrank) */
+.pwin > :not(.rz){zoom:var(--pz,.8);container-type:inline-size}   /* the narrow-width rules read the scaled layout, which never narrows */
+.pwin .wbar{height:38px;padding:0 20px 0 22px;gap:0}
+.pwin .wbar .logo{width:9px;height:9px}
+.pwin .wbar .title{margin-left:6px}
+.pwin .wbar .icon{position:relative;width:34px;height:34px}
+.pwin .wbar .icon::after{content:'';position:absolute;inset:-9px 0}
+.pwin .wbar .icon svg{width:14px;height:14px}
+.pwin .foot{padding:4px 20px 4px 22px}
+.pwin .rz.nw,.pwin .rz.ne,.pwin .rz.se,.pwin .rz.sw{width:20px;height:20px;z-index:4}
+/* a visible grip in each corner: no hover on a phone, so the handle has to show itself */
+.pwin .rz::after{content:'';position:absolute;width:8px;height:8px;border:2px solid var(--c-lineStrong);opacity:.9}
+.pwin .rz.nw::after{left:4px;top:4px;right:auto;bottom:auto;border-right:0;border-bottom:0;border-radius:4px 0 0 0}
+.pwin .rz.ne::after{right:4px;top:4px;left:auto;bottom:auto;border-left:0;border-bottom:0;border-radius:0 4px 0 0}
+.pwin .rz.se::after{right:4px;bottom:4px;border-left:0;border-top:0;border-radius:0 0 4px 0}
+.pwin .rz.sw::after{left:4px;bottom:4px;border-right:0;border-top:0;border-radius:0 0 0 4px}
+.pwin .count{display:none}
+.pwin .scroll{padding:10px}
+/* phone hub */
+.phub{position:absolute;top:26px;left:0;right:0;bottom:0;z-index:50;display:flex;flex-direction:column;background:var(--c-surface);animation:slideIn var(--m-slow) var(--e-emph)}
+@keyframes slideIn{from{transform:translateX(28px);opacity:0}}
+.pbar{height:52px;flex:none;display:flex;align-items:center;gap:4px;padding:0 10px 0 6px;border-bottom:1px solid var(--c-line)}
+.pbar .ttl{flex:1;font-size:16px;font-weight:var(--f-bold);letter-spacing:-.01em;margin-left:4px}
+.pbody{flex:1;min-height:0;overflow-y:auto;padding:12px;scrollbar-width:none}
+.plist{display:flex;flex-direction:column;gap:10px}
+#phGroupBody{animation:slideIn var(--m-med) var(--e-emph)}
+.pnav{height:64px;flex:none;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border-top:1px solid var(--c-line);background:var(--c-surfaceRaised)}
+.pnav button{position:relative;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--c-textDim);font-size:10.5px;font-weight:var(--f-medium);cursor:pointer}
+.pnav .ic{width:56px;height:28px;border-radius:14px;display:grid;place-items:center;transition:background var(--m-med) var(--e-out),color var(--m-med)}
+.pnav button.on{color:var(--c-text)}
+.pnav button.on .ic{background:var(--c-accentSoft);color:var(--c-accent)}
+.pnav .bd{position:absolute;top:7px;left:calc(50% + 8px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;font-size:9.5px;font-weight:var(--f-bold);display:grid;place-items:center;background:var(--c-button);color:var(--c-textDim)}
+.pnav .bd.live{background:var(--c-rec);color:#fff}
+.prow{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--c-line);border-radius:12px;background:var(--c-surfaceRaised);animation:cardIn var(--m-slow) var(--e-out) both;animation-delay:calc(var(--i,0)*40ms)}
+.prow.rec{border-left:3px solid var(--c-rec)}
+.prow .top{display:flex;gap:10px;align-items:center;min-width:0}
+.prow .shot{position:relative;width:88px;height:50px;border-radius:7px;flex:none;background-size:300% 300%}
+.prow .meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.prow .acts{display:flex;gap:6px;align-items:center}
+.prow .acts .sp{flex:1}
+.psearch{width:100%;height:36px;border-radius:10px;border:1px solid var(--c-line);background:var(--c-button);padding:0 12px;color:var(--c-text);outline:none;margin-bottom:2px}
+.psearch:focus{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accentSoft)}
+.sgl{border:1px solid var(--c-line);border-radius:14px;background:var(--c-surfaceRaised);overflow:hidden}
+.sgl button{width:100%;display:flex;align-items:center;gap:12px;padding:11px 12px;border:0;border-top:1px solid var(--c-line);background:none;text-align:left;cursor:pointer;transition:background var(--m-fast)}
+.sgl button:first-child{border-top:0}
+.sgl button:hover{background:var(--c-button)}
+.sgl .gi{width:32px;height:32px;border-radius:9px;flex:none;display:grid;place-items:center;background:var(--c-accentSoft);color:var(--c-accent)}
+.sgl .gt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.sgl .gt b{font-weight:var(--f-medium)}
+.sgl .gt .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phub .group{margin:0}
+.phub .group h3,.phub .group .gsub{display:none}
+.phub .srow{flex-wrap:wrap;gap:8px 12px;padding:12px 14px}
+.phub .srow .txt{min-width:62%}
+.phub .srow .ctl{flex-wrap:wrap}
+.phub .lookrow{flex-direction:column;align-items:stretch!important}
+.phub .prev{width:auto;margin:14px 14px 4px}
+.phub .txtin,.phub .space{width:100%}
+
+/* ------------------------------------------------ NEW: hub page (PC) */
+.hub{max-width:1120px;margin:0 auto;background:var(--c-surface);border:1px solid var(--c-line);border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.hub-top{display:flex;align-items:center;gap:14px;padding:16px 22px;border-bottom:1px solid var(--c-line);background:linear-gradient(180deg,var(--c-headTop),transparent)}
+.brand{display:flex;align-items:center;gap:10px}
+.brand .tagl{font-size:var(--f-s);color:var(--c-textDim)}
+.tabs{display:flex;gap:4px;margin-left:18px;position:relative}
+.tab{position:relative;border:0;background:transparent;padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--c-textDim);font-weight:var(--f-medium);display:flex;align-items:center;gap:7px;transition:color var(--m-fast),background var(--m-fast)}
+.tab:hover{color:var(--c-text);background:var(--c-button)}
+.tab.on{color:var(--c-text)}
+.tab .n{font-size:var(--f-xs);padding:0 6px;border-radius:999px;background:var(--c-button);color:var(--c-textDim)}
+.tab .n.live{background:var(--c-recSoft);color:var(--c-recText)}
+.tabline{position:absolute;bottom:-17px;height:2px;border-radius:2px;background:var(--c-accent);transition:left var(--m-med) var(--e-out),width var(--m-med) var(--e-out)}
+.hub-body{padding:22px;min-height:560px}
+.pane{animation:paneIn var(--m-med) var(--e-out)}
+@keyframes paneIn{from{opacity:0;transform:translateY(6px)}}
+.ph{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.ph h2{margin:0;font-size:17px;letter-spacing:-.01em}
+.search{width:280px;height:32px;border-radius:8px;border:1px solid var(--c-line);background:var(--c-button);padding:0 12px;color:var(--c-text);outline:none}
+.search:focus{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accentSoft)}
+.fchips{display:flex;gap:6px;margin-bottom:14px}
+.live-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.lcard{display:flex;gap:12px;padding:12px;border:1px solid var(--c-line);border-left:3px solid var(--c-rec);border-radius:12px;background:var(--c-surfaceRaised);animation:cardIn var(--m-slow) var(--e-out) both}
+.lcard .shot{width:128px;height:72px;border-radius:8px;flex:none;background-size:300% 300%}
+.lcard .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.lcard .acts{display:flex;gap:6px;margin-top:auto}
+.hgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.hitem{border:1px solid var(--c-line);border-radius:12px;overflow:hidden;background:var(--c-surfaceRaised);transition:transform var(--m-med) var(--e-out),box-shadow var(--m-med),border-color var(--m-fast);animation:cardIn var(--m-slow) var(--e-out) both;animation-delay:calc(var(--i,0)*35ms)}
+.hitem:hover{transform:translateY(-3px);box-shadow:var(--shadow-card);border-color:var(--c-lineStrong)}
+.hitem .shot{position:relative;height:126px;background-size:cover}
+.hitem .shot .dur{right:6px;bottom:6px}
+.hitem .shot .kind{position:absolute;left:8px;top:8px}
+.hitem .hov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(0,0,0,.45);opacity:0;transition:opacity var(--m-fast)}
+.hitem:hover .hov{opacity:1}
+.hov button{height:28px;padding:0 10px;border-radius:7px;border:0;background:rgba(255,255,255,.92);color:#15171c;font-size:11px;font-weight:600;cursor:pointer}
+.hitem .info{padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+.hitem .nm2{font-weight:var(--f-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.urow{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--c-line);border-radius:12px;background:var(--c-surfaceRaised);margin-bottom:10px}
+.urow .shot{width:96px;height:54px;border-radius:7px;flex:none;background-size:cover}
+.urow .meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ubar{height:6px;border-radius:3px;background:var(--c-missing);position:relative;overflow:hidden;max-width:360px}
+.ubar i{position:absolute;top:0;bottom:0;background:var(--c-covered)}
+.set{display:grid;grid-template-columns:200px 1fr;gap:26px}
+.snav{display:flex;flex-direction:column;gap:2px;position:sticky;top:60px;align-self:start}
+.snav button{text-align:left;border:0;background:transparent;padding:8px 12px;border-radius:8px;color:var(--c-textDim);cursor:pointer;font-weight:var(--f-medium);transition:background var(--m-fast),color var(--m-fast)}
+.snav button:hover{background:var(--c-button);color:var(--c-text)}
+.snav button.on{background:var(--c-accentSoft);color:var(--c-text);box-shadow:inset 3px 0 0 var(--c-accent)}
+.group{scroll-margin-top:64px;border:1px solid var(--c-line);border-radius:14px;background:var(--c-surfaceRaised);margin-bottom:16px;overflow:hidden}
+.group h3{margin:0;padding:14px 18px 4px;font-size:13px;letter-spacing:.01em}
+.group .gsub{padding:0 18px 8px;color:var(--c-textDim);font-size:var(--f-s)}
+.srow{display:flex;align-items:center;gap:16px;padding:12px 18px;border-top:1px solid var(--c-line)}
+.srow .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.srow .txt b{font-weight:var(--f-medium)}
+.srow .ctl{flex:none;display:flex;align-items:center;gap:8px}
+.tg{position:relative;width:38px;height:22px;border-radius:11px;background:var(--c-missing);border:0;cursor:pointer;transition:background var(--m-med) var(--e-out);flex:none}
+.tg::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform var(--m-med) var(--e-spring)}
+.tg.on{background:var(--c-accent)}
+.tg.on::after{transform:translateX(16px)}
+.txtin{height:30px;width:200px;border-radius:7px;border:1px solid var(--c-line);background:var(--c-button);padding:0 10px;color:var(--c-text);outline:none}
+.txtin:focus{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accentSoft)}
+.sws{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button.sw{position:relative;width:34px;height:34px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0;background:var(--sw);box-shadow:inset 0 0 0 3px var(--c-surfaceRaised);transition:transform var(--m-fast) var(--e-spring)}
+button.sw:hover{transform:scale(1.08)}
+button.sw.on{border-color:var(--sw)}
+button.sw.custom{background:conic-gradient(#ff5c8a,#ffb23d,#7cf29a,#34e3c8,#5aa9ff,#a78bfa,#ff5c8a)}
+button.sw.custom.on{border-color:var(--c-accent)}
+.swl{font-size:var(--f-xs);color:var(--c-textDim);text-align:center;margin-top:3px}
+.swc{display:flex;flex-direction:column;align-items:center}
+#ownCol{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.lookrow{display:flex;align-items:flex-start;border-top:1px solid var(--c-line)}
+.prev{position:relative;width:260px;height:146px;border-radius:10px;margin:6px 18px 16px;flex:none}
+.prev .hl{opacity:1;pointer-events:auto;cursor:pointer;left:30px;top:40px;right:30px;bottom:24px}
+.space{height:10px;border-radius:5px;background:var(--c-missing);overflow:hidden;display:flex;width:320px}
+.space i{height:100%}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:var(--f-s);color:var(--c-textDim)}
+.kv b{color:var(--c-text);font-weight:var(--f-medium)}
+.warnrow{display:flex;gap:10px;align-items:flex-start;padding:12px 18px;background:var(--c-stallSoft);border-top:1px solid var(--c-line);color:var(--c-text);font-size:var(--f-s);line-height:1.5}
+
+.caption{max-width:1080px;margin:26px auto 40px;color:var(--c-textDim);line-height:1.6;font-size:12.5px;padding:0 18px}
+.caption h3{color:var(--c-text);font-size:13px;margin:18px 0 6px}
+.caption li{margin:3px 0}
+.caption b{color:var(--c-text)}
+</style>
+</head>
+<body class="marks">
+
+<div class="mbar" data-part="P0 Mock controls">
+  <b>View</b><button data-view="pc">PC window</button><button data-view="phone">Phone</button><button data-view="phonehub">Phone hub</button><button data-view="hub">Hub page</button>
+  <span class="scrgrp" id="scrPh"><span class="sep"></span><b>Screen</b><button data-scr="phone">Phone</button><button data-scr="big">Big phone</button><button data-scr="side">Phone sideways</button><button data-scr="tab">Tablet</button><button data-scr="tabside">Tablet sideways</button></span>
+  <span class="scrgrp" id="scrPc"><span class="sep"></span><b>Screen</b><button data-mon="win">Small window</button><button data-mon="hd">1366 laptop</button><button data-mon="fhd">1080p monitor</button><button data-mon="qhd">1440p monitor</button></span>
+  <span class="sep"></span><b>State</b><button data-rec="0">Idle</button><button data-rec="1">Recording</button>
+  <span class="sep"></span><b>Theme</b><button data-theme="dark">Dark</button><button data-theme="light">Light</button>
+  <span class="sep"></span><b title="Same switch as Settings, Dock, Animations">Animations</b><button data-motion="full">Full</button><button data-motion="reduced">Reduced</button><button data-motion="off">Off</button>
+  <span class="sep"></span><button id="marksBtn" class="on">Outline new parts</button><button id="resetBtn">Reset</button>
+</div>
+
+<!-- The dock's content, shared by the PC window and the phone dock -->
+<template id="dockTpl">
+  <div class="hoverbar new" data-part="P5 Hover mode bar" hidden>
+    <div class="row"><b class="pc-only">HOVER MODE</b><b class="ph-only">CATCH MODE</b><span class="sub pc-only" style="flex:1">catching previews</span><span class="sub ph-only" style="flex:1">press and hold a preview</span><span class="sub pc-only">grab</span><span class="kbd pc-only">Alt+Shift+D</span></div>
+    <div class="chips"><span class="chip on" data-opt="hold">Hold the preview</span><span class="chip on" data-opt="auto">Auto-record</span></div>
+  </div>
+  <div class="scroll">
+    <section class="caughtsec new" data-part="P8 Caught previews" hidden>
+      <div class="sec"><span class="sec-t">Caught previews · <span class="ccount">0</span></span><button class="gbtn clearc"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 3l6 6M9 3L3 9"/></svg>Clear</button></div>
+      <div class="cards caught"></div>
+    </section>
+    <section class="playbacks" data-part="P6 Playbacks">
+      <div class="sec"><span class="sec-t">Playbacks on this page · 2</span><button class="gbtn new recall"><span class="rd"></span><span class="pc-only">Record all playing</span><span class="ph-only">Record all</span></button></div>
+      <div class="cards">
+        <div class="card open" data-card="main" style="--i:0" data-part="P7 Open card">
+          <button class="card-head"><span class="thumbwrap"><span class="thumb" style="background-image:linear-gradient(125deg,#1b2a4a,#3b1d4a,#4a2a1b)"></span><span class="dur">2:14</span></span><span class="card-text"><span class="card-name">@ana_cooks · pasta in 30 seconds</span><span class="card-meta"><span class="pill ready st-pill">READY</span><span class="pill fast">DIRECT</span><span class="sub">1280x720</span></span></span><span class="chev">&#9654;</span></button>
+          <div class="mini"><i style="width:0"></i></div>
+          <div class="cb"><div><div class="card-body">
+            <div class="status"><span class="dot st-dot"></span><span class="status-text st-text">Ready</span><button class="gbtn trimbtn new" hidden title="Save only part of the recording"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="3" cy="3.2" r="1.6"/><circle cx="3" cy="8.8" r="1.6"/><path d="M4.4 4.1L10.5 9.5M4.4 7.9L10.5 2.5"/></svg>Trim</button></div>
+            <div class="coverage st-cov" hidden><div class="trimwrap"><div class="bar"><i style="width:0"></i><span class="tout l"></span><span class="tsel"></span><span class="tout r"></span></div><span class="hdl s" data-h="s" title="Start"><b class="tip"></b></span><span class="hdl e" data-h="e" title="End"><b class="tip"></b></span></div><div class="scale"><span>0:00</span><span>2:14</span></div><div class="sub st-covt">0:00 of 2:14 recorded</div>
+              <div class="trimctl new" data-part="P33 Trim tool" hidden>
+                <div class="trow"><span class="label">Start</span><input class="tin" data-h="s" spellcheck="false"><button class="gbtn tnow" data-h="s">Set to now</button></div>
+                <div class="trow"><span class="label">End</span><input class="tin" data-h="e" spellcheck="false"><button class="gbtn tnow" data-h="e">Set to now</button></div>
+                <div class="sub tsum"></div>
+                <div class="sub tsave">Saves as <b></b></div>
+                <div class="parts"></div>
+                <div class="sub">Dragging a handle shows that moment in the page's own player. Stays set after each save, so you can save several parts. While Trim is on, auto-save at 100% waits for you.</div>
+              </div></div>
+            <div class="grid">
+              <label class="label">Name</label><div class="stack"><div class="field"><input class="nm" value="@ana_cooks · pasta in 30 seconds" spellcheck="false"></div></div>
+              <span class="label">Speed</span><div class="seg"><button class="on">1x</button><button>1.5x</button><button>2x</button></div>
+              <label class="label">Output</label><div class="stack"><select class="select"><option>Same as source (1280x720)</option><option>Auto (1080p+)</option><option>2160p</option><option>1440p</option><option>1080p</option><option>720p</option><option>480p</option></select><span class="sub">MP4</span></div>
+            </div>
+            <div class="actions st-acts"><button class="btn rec">Record</button></div>
+            <div class="dc"><div class="dc-head"><span class="pill fast">DIRECT</span><span class="dc-title">Video file · 2:14</span><button class="btn small">Download instantly</button></div>
+              <div class="sub">Copies the stream the page already loads, without playing it. Faster than recording, and the quality is the source's. cdn.example.com</div>
+              <div class="sub saveas">Saves as <b>@ana_cooks · pasta in 30 seconds.mp4</b></div></div>
+          </div></div></div>
+        </div>
+        <div class="card" data-card="side" style="--i:1">
+          <button class="card-head"><span class="thumbwrap"><span class="thumb" style="background-image:linear-gradient(125deg,#0f3a3a,#1b6b5a)"></span><span class="dur">0:30</span></span><span class="card-text"><span class="card-name">Sponsored clip · 0:30</span><span class="card-meta"><span class="pill ready">READY</span><span class="sub">640x360</span></span></span><span class="chev">&#9654;</span></button>
+          <div class="mini"><i style="width:0"></i></div>
+          <div class="cb"><div><div class="card-body"><div class="status"><span class="dot"></span><span class="status-text">Ready</span></div><div class="actions"><button class="btn rec">Record</button></div></div></div></div>
+        </div>
+      </div>
+    </section>
+    <section class="block" data-part="P9 Other tabs">
+      <div class="sec"><span class="sec-t">Recording in other tabs</span></div>
+      <ul class="list"><li><span class="dot rec"></span><span class="meta"><div class="name">Lecture 4 · Fourier series</div><div class="sub">youtube.com · 12:40 recorded</div></span><button class="btn small">Go to tab</button></li></ul>
+    </section>
+    <section class="block" data-part="P10 Unfinished">
+      <div class="sec"><span class="sec-t">Unfinished recordings</span></div>
+      <ul class="list"><li class="ur"><div class="ur-top"><span class="thumb" style="background-image:linear-gradient(125deg,#3a2a12,#7a4a1b)"></span><span class="meta"><div class="name">Test clip</div><div class="sub">0:05 of 0:25 · tab closed</div></span></div>
+        <div class="ur-acts"><button class="btn small acc cont new" data-c="test"></button><span class="sp"></span><button class="btn small">Save</button><button class="btn small">Discard</button></div></li></ul>
+    </section>
+  </div>
+  <footer class="foot" data-part="P11 Footer"><button class="vbtn aboutlink new" title="About RedDot"><span class="vt">v1.2.0</span><span class="upd">v1.3.0 is out</span></button><span class="links"><button class="gbtn new openhub"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="1.5" width="3.6" height="3.6" rx=".8"/><rect x="6.9" y="1.5" width="3.6" height="3.6" rx=".8"/><rect x="1.5" y="6.9" width="3.6" height="3.6" rx=".8"/><rect x="6.9" y="6.9" width="3.6" height="3.6" rx=".8"/></svg><span class="gl">Open hub</span></button><button class="gbtn new reloadx" title="Reload extension"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 6a4 4 0 1 1-1.2-2.85"/><path d="M9.6 1.4v2.4H7.2"/></svg><span class="gl">Reload extension</span></button></span></footer>
+</template>
+
+<div class="views">
+
+<!-- ============================================ PC -->
+<section id="v-pc" class="view">
+ <div class="split">
+  <div class="desk" id="desk" data-part="P1 Sample page">
+    <div class="bchrome"><span class="dots"><i></i><i></i><i></i></span><span class="url">videos.example.com/watch/pasta-in-30-seconds</span>
+      <span class="ext" id="extIcon" title="RedDot (Alt+Shift+R)"><span class="logo"></span></span></div>
+    <div class="site">
+      <div class="site-top"><span style="width:26px;height:26px;border-radius:7px;background:var(--c-skel)"></span><span class="skel" style="width:120px"></span><span style="flex:1"></span><span class="skel" style="width:220px;height:26px;border-radius:13px"></span></div>
+      <div class="vid playing mainvid" style="width:600px;height:338px" data-target="main" data-name="@ana_cooks · pasta in 30 seconds">
+        <div class="strip" hidden><i style="width:0"></i></div>
+        <div class="ctl"><span>0:51</span><span class="track"><i></i></span><span>2:14</span></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:7px;width:600px"><span class="skel" style="width:70%;height:13px"></span><span class="skel" style="width:40%"></span></div>
+      <span class="row-t">More like this · previews play while hovered</span>
+      <div class="ths" id="thsPc"></div>
+    </div>
+    <div class="hl" id="hlPc" data-part="P2 Highlight"><span class="br tl"></span><span class="br tr"></span><span class="br bl"></span><span class="br brr"></span><span class="sweep"></span><span class="dash"></span><span class="ret"></span><span class="tag"><span class="tv"></span><span class="hlname"></span></span></div>
+    <section class="win new" id="win" data-part="P3 Dock window">
+      <header class="wbar" data-part="P4 Title bar">
+        <span class="logo"></span><span class="title">RedDot</span><span class="count">2 playbacks</span><span class="sp"></span>
+        <button class="icon hovbtn" title="Hover mode: catch previews (Alt+Shift+H)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg></button>
+        <button class="icon openhub" title="Open the hub (history, settings)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg></button>
+        <button class="icon minbtn" title="Minimise to a pill"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3 7h8"/></svg></button>
+        <button class="icon closebtn" title="Hide dock (recording keeps going)"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button>
+      </header>
+      <div class="dockslot"></div>
+      <span class="rz n" data-e="n"></span><span class="rz s" data-e="s"></span><span class="rz e" data-e="e"></span><span class="rz w" data-e="w"></span>
+      <span class="rz nw" data-e="nw"></span><span class="rz ne" data-e="ne"></span><span class="rz se" data-e="se"></span><span class="rz sw" data-e="sw"></span>
+    </section>
+    <div class="mpill new" id="pill" data-part="P12 Minimised pill" hidden><span class="logo"></span><span class="what">RedDot</span><span class="time"></span><span class="ring" hidden></span><button class="icon pillopen" title="Open"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9l3-3 3 3"/></svg></button></div>
+    <div class="toast" id="toastPc"><i></i><span></span></div>
+  </div>
+  <aside class="how">
+    <p class="scrnote" id="scrNotePc"></p>
+    <h3>Try it</h3>
+    <ul>
+      <li><b>Drag</b> the title bar. Near an edge or corner a guide lights up and it <b>snaps</b> there when you let go.</li>
+      <li><b>Resize</b> from any edge or corner, the <b>top</b> one included.</li>
+      <li><b>Double-click</b> the title bar: back to the right edge, default size.</li>
+      <li><b>&#8211;</b> shrinks it to a <b>pill</b>. Drag the pill anywhere; click it to open. It shows REC, time and progress while recording.</li>
+      <li><b>Hover a card</b>: the sight locks onto its video. <b>Hover the video</b>: its card lights up. <b>Click inside the sight</b>: picks that video.</li>
+      <li><b>Trim</b>: set State to Recording, then press <b>Trim</b> in the open entry. Drag the two handles (the page's player jumps to show the spot), type a time, or use Set to now. Save part keeps the selection, so you can save more parts.</li>
+      <li><b>Hover mode</b> (crosshair): hover the previews under the player. Each one is caught into the dock, kept playing after you leave, and recorded. Press <span class="kbd">D</span> over one to stand in for <span class="kbd">Alt+Shift+D</span> (grab).</li>
+      <li><b>Continue &#9662;</b> on the unfinished recording: pick which page to continue on.</li>
+      <li>The red dot in the fake toolbar hides or shows the dock.</li>
+    </ul>
+    <h3>Position</h3>
+    <p>Kept the same on every site and through restarts; pulled back on screen if the window gets smaller.</p>
+  </aside>
+ </div>
+</section>
+
+<!-- ============================================ PHONE -->
+<section id="v-phone" class="view" hidden>
+ <div class="phonewrap">
+  <div class="phone" id="phone" data-part="P13 Phone page">
+    <div class="psbar"><span>9:41</span><span>5G &#9646;&#9646;&#9646;</span></div>
+    <div class="pscreen" id="pscreen">
+      <div class="purl"><span class="url">videos.example.com/watch/pasta…</span><span class="tabsn">3</span><button class="icon" id="phMenu" title="Browser menu"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>
+      <div class="pscroll" id="pscroll">
+        <div class="site">
+          <div class="vid playing mainvid" style="height:186px" data-target="main" data-name="@ana_cooks · pasta in 30 seconds"><div class="strip" hidden><i style="width:0"></i></div><div class="ctl"><span>0:51</span><span class="track"><i></i></span><span>2:14</span></div></div>
+          <span class="skel" style="width:80%;height:12px"></span><span class="skel" style="width:45%"></span>
+          <span class="row-t">More like this · hold to preview</span>
+          <div class="ths" id="thsPhone"></div>
+        </div>
+        <div class="hl" id="hlPh"><span class="br tl"></span><span class="br tr"></span><span class="br bl"></span><span class="br brr"></span><span class="sweep"></span><span class="dash"></span><span class="ret"></span><span class="tag"><span class="tv"></span><span class="hlname"></span></span></div>
+      </div>
+      <section class="win pwin new" id="pwin" data-part="P14 Phone dock">
+        <header class="wbar" data-part="P4b Phone title bar"><span class="logo"></span><span class="title">RedDot</span><span class="count">2 playbacks</span><span class="sp"></span>
+          <button class="icon hovbtn" title="Catch mode"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg></button>
+          <button class="icon openhub" title="Open the hub"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg></button>
+          <button class="icon minbtn" title="Minimise to a pill"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3 7h8"/></svg></button>
+          <button class="icon closebtn" title="Hide"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button></header>
+        <div class="dockslot"></div>
+        <span class="rz nw" data-e="nw"></span><span class="rz ne" data-e="ne"></span><span class="rz se" data-e="se"></span><span class="rz sw" data-e="sw"></span>
+      </section>
+      <div class="mpill new" id="pillPh" data-part="P21 Phone pill" hidden><span class="logo"></span><span class="what">RedDot</span><span class="time"></span><span class="ring" hidden></span><button class="icon pillopen" title="Open"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9l3-3 3 3"/></svg></button></div>
+    </div>
+    <div class="phub new" id="phub" data-part="P23 Phone hub" hidden>
+      <header class="pbar"><button class="icon" id="phBack" title="Back"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 4L6 9l5 5"/></svg></button><span class="ttl" id="phTitle">Recording now</span><span class="logo" id="phLogo"></span></header>
+      <div class="pbody" id="phBody"><div class="plist" id="phList"></div><div id="phGroupBody" data-part="P24 Phone settings screen" hidden></div></div>
+      <nav class="pnav" id="phNav" data-part="P32 Phone tabs">
+        <button data-t="unf"><span class="ic"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="6.5"/><path d="M9 5.5V9l2.5 1.5"/></svg></span>Unfinished<span class="bd">2</span></button>
+        <button data-t="hist"><span class="ic"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h10M4 9h10M4 13h7"/></svg></span>History</button>
+        <button data-t="set"><span class="ic"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="2.5"/><path d="M9 2v2.2M9 13.8V16M2 9h2.2M13.8 9H16M4 4l1.6 1.6M12.4 12.4L14 14M4 14l1.6-1.6M12.4 5.6L14 4"/></svg></span>Settings</button>
+      </nav>
+    </div>
+    <div class="toast" id="toastPh"><i></i><span></span></div>
+  </div>
+  <aside class="how">
+    <p class="scrnote" id="scrNotePh"></p>
+    <h3>Phone: the dock floats, like on PC</h3>
+    <ul>
+      <li><b>Drag the title bar</b> anywhere; it snaps to the edges and corners when close. <b>Resize</b> from the four corners (the grips); the edges, the top one included, are for moving it. <b>Double-tap</b> the title bar: back to the bottom, full width, default height.</li>
+      <li><b>Sized by the screen it finds</b> (Screen, in the bar above): a touch screen with a short side under 600px is a phone, 600 and up a tablet. The dock is one layout scaled to its window, like a pop-up window: on a phone it spans 85 to 100% of the short side (full width by default), on a tablet 40 to 65% (half by default, bottom right). Sideways it is still sized by the short side, so turning the phone does not blow it up. Never smaller than 2/3 scale, where names are 8px. The pill takes the same scale.</li>
+      <li><b>&#8211;</b> shrinks it to the same <b>pill</b> as on PC. Drag it anywhere; tap it to open the dock again. While recording it shows REC, the time and a progress ring.</li>
+      <li><b>No hover on a phone</b>, so the hover tool becomes <b>press and hold</b>: hold a preview to play it. With the crosshair on (catch mode), it's caught into the dock, kept playing after you let go, and recorded.</li>
+      <li><b>Press and hold an entry</b> in the dock: the page scrolls to its video and the sight shows on it (a phone's stand-in for hovering). A plain tap still opens the entry. <b>Tap a video</b>: the sight shows; <b>tap inside the sight</b>: picks it.</li>
+      <li><b>Trim</b> (State: Recording, then the Trim button in the open entry): bigger handles and Set to now buttons, made for fingers.</li>
+      <li><b>&#8942;</b> in the address bar: show or hide RedDot, open the hub. Phone browsers keep extensions in that menu.</li>
+      <li>The grid button opens the <b>hub as a phone page</b>: Unfinished, History and Settings at the bottom (no Recording tab: a phone only records the tab in front), settings as a list you tap into, back arrow at the top.</li>
+      <li>The <b>version</b> at the bottom left of the dock opens About; it says when an update is out.</li>
+    </ul>
+  </aside>
+ </div>
+</section>
+
+<!-- ============================================ HUB -->
+<section id="v-hub" class="view" hidden>
+ <div class="hub new" data-part="P15 Hub page">
+  <header class="hub-top">
+    <div class="brand"><span class="logo live"></span><span class="title" style="font-size:16px">RedDot</span><span class="tagl">stream capture</span></div>
+    <nav class="tabs" id="tabs"><button class="tab on" data-tab="now">Recording now <span class="n live">2</span></button><button class="tab" data-tab="unf">Unfinished <span class="n">2</span></button><button class="tab" data-tab="hist">History <span class="n">24</span></button><button class="tab" data-tab="set">Settings</button><span class="tabline" id="tabline"></span></nav>
+    <span style="flex:1"></span><span class="sub">v1.2.0</span>
+  </header>
+  <div class="hub-body" id="hubBody">
+   <div class="pane" data-pane="now" data-part="P16 Recording now">
+     <div class="ph"><h2>Recording now</h2><span class="sub">Every recording, in every tab and window.</span></div>
+     <div class="live-grid">
+       <div class="lcard"><span class="shot vid playing" style="background-image:linear-gradient(125deg,#1b2a4a,#3b1d4a,#4a2a1b)"></span><div class="body"><div class="card-name">@ana_cooks · pasta in 30 seconds</div><div class="sub">videos.example.com · this window</div><div class="bar"><i class="lbar" style="width:38%"></i></div><div class="sub"><span class="ltime">0:51</span> of 2:14 recorded · 1 gap</div><div class="acts"><button class="btn small">Go to tab</button><button class="btn small primary">Save now</button><button class="btn small">Stop</button></div></div></div>
+       <div class="lcard" style="animation-delay:45ms"><span class="shot vid playing" style="background-image:linear-gradient(125deg,#13304a,#1d4a6b,#0f2a3a)"></span><div class="body"><div class="card-name">Lecture 4 · Fourier series</div><div class="sub">youtube.com · background tab, kept recording</div><div class="bar"><i style="width:64%"></i></div><div class="sub">12:40 of 19:58 recorded</div><div class="acts"><button class="btn small">Go to tab</button><button class="btn small primary">Save now</button><button class="btn small">Stop</button></div></div></div>
+     </div>
+   </div>
+   <div class="pane" data-pane="unf" hidden data-part="P17 Unfinished">
+     <div class="ph"><h2>Unfinished</h2><span class="sub">Kept after their tab closed. Deleted after 14 days (Settings, Storage &amp; history).</span></div>
+     <div class="urow"><span class="shot" style="background-image:linear-gradient(125deg,#3a2a12,#7a4a1b)"></span><div class="meta"><div class="card-name">Test clip</div><div class="sub">0:05 of 0:25 · tab closed 2 h ago · 127.0.0.1</div><div class="ubar"><i style="left:0;width:20%"></i></div></div><button class="btn small acc cont" data-c="test"></button><button class="btn small primary">Save</button><button class="btn small">Discard</button></div>
+     <div class="urow"><span class="shot" style="background-image:linear-gradient(125deg,#2a123a,#5a1b7a)"></span><div class="meta"><div class="card-name">@bo.films · street race</div><div class="sub">0:41 of 1:12 · browser closed yesterday · tiktok.com · one page found</div><div class="ubar"><i style="left:0;width:30%"></i><i style="left:38%;width:27%"></i></div></div><button class="btn small acc cont" data-c="race"></button><button class="btn small primary">Save</button><button class="btn small">Discard</button></div>
+   </div>
+   <div class="pane" data-pane="hist" hidden data-part="P18 History">
+     <div class="ph"><h2>History</h2><input class="search" placeholder="Search names and sites"></div>
+     <div class="fchips"><span class="chip on">All</span><span class="chip">Recordings</span><span class="chip">Direct copies</span><span class="chip">This week</span></div>
+     <div class="hgrid" id="hgrid"></div>
+   </div>
+   <div class="pane" data-pane="set" hidden data-part="P19 Settings">
+     <div class="set">
+       <nav class="snav" id="snav"><button class="on" data-go="g-save">Saving</button><button data-go="g-rec">Recording</button><button data-go="g-dock">Dock</button><button data-go="g-hover">Hover tool</button><button data-go="g-store">Storage &amp; history</button><button data-go="g-look">Appearance</button><button data-go="g-priv">Private windows</button><button data-go="g-about">About</button></nav>
+       <div id="setBody">
+        <div class="group" id="g-save"><h3>Saving</h3>
+          <div class="srow"><div class="txt"><b>Save automatically at 100%</b><span class="sub">When a recording has every second, it saves by itself.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow"><div class="txt"><b>Ask where to save each file</b><span class="sub">Off: straight into the folder below.</span></div><div class="ctl"><button class="tg"></button></div></div>
+          <div class="srow new" data-part="P37 Save to"><div class="txt"><b>Save to</b><span class="fpath"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg><span id="fpathT">Downloads › RedDot</span></span><span class="sub" id="fpathSub"></span></div><div class="ctl"><button class="btn small" id="chooseFolder">Choose folder</button><button class="icon" id="resetFolder" title="Back to Downloads › RedDot" hidden><svg width="12" height="12" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button></div></div>
+          <div class="srow"><div class="txt"><b>File name</b><span class="sub fname-ex">pasta in 30 seconds.mp4</span></div><div class="ctl"><div class="seg" id="fnSeg"><button class="on" data-fn="n">Name</button><button data-fn="s">Name + site</button><button data-fn="d">Name + date</button></div></div></div>
+        </div>
+        <div class="group" id="g-rec"><h3>Recording</h3>
+          <div class="srow"><div class="txt"><b>Default output size</b></div><div class="ctl"><select class="select" style="width:200px"><option>Same as source</option><option>Auto (1080p+)</option><option>1080p</option><option>720p</option></select></div></div>
+          <div class="srow"><div class="txt"><b>Record sound</b></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow pc-only"><div class="txt"><b>Keep recording in background tabs</b><span class="sub">Needs one click on the RedDot icon per tab.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow pc-only new"><div class="txt"><b>Mute while recording</b><span class="sub">Only the tab goes quiet. The file keeps its sound either way.</span></div><div class="ctl"><div class="seg" id="muteSeg"><button data-v="off">Off</button><button data-v="bg">In the background</button><button data-v="all">Always</button></div></div></div>
+          <div class="srow ph-only new"><div class="txt"><b>Recording in the background</b><span class="sub">On a phone, a recording pauses while its tab isn't in front, and when you leave the browser. Phone browsers don't let extensions keep it going.</span></div></div>
+        </div>
+        <div class="group" id="g-dock"><h3>Dock</h3>
+          <div class="srow"><div class="txt"><b>Open by itself when a page plays a video</b></div><div class="ctl"><button class="tg"></button></div></div>
+          <div class="srow"><div class="txt"><b>Start minimised</b><span class="sub">Opens as the pill.</span></div><div class="ctl"><button class="tg"></button></div></div>
+          <div class="srow"><div class="txt"><b>Show direct copies</b></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow new"><div class="txt"><b>Animations</b><span class="sub">Full by default. If your system asks for less motion, Full plays as Reduced.</span></div><div class="ctl"><div class="seg" id="motSeg"><button data-motion="full">Full</button><button data-motion="reduced">Reduced</button><button data-motion="off">Off</button></div></div></div>
+          <div class="srow"><div class="txt"><b>Window position</b><span class="sub">Remembered on every site.</span></div><div class="ctl"><button class="btn small" id="resetPos">Put it back</button></div></div>
+        </div>
+        <div class="group" id="g-hover"><h3>Hover tool</h3>
+          <div class="srow"><div class="txt"><b>Hold a caught preview</b><span class="sub">Keeps it playing after your pointer leaves (or your finger lifts).</span></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow"><div class="txt"><b>Record previews as soon as they play</b></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow pc-only"><div class="txt"><b>Grab the video under the pointer</b><span class="sub">Direct copy if there is one, otherwise records it.</span></div><div class="ctl"><span class="kbd">Alt+Shift+D</span><button class="btn small" data-act="keys">Change…</button></div></div>
+          <div class="srow pc-only"><div class="txt"><b>Turn hover mode on or off</b></div><div class="ctl"><span class="kbd">Alt+Shift+H</span><button class="btn small" data-act="keys">Change…</button></div></div>
+          <div class="srow ph-only"><div class="txt"><b>On a phone</b><span class="sub">Press and hold a preview to play and catch it. Hold time 0.45 s.</span></div></div>
+        </div>
+        <div class="group" id="g-store"><h3>Storage &amp; history</h3>
+          <div class="srow"><div class="txt"><b>Keep a history of saves</b></div><div class="ctl"><button class="tg on"></button></div></div>
+          <div class="srow"><div class="txt"><b>Delete unfinished recordings after</b></div><div class="ctl"><select class="select" style="width:140px"><option>7 days</option><option selected>14 days</option><option>30 days</option><option>Never</option></select></div></div>
+          <div class="srow"><div class="txt"><b>Space used</b><div class="space" style="margin-top:6px"><i style="width:46%;background:var(--c-accent)"></i><i style="width:12%;background:var(--c-stall)"></i></div><span class="sub">312 MB unfinished recordings · 84 KB history</span></div><div class="ctl"><button class="btn small">Clear unfinished</button><button class="btn small">Clear history</button></div></div>
+        </div>
+        <div class="group" id="g-look"><h3>Appearance</h3><div class="gsub">Changes apply at once, here and in every open dock.</div>
+          <div class="srow"><div class="txt"><b>Theme</b></div><div class="ctl"><div class="seg" id="themeSeg"><button data-theme="dark">Dark</button><button data-theme="light">Light</button><button data-theme="system">System</button></div></div></div>
+          <div class="srow"><div class="txt"><b>Palette</b><span class="sub">The accent: highlight, focus, toggles, progress. Recording red never changes.</span></div><div class="ctl"><div class="sws" id="sws"></div></div></div>
+          <div class="lookrow">
+            <div class="prev vid playing"><div class="hl on" id="hlP"><span class="br tl"></span><span class="br tr"></span><span class="br bl"></span><span class="br brr"></span><span class="sweep"></span><span class="dash"></span><span class="ret"></span><span class="tag"><span class="tv"></span><span class="hlname">preview</span></span></div></div>
+            <div style="flex:1">
+              <div class="srow" style="border-top:0"><div class="txt"><b>Highlight style</b></div><div class="ctl"><div class="seg" id="hlStyle"><button data-v="sight">Sight</button><button data-v="ring">Glow ring</button><button data-v="frame">Frame</button></div></div></div>
+              <div class="srow"><div class="txt"><b>Highlight animation</b><span class="sub">Works with every style. The preview replays every few seconds.</span></div><div class="ctl"><div class="seg" id="hlAnim"><button data-v="lock">Lock on</button><button data-v="sweep">Sweep</button><button data-v="pulse">Pulse</button><button data-v="none">None</button></div></div></div>
+              <div class="srow"><div class="txt"><b>Highlight colour</b></div><div class="ctl"><div class="seg" id="hlCol"><button data-v="accent">Palette</button><button data-v="own">Own colour</button></div><input type="color" id="hlOwn" value="#ffd23f" hidden></div></div>
+              <div class="srow new"><div class="txt"><b>Dashed outline</b><span class="sub">The yellow dashed frame inside the sight.</span></div><div class="ctl"><button class="tg on" id="hlDash"></button></div></div>
+              <div class="srow"><div class="txt"><b>Thickness</b></div><div class="ctl"><input type="range" id="hlThick" min="2" max="5" value="3"></div></div>
+              <div class="srow"><div class="txt"><b>Clicking the highlight</b><span class="sub">Picks the video in the dock; or lets clicks through to the page.</span></div><div class="ctl"><div class="seg" id="hlClick"><button data-v="pick">Picks the video</button><button data-v="pass">Clicks through</button></div></div></div>
+              <div class="srow"><div class="txt"><b>Dim the rest of the page</b></div><div class="ctl"><button class="tg" id="hlDim"></button></div></div>
+            </div>
+          </div>
+          <div class="srow"><div class="txt"><b>Dock size</b></div><div class="ctl"><div class="seg" id="dSize"><button data-v="compact">Compact</button><button data-v="normal">Normal</button><button data-v="large">Large</button></div></div></div>
+          <div class="srow"><div class="txt"><b>Dock surface</b><span class="sub">Glass lets the page show through, blurred.</span></div><div class="ctl"><div class="seg" id="dSurf"><button data-v="glass">Glass</button><button data-v="solid">Solid</button></div></div></div>
+          <div class="srow"><div class="txt"><b>Corners</b></div><div class="ctl"><div class="seg" id="dCorn"><button data-v="6">Square</button><button data-v="14">Soft</button><button data-v="22">Round</button></div></div></div>
+        </div>
+        <div class="group" id="g-priv"><h3>Private windows</h3>
+          <div class="srow"><div class="txt"><b>Allowed in private windows</b><span class="sub">The browser decides this, not RedDot. Without it the icon does nothing in a private window.</span></div><div class="ctl"><span class="pill held">NOT ALLOWED</span><button class="btn small" data-act="details">Open RedDot's details</button></div></div>
+          <div class="warnrow">Turn on <b>&nbsp;Allow in private&nbsp;</b> (Vivaldi, Chrome) or <b>&nbsp;Allow in InPrivate&nbsp;</b> (Edge) on RedDot's details page. A reinstall or a new folder switches it off again.</div>
+        </div>
+        <div class="group" id="g-about"><h3>About</h3>
+          <div class="sigwrap new" data-part="P35 RedDot card"><div class="sig" id="sigCard"><svg class="wm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18V6l12 12V6"/><path d="M4.5 20.4c5-1.6 11-2.2 15 .2"/></svg>
+            <div class="hd"><svg class="appic" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2" fill="none" stroke="var(--c-textDim)" stroke-width="1.6"/><circle cx="10" cy="10" r="3.3" fill="var(--c-rec)"/></svg><span class="by">BUILT BY</span></div>
+            <span class="signame" id="sigName">niccc2007</span>
+            <svg class="flo" width="210" height="14" viewBox="0 0 210 14"><defs><linearGradient id="floG" gradientUnits="userSpaceOnUse" x1="0" y1="7" x2="210" y2="7"><stop offset="0" style="stop-color:currentColor"/><stop offset=".34" style="stop-color:currentColor" stop-opacity=".62"/><stop offset=".72" style="stop-color:currentColor" stop-opacity=".16"/><stop offset="1" style="stop-color:currentColor" stop-opacity="0"/></linearGradient></defs><line x1="1" y1="7" x2="209" y2="7" stroke="url(#floG)" stroke-width="1.6" stroke-linecap="round"/><line x1=".8" y1="3" x2=".8" y2="11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M50.4 2.6L54.8 7 50.4 11.4 46 7z" fill="currentColor"/><circle cx="29.4" cy="7" r="1.6" fill="currentColor" fill-opacity=".85"/><circle cx="71.4" cy="7" r="1.6" fill="currentColor" fill-opacity=".85"/><circle cx="105" cy="7" r="1.6" fill="currentColor" fill-opacity=".5"/><circle cx="132.3" cy="7" r="1.6" fill="currentColor" fill-opacity=".32"/><circle cx="155.4" cy="7" r="1.6" fill="currentColor" fill-opacity=".18"/></svg>
+            <div class="line">Records the videos a page plays, from inside the page, following each video's own timeline. Save all of it or just a part. Open source, GPL-3.0, no ads, no accounts, no paywalls.</div>
+          </div></div>
+          <div class="asec">Project</div>
+          <button class="arow support" data-url="https://ko-fi.com/thethirdy2007"><svg class="ai" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 13.5S2 10 2 6a3 3 0 0 1 6-1 3 3 0 0 1 6 1c0 4-6 7.5-6 7.5z"/></svg><span class="at"><b>Support RedDot</b><span>Free and open source, always. Nothing is locked — Any value helps especially for a student like me. You could help my daily: Public transportation, food, and school supplies/materials.</span><span class="kf">ko-fi.com/thethirdy2007</span></span></button>
+          <button class="arow new" data-url="https://github.com/uukjtisa/reddot/issues/new/choose"><svg class="ai" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2l6.5 11h-13z"/><path d="M8 6.5v3M8 11.5v.01"/></svg><span class="at"><b>Report a problem</b><span>Or suggest something. On GitHub, so it needs a GitHub account</span></span><span class="go">&#8599;</span></button>
+          <button class="arow" data-url="https://github.com/uukjtisa/reddot"><svg class="ai" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg><span class="at"><b>Source</b><span>github.com/uukjtisa/reddot</span></span><span class="go">&#8599;</span></button>
+          <button class="arow" data-url="https://www.gnu.org/licenses/gpl-3.0.html"><svg class="ai" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg><span class="at"><b>Licence</b><span>GNU General Public License v3.0</span></span><span class="go">&#8599;</span></button>
+          <button class="arow" data-url="https://github.com/uukjtisa/trawl"><svg class="ai" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"/></svg><span class="at"><b>Trawl</b><span>A recommended multi-platform media downloader</span></span><span class="go">&#8599;</span></button>
+          <div class="asec">Built on</div>
+          <div class="credits">
+            <div class="cr"><span class="at"><b>mediabunny 1.66.7</b><span>writes the MP4, vendored unmodified</span></span><span class="lic">MPL-2.0</span></div>
+            <div class="cr"><span class="at"><b>Fraunces</b><span>the name on the card</span></span><span class="lic">OFL-1.1</span></div>
+          </div>
+          <div class="asec">Version</div>
+          <div class="updbox" id="updBox" data-part="P36 Updates"></div>
+</div>
+        </div>
+       </div>
+     </div>
+   </div>
+  </div>
+ </div>
+ <div class="toast" id="toastHub"><i></i><span></span></div>
+</section>
+</div>
+
+<div class="caption" data-part="P20 Notes">
+  <h3>New this round (amber dashed when "Outline new parts" is on)</h3>
+  <ul>
+    <li><b>PC: a floating window.</b> Drag, resize from every edge and corner, snap to edges and corners, double-click to dock back, minimise to a pill. Same spot and size on every site.</li>
+    <li><b>Phone: the same floating dock</b> at a compact phone scale, moved and resized from any edge like on PC, minimising to the same pill. Hold an entry to see which video it is.</li>
+    <li><b>Trim</b> (recordings only, off until you press it): two handles on the recorded bar, typed times or Set to now; Save part saves just that part as <i>name (0.12 → 0.40).mp4</i> and keeps the selection for the next one. The page's own player shows where each handle is.</li>
+    <li><b>Hover tool</b>: hover mode (crosshair, Alt+Shift+H) catches previews into the dock, holds them playing, records them as they play. Alt+Shift+D grabs what's under the pointer. Both keys can be changed. On a phone: press and hold.</li>
+    <li><b>Highlight</b>: a sight that locks on (mint by default, red centre dot) with a yellow dashed frame inside (a setting, on by default), no page dimming, and clicking inside it picks the video. Hovering a video also lights up its card in the dock.</li>
+    <li><b>Continue on…</b>: an unfinished recording with several possible pages opens a menu to pick one (or paste a link). With one page, the button goes straight there.</li>
+    <li><b>Hub page</b>: Recording now, Unfinished, History, Settings. Opened from the dock (grid button, Open hub), the toolbar icon's right-click menu, or the browser's extension options. <b>On a phone</b>: the same hub with tabs at the bottom and settings you tap into, minus Recording now (a phone only records the tab in front).</li>
+    <li><b>About</b>: the RedDot card (Filet's signature card, made for RedDot), Support, an update checker (Update now on PC writes the new files into RedDot's folder; phones get the release page), Report a problem on GitHub. The version in the dock's footer opens it.</li>
+    <li><b>Save to</b>: Downloads › RedDot by default; Choose folder picks any folder on PC. Phones can only name the folder inside Downloads.</li>
+    <li><b>Settings</b>: Saving, Recording, Dock (Animations: Full, Reduced, Off; Full is the default), Hover tool, Storage &amp; history, Appearance (theme, palette, highlight, dock look), Private windows (shows whether the browser allows RedDot there, with the fix), About.</li>
+    <li><b>Livelier</b>: the window springs in, cards slide in one after another, open and close smoothly, lift on hover; REC rings pulse; progress shimmers; toggles spring; tabs slide their underline; menus scale in. Follows the Animations setting.</li>
+  </ul>
+  <h3>Kept exactly (from the built dock)</h3>
+  <ul><li>Logo, title, count, close; list title; every card (thumbnail, length, name, pills, size, chevron, coverage line); open card: status, coverage, Name, Speed, Output, Record / Save now / Stop, the direct-copy box and Saves as; Recording in other tabs; Unfinished recordings with Save, Discard; footer version. The in-page coverage strip on the recorded video.</li></ul>
+  <h3>Changed or removed (each one your call)</h3>
+  <ul>
+    <li>The <b>retract tab</b> (&#8250;) on the right edge: replaced by minimise-to-pill (round 1).</li>
+    <li>The <b>page dimming</b> around the highlight: off by default; it stays as a setting (round 1).</li>
+    <li>The <b>underlined text links</b> (record all playing, continue where you left off, reload extension): now compact buttons (round 2).</li>
+    <li>The <b>phone bottom sheet</b>: replaced by the floating dock (round 2); its bubble replaced by the PC pill (round 3).</li>
+  </ul>
+  <h3>Round log (newest first)</h3>
+  <ul>
+    <li>Round 12 (2026-12-15): the dock reads the screen it is on (Screen presets in the bar: phones, tablets, monitors). Its limits are shares of that screen, never under 2/3 scale; the phone pill takes the dock's scale (#30); the phone's thumbnails are 25% bigger.</li>
+    <li>Round 11 (2026-12-15): the RedDot card fills the width of About, lined up with the Support card and the rows under it (#29).</li>
+    <li>Round 11 (2026-12-15): resizing the phone dock scales everything inside it with the window, like a pop-up window: narrower is smaller, full width is the approved 0.8, taller only shows more rows (#28).</li>
+    <li>Round 10 (2026-12-15): the name's glare now travels exactly like Filet's (band 0.42 of the name, from one band before it to one band past it).</li>
+    <li>Round 9 (2026-12-15): the text in the phone dock scales with it too, a true 0.8 (#27).</li>
+    <li>Round 8 (2026-12-15): the phone dock resizes from four corner grips only, so the top edge is free for moving; everything in it is 0.8 of round 5's size, text floored at 9 to 12px; default height about a quarter of the screen (#26).</li>
+    <li>Round 7 (2026-12-15): About follows Filet's order: the card, Project (Support first, Report a problem, Source, Licence, Trawl), Built on as a credits box, and Version last, where updates live (#25).</li>
+    <li>Round 6 (2026-12-15): the phone tabs spread evenly (#23); the RedDot card rebuilt value for value from Filet's signature banner: muted plate, phone-card width, the flourish's tapering line now draws, a line-glyph heading icon (#24).</li>
+    <li>Round 5 (2026-12-15), comments #16 to #22: the narrow phone dock no longer overflows, and its corner handle no longer draws as a colour swatch (#16); Save to with Choose folder (#17); the RedDot card, Support, the update checker and an About shortcut in the dock (#18); Report a problem goes to GitHub (#19); every highlight animation now shows on every style (#20); the phone hub drops Recording now, and PC gets a Mute while recording choice (#21, #22).</li>
+    <li>Round 4 (2026-12-15): more room between each section's title row and its first entry (#15); the phone dock is compact (slimmer title bar, phone-scale text and spacing, about a third of the screen by default) and resizes and moves like the PC one, from any edge or corner (#16, replacing round 2's full-width-only rule).</li>
+    <li>Round 3 (2026-12-15), comments #10 to #14: a typed name survives a download (#10, a fix in the build); the phone minimises to the PC pill (#11); Trim, for saving parts of a recording (#12), with a finger-sized version on the phone (#13); the yellow dashed frame is part of the sight now, as a setting that's on by default, and on a phone you hold an entry to see its video (#14).</li>
+    <li>Round 2 (2026-12-15), your 9 comments: Continue opens a menu of the pages found (#1); resize from the top edge and top corners (#2); the pill no longer jumps when dragged (#3); the phone dock is a floating card that shrinks to a bubble (#4); catch mode works on the phone with press and hold (#5); the hub and settings have a phone version (#6); underlined links became compact buttons (#7); the phone view rebuilt end to end (#8); Animations stays a setting, Full by default (#9).</li>
+    <li>Round 1 (2026-12-15): first draft, from the built dock and your answers.</li>
+  </ul>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const KEY = 'reddot-mock-b2';
+const D = { trim: { on: false, s: 12, e: 40, parts: [] }, view: 'pc', phScreen: 'page', phTab: 'unf', phGroup: null, rec: false, theme: 'dark', motion: 'full', palette: 'sight', own: '#ff5c8a',
+  hover: false, hold: true, auto: true, tab: 'now', fn: 'n', mute: 'bg', folder: null, phFolder: 'RedDot', upd: 'idle', updLinked: false, updAuto: true,
+  hl: { style: 'sight', anim: 'lock', col: 'accent', own: '#ffd23f', thick: 3, click: 'pick', dim: false, dash: true },
+  dock: { size: 'normal', surf: 'glass', corn: 14 }, scr: 'phone', mon: 'win',
+  f: { pc: { win: null, mini: null, min: false, hidden: false }, ph: { win: null, mini: null, min: false, hidden: false } } };
+let S = load();
+function load() {
+  const s = structuredClone(D); let v = {};
+  try { v = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+  Object.assign(s, v);
+  s.trim = { ...D.trim, ...(v.trim || {}) };
+  if (s.phTab === 'now') s.phTab = 'unf';   // the phone hub has no Recording tab (round 5)
+  if (s.upd !== 'avail') s.upd = 'idle';
+  s.hl = { ...D.hl, ...(v.hl || {}) }; s.dock = { ...D.dock, ...(v.dock || {}) };
+  s.f = { pc: { ...D.f.pc, ...(v.f?.pc || {}) }, ph: { ...D.f.ph, ...(v.f?.ph || {}) } };
+  return s;
+}
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const replay = (el) => { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; };
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+const PAL = { sight: ['Sight', '#34e3c8', '#0b9c86'], ember: ['Ember', '#ff8a3d', '#c25410'], violet: ['Violet', '#a78bfa', '#6b4ad6'], ocean: ['Ocean', '#5aa9ff', '#1d6ccf'], rose: ['Rose', '#ff5c8a', '#cc2a5b'] };
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const lum = (hex) => { const n = parseInt(hex.slice(1), 16); const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const light = () => S.theme === 'light' || (S.theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+
+// Pages an unfinished recording could continue on (the real build ranks what it found).
+const CANDS = {
+  test: [{ t: 'Where it was recorded', u: '127.0.0.1:8080/test/clip.html', f: '1', tag: ['ready', 'BEST'] }, { t: 'Same page, from 0:05', u: '127.0.0.1:8080/test/clip.html?t=5', f: '1' }, { t: 'The video file itself', u: 'cdn.example.com/media/clip-720.mp4', f: '&#9654;', tag: ['fast', 'DIRECT'] }],
+  race: [{ t: 'Where it was recorded', u: 'tiktok.com/@bo.films/video/7342118809', f: 't' }],
+};
+const RESUME = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 6a4 4 0 1 1-1.2-2.85"/><path d="M9.6 1.4v2.4H7.2"/></svg>';
+
+// ---------- the two devices
+const DEV = {
+  pc: { key: 'pc', area: $('#desk'), win: $('#win'), mini: $('#pill'), top: 38, M: 12, hlBox: $('#desk'), hl: $('#hlPc'), caught: new Map(), phone: false },
+  ph: { key: 'ph', area: $('#pscreen'), win: $('#pwin'), mini: $('#pillPh'), top: 44, M: 8, hlBox: $('#pscroll'), hl: $('#hlPh'), caught: new Map(), phone: true },
+};
+const devOf = (el) => (el.closest('#phone') ? DEV.ph : DEV.pc);
+const PHONE_PARTS = { 'P33 Trim tool': 'P34 Phone trim tool', 'P5 Hover mode bar': 'P25 Phone catch bar', 'P6 Playbacks': 'P26 Phone playbacks', 'P7 Open card': 'P27 Phone open card', 'P8 Caught previews': 'P28 Phone caught previews', 'P9 Other tabs': 'P29 Phone other tabs', 'P10 Unfinished': 'P30 Phone unfinished', 'P11 Footer': 'P31 Phone footer' };
+for (const d of Object.values(DEV)) {
+  $('.dockslot', d.win).replaceWith(document.importNode($('#dockTpl').content, true));
+  if (d.phone) for (const el of $$('[data-part]', d.win)) if (PHONE_PARTS[el.dataset.part]) el.dataset.part = PHONE_PARTS[el.dataset.part];
+  for (const head of $$('.card-head', d.win)) wireHead(d, head);
+}
+function wireHead(d, head) { head.addEventListener('click', () => { if (d.cardHeld) { d.cardHeld = false; return; } openCard(d, head.closest('.card')); }); }
+// Phone only (no hover there): press and hold an entry to show which video it is.
+DEV.ph.win.addEventListener('pointerdown', (e) => {
+  const head = e.target.closest('.card-head'), d = DEV.ph; if (!head || e.button !== 0) return;
+  d.cardHeld = false; const card = head.closest('.card');
+  d.cardT = setTimeout(() => {
+    d.cardHeld = true; card.classList.add('lit'); setTimeout(() => card.classList.remove('lit'), 1500);
+    const v = $(`[data-target="${card.dataset.card}"]`, d.hlBox);
+    if (!v) { toast('That video is not on this page any more'); return; }
+    const sc = d.hlBox, dock = S.f.ph.win, dockTop = dock.y - d.top, dockBottom = dock.y + dock.h - d.top;
+    const atTop = dock.y + dock.h / 2 < d.area.clientHeight / 2;
+    const want = atTop ? v.offsetTop - dockBottom - 8 : v.offsetTop - 8;
+    const visTop = sc.scrollTop + (atTop ? dockBottom : 0), visBottom = sc.scrollTop + (atTop ? sc.clientHeight : dockTop);
+    if (v.offsetTop < visTop || v.offsetTop + v.offsetHeight > visBottom) sc.scrollTo({ top: Math.max(0, want), behavior: 'smooth' });
+    setTimeout(() => showHl(d, v, 2600), 260);
+  }, 400);
+  const end = () => { clearTimeout(d.cardT); head.removeEventListener('pointerup', end); head.removeEventListener('pointerleave', end); head.removeEventListener('pointercancel', end); };
+  head.addEventListener('pointerup', end); head.addEventListener('pointerleave', end); head.addEventListener('pointercancel', end);
+});
+function openCard(d, card, force) {
+  const open = force ?? !card.classList.contains('open');
+  if (open) for (const c of $$('.card', card.parentElement)) if (c !== card) c.classList.remove('open');
+  card.classList.toggle('open', open);
+}
+for (const b of $$('.cont')) paintCont(b);
+function paintCont(b) {
+  const c = CANDS[b.dataset.c];
+  b.innerHTML = c.length > 1 ? `${RESUME}Continue <span class="caret">&#9662;</span>` : `${RESUME}Continue on ${c[0].u.split('/')[0]}`;
+  b.title = c.length > 1 ? `${c.length} pages found: pick one` : c[0].u;
+}
+
+// ---------- sample-page previews
+const GR = [['#3b0f4a', '#c2185b'], ['#0f3a4a', '#22d3ee'], ['#3a3a0f', '#facc15'], ['#123a1b', '#4ade80'], ['#3a1a0f', '#fb923c'], ['#1a1a4a', '#818cf8']];
+const PN = ['Night drive loop', 'Ocean timelapse', 'Golden hour city', 'Forest walk', 'Campfire close-up', 'Rain on glass'];
+for (const [id, n] of [['thsPc', 5], ['thsPhone', 6]]) {
+  GR.slice(0, n).forEach(([a, b], i) => {
+    const t = document.createElement('div'); t.className = 'th'; t.dataset.target = 'p' + i; t.dataset.name = PN[i];
+    t.innerHTML = `<div class="shot" style="background-image:linear-gradient(125deg,${a},${b},${a})"><span class="badge">PREVIEW</span><span class="press"></span><span class="pbar"><i></i></span></div><span class="skel" style="width:${70 + (i % 3) * 10}%"></span><span class="skel" style="width:45%;height:8px"></span>`;
+    $('#' + id).append(t);
+  });
+}
+
+// ---------- highlight (sight) + cross-highlight
+function showHl(d, el, ms = 4000) {
+  const box = d.hlBox, c = box.getBoundingClientRect(), r = (el.querySelector('.shot') || el).getBoundingClientRect(), z = box.currentCSSZoom || 1;   // the frame may be drawn smaller
+  Object.assign(d.hl.style, { left: (r.left - c.left) / z - box.clientLeft + box.scrollLeft + 'px', top: (r.top - c.top) / z - box.clientTop + box.scrollTop + 'px', width: r.width / z + 'px', height: r.height / z + 'px' });
+  if (d.hlTarget !== el || !d.hl.classList.contains('on')) { d.hl.classList.remove('on'); void d.hl.offsetWidth; d.hl.classList.add('on'); }
+  d.hl.classList.toggle('tagin', parseFloat(d.hl.style.top) - box.scrollTop < 36);   // no room above: the label goes inside
+  d.hlTarget = el; $('.hlname', d.hl).textContent = el.dataset.name;
+  clearTimeout(d.hlT); d.hlT = setTimeout(() => d.hl.classList.remove('on'), ms);
+}
+function hideHl(d) { clearTimeout(d.hlT); d.hlT = setTimeout(() => d.hl.classList.remove('on'), 350); }
+function lightCard(d, key, on) { for (const c of $$(`.card[data-card="${key}"]`, d.win)) c.classList.toggle('lit', on); }
+function pick(d, el) {
+  const key = el.dataset.target;
+  if (key !== 'main' && key !== 'side' && !d.caught.has(key)) catchIt(d, el, true);
+  if (S.f[d.key].min || S.f[d.key].hidden) d.restore();
+  const card = $(`.card[data-card="${key}"]`, d.win);
+  if (card) { openCard(d, card, true); card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); card.classList.add('lit'); setTimeout(() => card.classList.remove('lit'), 1200); }
+  toast(`Picked · ${el.dataset.name}`);
+}
+// PC: hovering a card puts the sight on its video
+DEV.pc.win.addEventListener('mouseover', (e) => { const c = e.target.closest('.card'); if (c) { const v = $(`#desk [data-target="${c.dataset.card}"]`); if (v) showHl(DEV.pc, v); } });
+DEV.pc.win.addEventListener('mouseout', (e) => { if (e.target.closest('.card') && !e.relatedTarget?.closest?.('.card')) hideHl(DEV.pc); });
+for (const d of Object.values(DEV)) {
+  for (const v of $$('.mainvid', d.hlBox)) {
+    v.addEventListener('mouseenter', () => !d.phone && lightCard(d, 'main', true));
+    v.addEventListener('mouseleave', () => !d.phone && lightCard(d, 'main', false));
+    v.addEventListener('click', () => { if (d.phone) { showHl(d, v, 3000); lightCard(d, 'main', true); setTimeout(() => lightCard(d, 'main', false), 1500); toast('Tap inside the sight to pick it'); } });
+  }
+  // The sight never takes the pointer (the page keeps its hover, so a preview keeps
+  // playing); a click that lands inside it is caught before the page sees it.
+  d.area.addEventListener('pointerdown', () => { d.swallow = false; }, true);
+  d.area.addEventListener('click', (e) => {
+    if (d.swallow) { d.swallow = false; e.preventDefault(); e.stopPropagation(); return; }
+    if (S.hl.click !== 'pick' || !d.hlTarget || !d.hl.classList.contains('on') || e.target.closest('.win,.mpill')) return;
+    const r = d.hl.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    e.preventDefault(); e.stopPropagation(); pick(d, d.hlTarget);
+  }, true);
+}
+
+// ---------- hover tool (PC: hover; phone: press and hold)
+for (const t of $$('#thsPc .th')) {
+  const d = DEV.pc;
+  t.addEventListener('mouseenter', () => { d.hovering = t; t.classList.add('playing'); lightCard(d, t.dataset.target, true); if (S.hover) { showHl(d, t); catchIt(d, t); } });
+  t.addEventListener('mouseleave', () => { d.hovering = null; lightCard(d, t.dataset.target, false); if (!(S.hover && S.hold && d.caught.has(t.dataset.target))) t.classList.remove('playing'); paintCaught(d); });
+  t.addEventListener('click', () => toast('No sight on it, so the page opens the video (that is what stopped your downloads)'));
+}
+for (const t of $$('#thsPhone .th')) {
+  const d = DEV.ph;
+  t.addEventListener('contextmenu', (e) => e.preventDefault());
+  t.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    t.classList.add('pressing'); replay($('.press', t));
+    d.pressT = setTimeout(() => {
+      t.classList.remove('pressing'); t.classList.add('playing'); d.holding = t; d.swallow = true;
+      if (S.hover) { catchIt(d, t); showHl(d, t); } else toast('Plays while you hold. Turn on catch mode to keep it');
+    }, 450);
+  });
+  const end = () => {
+    clearTimeout(d.pressT); t.classList.remove('pressing');
+    if (d.holding !== t) return;
+    d.holding = null;
+    if (!(S.hover && S.hold && d.caught.has(t.dataset.target))) t.classList.remove('playing');
+    paintCaught(d);
+  };
+  t.addEventListener('pointerup', end); t.addEventListener('pointerleave', end); t.addEventListener('pointercancel', end);
+  t.addEventListener('click', () => toast('A tap opens the video page; hold to preview'));
+}
+function catchIt(d, t, quiet) {
+  const k = t.dataset.target;
+  if (!d.caught.has(k)) { d.caught.set(k, { t, at: Date.now(), grab: false }); if (!quiet) toast(`Caught · ${t.dataset.name}${S.auto ? ' · recording' : ''}`); }
+  paintCaught(d);
+}
+function paintCaught(d) {
+  const sec = $('.caughtsec', d.win), box = $('.caught', sec);
+  sec.hidden = d.caught.size === 0; $('.ccount', sec).textContent = d.caught.size;
+  for (const [k, c] of d.caught) {
+    let card = $(`.card[data-card="${k}"]`, box);
+    if (!card) {
+      card = document.createElement('div'); card.className = 'card'; card.dataset.card = k;
+      const bg = c.t.querySelector('.shot').style.backgroundImage;
+      card.innerHTML = `<button class="card-head"><span class="thumbwrap"><span class="thumb" style="background-image:${bg}"></span><span class="dur">0:08</span></span><span class="card-text"><span class="card-name">${c.t.dataset.name}</span><span class="card-meta"><span class="pill caught">CAUGHT</span><span class="pill held hp" hidden>HELD</span><span class="pill rec rp" hidden>REC</span><span class="pill fast">DIRECT</span></span></span><span class="chev">&#9654;</span></button><div class="mini"><i style="width:0"></i></div><div class="cb"><div><div class="card-body"><div class="actions"><button class="btn small" data-grab="${k}" style="flex:1;justify-content:center;height:30px">Download instantly</button><button class="btn rec small" style="flex:1;height:30px">Record</button></div><div class="job" hidden><div class="job-top"><span class="job-what">Direct copy · <b>${c.t.dataset.name}.mp4</b></span><span class="sub">64%</span></div><div class="jbar"><i style="width:64%"></i></div></div></div></div></div>`;
+      wireHead(d, $('.card-head', card));
+      box.prepend(card);
+    }
+    const busy = d.phone ? d.holding : d.hovering;
+    $('.hp', card).hidden = !(S.hold && c.t.classList.contains('playing') && busy !== c.t);
+    $('.rp', card).hidden = !S.auto;
+    card.classList.toggle('recording', S.auto);
+    $('.mini i', card).style.width = S.auto ? Math.min(100, (Date.now() - c.at) / 80) + '%' : '0';
+    if (c.grab) { $('.job', card).hidden = false; if (!c.shown) { c.shown = true; openCard(d, card, true); } }
+  }
+}
+setInterval(() => { for (const d of Object.values(DEV)) if (d.caught.size) paintCaught(d); }, 400);
+function grab(d, k) { const c = d.caught.get(k); if (!c) return; c.grab = true; paintCaught(d); toast(`Grabbed · ${c.t.dataset.name} · direct copy started`); }
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input,select') || !(e.key === 'd' || e.key === 'D')) return;
+  const d = DEV.pc; if (d.hovering) { catchIt(d, d.hovering, true); grab(d, d.hovering.dataset.target); }
+});
+
+// ---------- recording state (ticks)
+let t0 = Date.now() - 51000;
+// ---------- Save to (round 5)
+function paintFolder() {
+  const ph = !!$('#chooseFolder').closest('.phub');
+  $('#fpathT').textContent = ph ? `Downloads › ${S.phFolder}` : S.folder || 'Downloads › RedDot';
+  $('#resetFolder').hidden = ph || !S.folder;
+  $('#fpathSub').textContent = ph ? 'Phone browsers keep downloads in Downloads; Choose folder names the folder inside it.'
+    : S.folder ? 'Saved straight into this folder. If the browser asks to allow it again (after a restart), RedDot saves to Downloads › RedDot until you do, and says so.'
+    : 'The default. Choose folder picks any folder on this computer.';
+}
+// ---------- updates (round 5): a checker everywhere, one-click Update now on PC
+function paintUpd() {
+  const b = $('#updBox'); if (!b) return; const ph = !!b.closest('.phub'), U = S.upd;
+  document.documentElement.classList.toggle('has-upd', U === 'avail');
+  const COG = '<svg class="ai" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"/></svg>';
+  const sub = { idle: 'Check for updates', checking: 'Checking GitHub…', avail: '<span class="av">New update available · v1.3.0</span>', updating: S.updStep || '' }[U];
+  const row = `<button class="arow ${U === 'idle' ? 'updcheck' : ''}">${COG}<span class="at"><b>v1.2.0 · niccc2007</b><span>${sub}</span></span></button>`;
+  const bar = U === 'checking' || U === 'updating' ? `<div class="ubar"><i style="width:${U === 'checking' ? 60 : S.updPct || 0}%"></i></div>` : '';
+  const panel = U !== 'avail' ? '' : `<div class="updpanel"><div class="ubtns">${ph ? '' : '<button class="btn small acc updnow">Update now</button>'}<button class="btn small updrel">Go to release page</button></div>` +
+    `<div class="steps">${ph ? 'Download <b>RedDot.zip</b> from the release, replace the files in the RedDot folder you loaded, then reload RedDot on your browser\'s extensions page.'
+      : `Update now ${S.updLinked ? 'writes the new files into your RedDot folder and reloads RedDot.' : 'asks once for RedDot\'s folder (the one you loaded unpacked), then writes the new files there and reloads RedDot.'} By hand: download <b>RedDot.zip</b>, replace the files in that folder, press Reload on chrome://extensions.`}</div></div>`;
+  const auto = `<label class="sub updauto" style="display:flex;align-items:center;gap:8px"><button class="tg updautotg ${S.updAuto ? 'on' : ''}" style="transform:scale(.8)"></button>Check once a day (asks GitHub for the latest release)</label>`;
+  b.innerHTML = row + bar + panel + auto;
+}
+function runUpdate() {
+  const steps = [['Downloading 31 files…', 35], ['Checking them against the release list…', 60], ['Writing them into RedDot (manifest last)…', 85], ['Reloading RedDot…', 100]];
+  if (!S.updLinked) { S.updLinked = true; toast('Your system folder picker opens here, once. Mock: picked the RedDot folder'); }
+  S.upd = 'updating'; let i = 0;
+  const step = () => { if (i < steps.length) { [S.updStep, S.updPct] = steps[i++]; paintUpd(); setTimeout(step, 650); } else { S.upd = 'idle'; save(); paintUpd(); toast('Updated to v1.3.0 and reloaded (mock: still shows v1.2.0)'); } };
+  step();
+}
+// ---------- the RedDot card: the flourish draws once each time the card comes into view; tapping the name runs one glare
+new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { const s = e.target; s.classList.remove('arrive'); void s.offsetWidth; s.classList.add('arrive'); } }, { threshold: 0.4 }).observe($('#sigCard'));
+$('#sigName').addEventListener('click', (e) => { const n = e.currentTarget; n.classList.remove('tap'); void n.offsetWidth; n.classList.add('tap'); setTimeout(() => n.classList.remove('tap'), 1150); });
+// ---------- the Appearance preview replays its highlight every few seconds, so each animation can be seen
+setInterval(() => { const h = $('#hlP'); if (!h || !h.offsetParent) return; h.classList.remove('on'); void h.offsetWidth; setTimeout(() => h.classList.add('on'), 260); }, 3200);
+const DUR = 134, recSec = () => Math.floor((Date.now() - t0) / 1000) % DUR;
+// ---------- trim (recordings only): file names use dots and an arrow, because ':' and '>' are not allowed in Windows file names
+const fsec = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = String(s % 60).padStart(2, '0'); return h ? `${h}.${String(m).padStart(2, '0')}.${r}` : `${m}.${r}`; };
+const partName = () => `@ana_cooks · pasta in 30 seconds (${fsec(S.trim.s)} → ${fsec(S.trim.e)}).mp4`;
+function paintTrim() {
+  const T = S.trim, on = S.rec && T.on, recd = recSec(), sp = (T.s / DUR) * 100, ep = (T.e / DUR) * 100;
+  for (const card of $$('.card[data-card="main"]')) {
+    card.classList.toggle('trim', on);
+    const btn = $('.trimbtn', card); btn.hidden = !S.rec; btn.classList.toggle('on', on);
+    $('.trimctl', card).hidden = !on;
+    $('.tsel', card).style.cssText = `left:${sp}%;width:${ep - sp}%`; $('.tout.l', card).style.width = sp + '%'; $('.tout.r', card).style.width = 100 - ep + '%';
+    for (const h of $$('.hdl', card)) { h.style.left = (h.dataset.h === 's' ? sp : ep) + '%'; $('.tip', h).textContent = clock(T[h.dataset.h]); }
+    for (const i of $$('.tin', card)) if (document.activeElement !== i) i.value = clock(T[i.dataset.h]);
+    const missing = Math.max(0, T.e - Math.max(T.s, recd));
+    $('.tsum', card).textContent = `Part is ${clock(T.e - T.s)} long · ` + (missing ? `${clock(missing)} of it not recorded yet` : 'all of it recorded');
+    $('.tsave b', card).textContent = partName();
+    const html = T.parts.map((x) => `<span class="part">${x}</span>`).join('');
+    if ($('.parts', card).dataset.h !== html) { $('.parts', card).innerHTML = html; $('.parts', card).dataset.h = html; }
+  }
+}
+function setTrim(k, v) { v = Math.round(Math.max(0, Math.min(DUR, v))); if (k === 's') S.trim.s = Math.min(v, S.trim.e - 1); else S.trim.e = Math.max(v, S.trim.s + 1); paintTrim(); }
+// the preview is the page's own player, like Go fill: it jumps there
+function preview(d, k) {
+  const v = $('.mainvid', d.hlBox); if (!v) return; const tt = S.trim[k];
+  $('.ctl span', v).textContent = clock(tt); $('.ctl .track i', v).style.width = (tt / DUR) * 100 + '%';
+  let chip = $('.pvchip', v); if (!chip) { chip = document.createElement('span'); chip.className = 'pvchip'; v.append(chip); }
+  chip.textContent = `${k === 's' ? 'Start' : 'End'} · ${clock(tt)}`; chip.classList.add('on'); clearTimeout(chip._h); chip._h = setTimeout(() => chip.classList.remove('on'), 1400);
+}
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.hdl'); if (!h) return;
+  e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId); h.classList.add('dragging');
+  const d = devOf(h), k = h.dataset.h, bar = $('.bar', h.closest('.trimwrap'));
+  const mv = (ev) => { const r = bar.getBoundingClientRect(); setTrim(k, ((ev.clientX - r.left) / r.width) * DUR); preview(d, k); };
+  const up = () => { h.classList.remove('dragging'); h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); save(); };
+  h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  preview(d, k);
+}, true);
+document.addEventListener('change', (e) => {
+  const i = e.target.closest('.tin'); if (!i) return;
+  const m = i.value.trim().match(/^(?:(\d+):)?(\d{1,2})$/); if (m) { setTrim(i.dataset.h, (+(m[1] || 0)) * 60 + +m[2]); preview(devOf(i), i.dataset.h); save(); } else paintTrim();
+});
+function paintRec() {
+  const sec = recSec(), pct = (sec / DUR) * 100;
+  for (const card of $$('.card[data-card="main"]')) {
+    card.classList.toggle('recording', S.rec);
+    const p = $('.st-pill', card); p.className = 'pill st-pill ' + (S.rec ? 'rec' : 'ready'); p.textContent = S.rec ? 'REC' : 'READY';
+    $('.st-dot', card).className = 'dot st-dot' + (S.rec ? ' rec' : ''); $('.st-text', card).textContent = S.rec ? 'Recording' : 'Ready';
+    $('.st-cov', card).hidden = !S.rec; $('.st-cov .bar i', card).style.width = pct + '%'; $('.st-covt', card).textContent = `${clock(sec)} of 2:14 recorded`;
+    $('.mini i', card).style.width = S.rec ? pct + '%' : '0';
+    const acts = $('.st-acts', card), sig = S.rec ? (S.trim.on ? 'rt' : 'r') : 'i';
+    if (acts.dataset.sig !== sig) { acts.dataset.sig = sig; acts.innerHTML = sig === 'rt' ? '<button class="btn primary savepart">Save part</button><button class="btn">Stop</button>' : sig === 'r' ? '<button class="btn primary">Save now</button><button class="btn">Stop</button>' : '<button class="btn rec">Record</button>'; }
+  }
+  for (const c of $$('.count')) { c.textContent = S.rec ? '1 recording' : '2 playbacks'; c.classList.toggle('live', S.rec); }
+  for (const l of $$('.wbar .logo')) l.classList.toggle('live', S.rec);
+  for (const s of $$('.strip')) { s.hidden = !S.rec; $('i', s).style.width = pct + '%'; }
+  for (const p of $$('.mpill')) { $('.what', p).textContent = S.rec ? 'REC' : 'RedDot'; $('.time', p).textContent = S.rec ? clock(sec) : ''; $('.ring', p).hidden = !S.rec; $('.ring', p).style.setProperty('--p', pct); $('.logo', p).classList.toggle('live', S.rec); }
+  paintTrim();
+  for (const i of $$('.lbar')) i.style.width = pct + '%'; for (const i of $$('.ltime')) i.textContent = clock(sec);
+}
+setInterval(() => { if (S.rec) paintRec(); }, 500);
+
+// ---------- floating dock: drag, snap, resize from every edge, dock back, minimise
+function dragger(handle, getStart, onMove, onEnd) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const ctl = e.target.closest('button,input,select');
+    if (ctl && ctl !== handle && handle.contains(ctl)) return;
+    e.preventDefault(); handle.setPointerCapture(e.pointerId);
+    const s = getStart(), sx = e.clientX, sy = e.clientY, fz = handle.closest('.phone,.desk')?.currentCSSZoom || 1; let moved = false;
+    const mv = (ev) => { const dx = (ev.clientX - sx) / fz, dy = (ev.clientY - sy) / fz; if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return; moved = true; onMove(s, dx, dy); };
+    const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); onEnd(moved); };
+    handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  });
+}
+// phone default height, as a share of the screen below the address bar (Dock size picks it)
+const phoneH = (avail) => Math.round(avail * { compact: 0.24, normal: 0.29, large: 0.37 }[S.dock.size]);
+// round 12: the screen profile. Every limit is read off the screen the dock is on, never a fixed pixel size.
+// Touch: a phone when the short side is under 600 (Material's compact width class), a tablet from 600.
+// A fine pointer (mouse, trackpad) is a desktop, whatever its size.
+const DOCK_W = 405;     // the touch dock's own layout width: 0.8 scale on the reference phone's full width (324px)
+const Z_MIN = 2 / 3;    // never drawn smaller than this, on any screen: entry names stay at 8px or more
+const TOUCH = { phone: { min: 0.85, def: 1, max: 1 }, tablet: { min: 0.4, def: 0.5, max: 0.65 } };   // shares of the short side, less the margins
+const SCR = { phone: [360, 740], big: [432, 935], side: [740, 360], tab: [840, 1200], tabside: [1200, 840] };   // frame sizes (screen + the 10px bezel)
+const MON = { win: [1080, 680], hd: [1366, 700], fhd: [1920, 980], qhd: [2560, 1340] };
+function sizeFrames() {
+  const ph = $('#phone'), dk = $('#desk'), [pw, phh] = SCR[S.scr] || SCR.phone, [dw, dh] = MON[S.mon] || MON.win;
+  Object.assign(ph.style, { width: pw + 'px', height: phh + 'px' }); ph.classList.toggle('tablet', S.scr.startsWith('tab'));
+  Object.assign(dk.style, { width: dw + 'px', height: dh + 'px' });
+  const ah = innerHeight - $('.mbar').offsetHeight - 76, aw = document.documentElement.clientWidth - 36 - 30 - 300;
+  ph.style.setProperty('--fz', Math.min(1, ah / phh, aw / pw).toFixed(4)); dk.style.setProperty('--fz', Math.min(1, ah / dh, aw / dw).toFixed(4));
+}
+function makeFloat(d) {
+  const area = d.area, win = d.win, mini = d.mini, F = () => S.f[d.key], SNAP = 28;
+  const W = () => area.clientWidth, H = () => area.clientHeight;
+  for (const s of ['l', 'r', 't', 'b']) { const g = document.createElement('div'); g.className = 'guide ' + s; g.style.setProperty('--gt', d.top + 'px'); area.append(g); }
+  d.geo = () => {
+    const w = W(), h = H(), M = d.M, availH = h - d.top - 2 * M;
+    if (!d.phone) {   // desktop: reflows like any desktop window; limits are shares of the screen, never below the layout's 300px
+      const minW = Math.min(Math.max(300, Math.round(w * 0.2)), w - 2 * M);
+      return { kind: 'desktop', minW, maxW: Math.max(minW, Math.min(Math.round(w * 0.45), w - 2 * M)), minH: Math.min(Math.max(240, Math.round(availH * 0.3)), availH), maxH: availH };
+    }
+    const short = Math.min(w, h), kind = short < 600 ? 'phone' : 'tablet', P = TOUCH[kind], ref = short - 2 * M;
+    const maxW = Math.min(Math.round(ref * P.max), w - 2 * M), minW = Math.min(Math.max(Math.ceil(DOCK_W * Z_MIN), Math.round(ref * P.min)), maxW);
+    return { kind, short, minW, maxW, defW: Math.min(maxW, Math.max(minW, Math.round(ref * P.def))), minH: Math.min(Math.max(110, Math.round(h * 0.16)), availH), maxH: availH };
+  };
+  d.defRect = () => {
+    const g = d.geo();
+    if (d.phone) { const h = Math.min(g.maxH, Math.max(g.minH, phoneH(H() - d.top))); return { x: W() - g.defW - d.M, y: H() - h - d.M, w: g.defW, h }; }   // full width on a phone, bottom right on a tablet
+    const w = Math.min(g.maxW, Math.max(g.minW, { compact: 310, normal: 340, large: 390 }[S.dock.size]));
+    return { x: W() - w - d.M, y: d.top + d.M, w, h: H() - d.top - 2 * d.M };
+  };
+  d.clamp = (p) => {
+    const g = d.geo(); p.w = Math.max(g.minW, Math.min(p.w, g.maxW)); p.h = Math.max(g.minH, Math.min(p.h, g.maxH));
+    p.x = Math.max(d.M, Math.min(p.x, W() - p.w - d.M)); p.y = Math.max(d.top + d.M, Math.min(p.y, H() - p.h - d.M));
+    return p;
+  };
+  d.set = (p, anim) => {
+    p = d.clamp({ ...p }); win.classList.toggle('settle', !!anim); Object.assign(win.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px' });
+    // touch (#28, round 12): the inside scales with the window's width; the layout inside never reflows. Set on the
+    // screen, so the pill (#30) takes the same scale
+    if (d.phone) d.area.style.setProperty('--pz', (p.w / DOCK_W).toFixed(4));
+    d.note(p);
+    F().win = p; save();
+  };
+  const near = (p) => ({ l: p.x - d.M < SNAP, r: W() - (p.x + p.w) - d.M < SNAP, t: p.y - d.top - d.M < SNAP, b: H() - (p.y + p.h) - d.M < SNAP });
+  const guides = (p) => { const n = near(p); for (const k in n) $(`:scope > .guide.${k}`, area)?.classList.toggle('on', n[k]); };
+  const snap = (p) => {
+    const n = near(p);
+    if (n.l) p.x = d.M; if (n.r) p.x = W() - p.w - d.M; if (n.t) p.y = d.top + d.M; if (n.b) p.y = H() - p.h - d.M;
+    $$(':scope > .guide', area).forEach((g) => g.classList.remove('on'));
+    return p;
+  };
+  const resize = (edge, s, dx, dy) => {
+    const p = { ...s }, g = d.geo(), mw = g.minW, xw = g.maxW, mh = g.minH;
+    if (edge.includes('e')) p.w = Math.max(mw, Math.min(s.w + dx, W() - d.M - s.x, xw));
+    if (edge.includes('w')) { const right = s.x + s.w; p.x = Math.max(d.M, right - xw, Math.min(s.x + dx, right - mw)); p.w = right - p.x; }
+    if (edge.includes('s')) p.h = Math.max(mh, Math.min(s.h + dy, H() - d.M - s.y));
+    if (edge.includes('n')) { const bottom = s.y + s.h; p.y = Math.max(d.top + d.M, Math.min(s.y + dy, bottom - mh)); p.h = bottom - p.y; }
+    return p;
+  };
+  const bar = $('.wbar', win); let lastTap = 0;
+  dragger(bar, () => ({ ...F().win }), (s, dx, dy) => { const p = d.clamp({ ...s, x: s.x + dx, y: s.y + dy }); d.set(p); guides(p); }, (moved) => {
+    if (moved) { d.set(snap({ ...F().win }), true); return; }
+    const now = Date.now(); if (now - lastTap < 350) d.set(d.defRect(), true); lastTap = now;   // double-click or double-tap
+  });
+  for (const h of $$('.rz', win)) dragger(h, () => ({ ...F().win }), (s, dx, dy) => { const p = resize(h.dataset.e, s, dx, dy); d.set(p); guides(p); }, () => d.set(snap({ ...F().win }), true));
+  // the pill (PC and phone alike): the drag starts from ITS position (round 1 read the window's, so it jumped)
+  const msz = () => { const r = mini.getBoundingClientRect(), z = area.currentCSSZoom || 1; return r.width ? [r.width / z, r.height / z] : [150, 40]; };
+  const mw = () => msz()[0], mh = () => msz()[1];
+  d.note = (p) => {
+    const g = d.geo(), el = $(d.phone ? '#scrNotePh' : '#scrNotePc'); if (!el) return;
+    const z = (v) => (v / DOCK_W).toFixed(2);
+    el.innerHTML = d.phone
+      ? `<b>${g.kind === 'phone' ? 'Phone' : 'Tablet'}</b> detected: ${W()}×${H()}, short side ${g.short}px. Dock ${g.minW} to ${g.maxW}px wide, scale ${z(g.minW)} to ${z(g.maxW)}. Now <b>${p.w}px, scale ${z(p.w)}</b>.`
+      : `<b>Desktop</b> detected: ${W()}×${H()}. The dock reflows; ${g.minW} to ${g.maxW}px wide (20 to 45% of the screen, never under 300), at least ${g.minH}px tall. Now <b>${p.w}px</b>.`;
+  };
+  d.miniDefault = () => ({ x: F().win.x + F().win.w - mw(), y: F().win.y });
+  d.placeMini = (p, anim) => {
+    p = { x: Math.max(d.M, Math.min(p.x, W() - mw() - d.M)), y: Math.max(d.top + d.M, Math.min(p.y, H() - mh() - d.M)) };
+    mini.classList.toggle('settle', !!anim); mini.style.left = p.x + 'px'; mini.style.top = p.y + 'px'; F().mini = p; save();
+  };
+  dragger(mini, () => ({ ...(F().mini || d.miniDefault()) }), (s, dx, dy) => d.placeMini({ x: s.x + dx, y: s.y + dy }), (moved) => { if (!moved) d.restore(); });
+  d.minimise = () => { F().min = true; win.classList.add('away'); mini.hidden = false; d.placeMini(F().mini || d.miniDefault()); replay(mini); save(); };
+  d.restore = () => { F().min = false; F().hidden = false; mini.hidden = true; win.hidden = false; win.classList.remove('away'); replay(win); save(); };
+  d.hide = () => { F().hidden = true; win.hidden = true; mini.hidden = true; save(); };
+  d.ensure = () => {
+    if (!W()) return;
+    d.set(F().win || d.defRect());
+    if (!d.ready) { d.ready = true; if (F().hidden) d.hide(); else if (F().min) d.minimise(); }
+    else if (F().min && !mini.hidden) d.placeMini(F().mini || d.miniDefault());
+  };
+}
+makeFloat(DEV.pc); makeFloat(DEV.ph);
+
+// ---------- menus (Continue on…, row menus, the phone browser menu)
+let popEl = null, popAnchor = null;
+function closePop() { if (!popEl) return; popEl.remove(); popEl = null; popAnchor?.classList.remove('open-pop'); popAnchor = null; }
+function openPop(anchor, html, onAct) {
+  if (popAnchor === anchor) { closePop(); return; }
+  closePop();
+  const p = document.createElement('div'); p.className = 'pop'; p.dataset.part = 'P22 Menu'; p.innerHTML = html; document.body.append(p);
+  const host = anchor.closest('.win') || anchor.closest('.phone'), B = host ? host.getBoundingClientRect() : { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, PAD = host ? 8 : 14;
+  if (host) { p.style.minWidth = '0'; p.style.maxWidth = B.right - B.left - 2 * PAD + 'px'; }
+  const a = anchor.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
+  let x = a.left, y = a.bottom + 6, ox = 'left', oy = 'top';
+  if (x + w > B.right - PAD) { x = Math.max(B.left + PAD, a.right - w); ox = 'right'; }
+  if (y + h > B.bottom - PAD) { y = a.top - h - 6; oy = 'bottom'; }
+  Object.assign(p.style, { left: Math.max(B.left + PAD, x) + 'px', top: Math.max(B.top + PAD, y) + 'px' });
+  p.style.setProperty('--ox', ox); p.style.setProperty('--oy', oy);
+  p.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b) return; onAct(b.dataset.act, p); closePop(); });
+  p.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { onAct('paste', p); closePop(); } });
+  popEl = p; popAnchor = anchor; anchor.classList.add('open-pop');
+}
+document.addEventListener('pointerdown', (e) => { if (popEl && !e.target.closest('.pop') && !popAnchor?.contains(e.target)) closePop(); }, true);
+addEventListener('keydown', (e) => e.key === 'Escape' && closePop());
+function continueMenu(b) {
+  const c = CANDS[b.dataset.c];
+  if (c.length === 1) { toast(`Opens ${c[0].u} and records the missing part`); return; }
+  openPop(b, `<div class="pop-h">Continue on which page? · ${c.length} found</div>` +
+    c.map((x, i) => `<button class="opt" data-act="${i}"><span class="fav">${x.f}</span><span class="ot"><b>${x.t}</b><span>${x.u}</span></span>${x.tag ? `<span class="pill ${x.tag[0]}">${x.tag[1]}</span>` : ''}</button>`).join('') +
+    `<div class="pop-sep"></div><div class="paste"><input placeholder="Or paste a link"><button class="btn small acc" data-act="paste">Go</button></div>`,
+    (act, p) => { const u = act === 'paste' ? ($('input', p).value.trim() || 'the pasted link') : c[+act].u; toast(`Opens ${u} and records the missing part (from 0:05)`); });
+}
+
+// ---------- phone hub
+const GROUPS = [['g-save', 'Saving', 'Auto-save at 100% · Downloads › RedDot', '<path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"/>'],
+  ['g-rec', 'Recording', 'Same as source · sound on', '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/>'],
+  ['g-dock', 'Dock', 'Opens on the icon · animations full', '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6h12"/>'],
+  ['g-hover', 'Hover tool', 'Press and hold on a phone · hold + auto-record', '<circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/>'],
+  ['g-store', 'Storage & history', '312 MB · unfinished kept 14 days', '<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>'],
+  ['g-look', 'Appearance', '', '<circle cx="8" cy="8" r="6"/><circle cx="5.5" cy="6.5" r="1" fill="currentColor"/><circle cx="8.5" cy="5" r="1" fill="currentColor"/><circle cx="10.8" cy="7.5" r="1" fill="currentColor"/>'],
+  ['g-priv', 'Private windows', 'Not allowed by the browser', '<path d="M2 7h12M4 7l1-4h6l1 4"/><circle cx="5" cy="11" r="2"/><circle cx="11" cy="11" r="2"/><path d="M7 11h2"/>'],
+  ['g-about', 'About', 'v1.2.0 · GPL-3.0', '<circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 5v.01"/>']];
+const HIST = [['@ana_cooks · pasta in 30 seconds', 'tiktok.com', '2:14', '48 MB', 'Today 21:40', 'REC', '#1b2a4a', '#4a2a1b'], ['Lecture 3 · Laplace transforms', 'youtube.com', '58:02', '612 MB', 'Today 18:05', 'DIRECT', '#13304a', '#0f2a3a'], ['Night drive loop', 'videos.example.com', '0:08', '3 MB', 'Today 17:51', 'DIRECT', '#3b0f4a', '#c2185b'], ['@bo.films · street race', 'tiktok.com', '1:12', '21 MB', 'Yesterday', 'REC', '#2a123a', '#5a1b7a'], ['Match highlights', 'x.com', '3:30', '96 MB', 'Yesterday', 'DIRECT', '#123a1b', '#4ade80'], ['Ocean timelapse', 'videos.example.com', '0:08', '4 MB', 'Mon', 'DIRECT', '#0f3a4a', '#22d3ee'], ['Calculus recitation', 'facebook.com', '12:44', '188 MB', 'Mon', 'REC', '#3a3a0f', '#facc15'], ['Campfire close-up', 'videos.example.com', '0:08', '3 MB', 'Sun', 'DIRECT', '#3a1a0f', '#fb923c']];
+let groupHome = null;
+function closeGroup() { const g = $('#phGroupBody > .group'); if (g && groupHome) groupHome.replaceWith(g); groupHome = null; }
+function openGroup(id) { if ($('#phGroupBody > #' + id)) return; closeGroup(); const g = $('#' + id); groupHome = document.createComment('group home'); g.before(groupHome); $('#phGroupBody').append(g); }
+function renderPh() {
+  const on = S.view === 'phone' && S.phScreen === 'hub';
+  $('#phub').hidden = !on;
+  if (!on || S.phTab !== 'set' || !S.phGroup) closeGroup();
+  if (!on) return;
+  $$('#phNav button').forEach((b) => b.classList.toggle('on', b.dataset.t === S.phTab));
+  const grp = S.phTab === 'set' && S.phGroup && GROUPS.find((g) => g[0] === S.phGroup);
+  $('#phTitle').textContent = grp ? grp[1] : { unf: 'Unfinished', hist: 'History', set: 'Settings' }[S.phTab];
+  $('#phLogo').hidden = !!grp;
+  $('#phList').hidden = !!grp; $('#phGroupBody').hidden = !grp;
+  if (grp) { openGroup(grp[0]); apply(); return; }
+  const L = $('#phList');
+  if (S.phTab === 'now') L.innerHTML = `<div class="prow rec" style="--i:0"><div class="top"><span class="shot vid playing" style="background-image:linear-gradient(125deg,#1b2a4a,#3b1d4a,#4a2a1b)"></span><div class="meta"><div class="card-name">@ana_cooks · pasta in 30 seconds</div><div class="sub">videos.example.com · this tab</div></div></div><div class="bar"><i class="lbar" style="width:38%"></i></div><div class="sub"><span class="ltime">0:51</span> of 2:14 recorded · 1 gap</div><div class="acts"><button class="btn small">Go to tab</button><span class="sp"></span><button class="btn small primary">Save now</button><button class="btn small">Stop</button></div></div>
+    <div class="prow rec" style="--i:1"><div class="top"><span class="shot vid playing" style="background-image:linear-gradient(125deg,#13304a,#1d4a6b,#0f2a3a)"></span><div class="meta"><div class="card-name">Lecture 4 · Fourier series</div><div class="sub">youtube.com · background tab</div></div></div><div class="bar"><i style="width:64%"></i></div><div class="sub">12:40 of 19:58 recorded</div><div class="acts"><button class="btn small">Go to tab</button><span class="sp"></span><button class="btn small primary">Save now</button><button class="btn small">Stop</button></div></div>`;
+  if (S.phTab === 'unf') L.innerHTML = `<div class="sub" style="padding:0 2px">Kept after their tab closed · deleted after 14 days</div>
+    <div class="prow" style="--i:0"><div class="top"><span class="shot" style="background-image:linear-gradient(125deg,#3a2a12,#7a4a1b)"></span><div class="meta"><div class="card-name">Test clip</div><div class="sub">0:05 of 0:25 · tab closed 2 h ago</div><div class="ubar"><i style="left:0;width:20%"></i></div></div></div><div class="acts"><button class="btn small acc cont" data-c="test"></button><span class="sp"></span><button class="btn small primary">Save</button><button class="btn small">Discard</button></div></div>
+    <div class="prow" style="--i:1"><div class="top"><span class="shot" style="background-image:linear-gradient(125deg,#2a123a,#5a1b7a)"></span><div class="meta"><div class="card-name">@bo.films · street race</div><div class="sub">0:41 of 1:12 · yesterday</div><div class="ubar"><i style="left:0;width:30%"></i><i style="left:38%;width:27%"></i></div></div></div><div class="acts"><button class="btn small acc cont" data-c="race"></button><span class="sp"></span><button class="btn small primary">Save</button><button class="btn small">Discard</button></div></div>`;
+  if (S.phTab === 'hist') L.innerHTML = `<input class="psearch" placeholder="Search names and sites">` + HIST.map(([n, s, d, sz, when, k, a, b], i) =>
+    `<div class="prow" style="--i:${i}" data-q="${(n + ' ' + s).toLowerCase()}"><div class="top"><span class="shot" style="background-image:linear-gradient(125deg,${a},${b})"><span class="dur">${d}</span></span><div class="meta"><div class="card-name">${n}</div><div class="sub">${s} · ${sz}</div><div class="sub">${when} · <span class="pill ${k === 'REC' ? 'rec' : 'fast'}" style="vertical-align:1px">${k === 'REC' ? 'RECORDED' : 'DIRECT'}</span></div></div><button class="icon kebab" title="More"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button></div></div>`).join('');
+  if (S.phTab === 'set') {
+    const look = `${{ dark: 'Dark', light: 'Light', system: 'System' }[S.theme]} · ${S.palette === 'own' ? 'your colour' : PAL[S.palette][0]} palette`;
+    L.innerHTML = `<div class="sgl">` + GROUPS.map(([id, n, sub, ic]) => `<button data-g="${id}"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">${ic}</svg></span><span class="gt"><b>${n}</b><span class="sub" ${id === 'g-priv' ? 'style="color:var(--c-stall)"' : ''}>${id === 'g-look' ? look : sub}</span></span><span class="chev">&#9654;</span></button>`).join('') + `</div>`;
+  }
+  for (const b of $$('.cont', L)) paintCont(b);
+  $('#phBody').scrollTop = 0;
+  paintRec();
+}
+$('#phList').addEventListener('input', (e) => { if (!e.target.matches('.psearch')) return; const q = e.target.value.toLowerCase(); for (const r of $$('.prow', $('#phList'))) r.hidden = !r.dataset.q.includes(q); });
+
+// ---------- PC hub
+$('#hgrid').innerHTML = HIST.map(([n, s, d, sz, when, k, a, b], i) => `<div class="hitem" style="--i:${i}"><div class="shot" style="background-image:linear-gradient(125deg,${a},${b})"><span class="pill ${k === 'REC' ? 'rec' : 'fast'} kind">${k === 'REC' ? 'RECORDED' : 'DIRECT'}</span><span class="dur">${d}</span><div class="hov"><button>Open</button><button>Show in folder</button><button>Page</button></div></div><div class="info"><div class="nm2">${n}</div><div class="sub">${s} · ${sz} · ${when}</div></div></div>`).join('');
+function showTab() { $$('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === S.tab)); $$('.pane').forEach((p) => (p.hidden = p.dataset.pane !== S.tab)); placeTabline(); }
+function placeTabline() { const t = $(`.tab[data-tab="${S.tab}"]`), l = $('#tabline'); if (!t || !t.offsetWidth) return; l.style.left = t.offsetLeft + 10 + 'px'; l.style.width = t.offsetWidth - 20 + 'px'; }
+for (const t of $$('.tab')) t.addEventListener('click', () => { S.tab = t.dataset.tab; showTab(); save(); });
+for (const b of $$('#snav button')) b.addEventListener('click', () => { $$('#snav button').forEach((x) => x.classList.toggle('on', x === b)); $('#' + b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+$('#sws').innerHTML = Object.entries(PAL).map(([k, [n, c]]) => `<span class="swc"><button class="sw" data-p="${k}" style="--sw:${c}" title="${n}"></button><span class="swl">${n}</span></span>`).join('') + `<span class="swc"><button class="sw custom" data-p="own" title="Your colour"></button><span class="swl">Yours</span></span><input type="color" id="ownCol" value="${S.own}">`;
+for (const b of $$('button.sw')) b.addEventListener('click', () => { if (b.dataset.p === 'own') $('#ownCol').click(); S.palette = b.dataset.p; apply(); });
+$('#ownCol').addEventListener('input', (e) => { S.own = e.target.value; S.palette = 'own'; apply(); });
+const segs = { '#hlStyle': (v) => (S.hl.style = v), '#hlAnim': (v) => (S.hl.anim = v), '#hlCol': (v) => (S.hl.col = v), '#hlClick': (v) => (S.hl.click = v), '#dSurf': (v) => (S.dock.surf = v), '#dCorn': (v) => (S.dock.corn = +v), '#fnSeg': (v) => (S.fn = v),
+  '#muteSeg': (v) => (S.mute = v),
+  '#dSize': (v) => { S.dock.size = v; const p = S.f.pc.win; if (p) S.f.pc.win = { ...p, w: { compact: 310, normal: 340, large: 390 }[v] };
+    const q = S.f.ph.win, d = DEV.ph; if (q && d.area.clientHeight) { const h = phoneH(d.area.clientHeight - d.top); d.set({ ...q, y: q.y + q.h - h, h }, true); } } };
+for (const [sel, fn] of Object.entries(segs)) for (const b of $$(sel + ' button')) b.addEventListener('click', () => { fn(b.dataset.v ?? b.dataset.fn); apply(); });
+$('#hlOwn').addEventListener('input', (e) => { S.hl.own = e.target.value; apply(); });
+$('#hlThick').addEventListener('input', (e) => { S.hl.thick = +e.target.value; apply(); });
+
+// ---------- one click handler for the shared controls
+document.addEventListener('click', (e) => {
+  const t = e.target, c = (s) => t.closest(s);
+  let el;
+  if ((el = c('.hovbtn'))) { S.hover = !S.hover; if (!S.hover) for (const d of Object.values(DEV)) for (const [, x] of d.caught) if (x.t !== d.hovering && x.t !== d.holding) x.t.classList.remove('playing'); apply(); toast(S.hover ? (devOf(el).phone ? 'Catch mode on · press and hold a preview' : 'Hover mode on · hover a preview to catch it') : 'Hover mode off'); return; }
+  if ((el = c('.openhub'))) { if (devOf(el).phone) { S.phScreen = 'hub'; S.phTab = 'unf'; S.phGroup = null; } else { S.view = 'hub'; S.tab = 'now'; } go(); return; }
+  if ((el = c('.minbtn'))) { devOf(el).minimise(); return; }
+  if ((el = c('.closebtn'))) { const d = devOf(el); d.hide(); toast(d.phone ? 'Dock hidden · recording keeps going · ⋮ menu brings it back' : 'Dock hidden · recording keeps going · click the red dot to bring it back'); return; }
+  if ((el = c('.pillopen'))) { devOf(el).restore(); return; }
+  if ((el = c('.chip[data-opt]'))) { S[el.dataset.opt] = !S[el.dataset.opt]; apply(); return; }
+  if ((el = c('.fchips .chip'))) { $$('.chip', el.parentElement).forEach((x) => x.classList.toggle('on', x === el)); return; }
+  if ((el = c('.clearc'))) { const d = devOf(el); for (const [, x] of d.caught) x.t.classList.remove('playing'); d.caught.clear(); $('.caught', d.win).innerHTML = ''; paintCaught(d); return; }
+  if ((el = c('.cont'))) { continueMenu(el); return; }
+  if ((el = c('[data-grab]'))) { grab(devOf(el), el.dataset.grab); return; }
+  if ((el = c('.recall'))) { toast('Records every video playing on this page'); return; }
+  if ((el = c('.reloadx'))) { toast('Reloads RedDot (for testing builds)'); return; }
+  if ((el = c('.hov button'))) { toast(`${el.textContent} · ${el.closest('.hitem').querySelector('.nm2').textContent}`); return; }
+  if ((el = c('.kebab'))) { const n = el.closest('.prow').querySelector('.card-name').textContent; openPop(el, `<button class="opt" data-act="Open"><span class="oi">&#9654;</span><span class="ot"><b>Open</b></span></button><button class="opt" data-act="Show in Downloads"><span class="oi">&#8595;</span><span class="ot"><b>Show in Downloads</b></span></button><button class="opt" data-act="Reopen page"><span class="oi">&#8599;</span><span class="ot"><b>Reopen the page</b></span></button><div class="pop-sep"></div><button class="opt danger" data-act="Removed from history"><span class="oi">&#10005;</span><span class="ot"><b>Remove from history</b></span></button>`, (a) => toast(`${a} · ${n}`)); return; }
+  if ((el = c('#phMenu'))) { const F = S.f.ph; openPop(el, `<div class="pop-h">Extensions</div><button class="opt" data-act="dock"><span class="fav" style="background:var(--c-recSoft)"><span class="logo"></span></span><span class="ot"><b>${F.hidden ? 'Show' : 'Hide'} RedDot</b><span>the dock on this page</span></span></button><button class="opt" data-act="hub"><span class="oi"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg></span><span class="ot"><b>Open RedDot hub</b></span></button>`, (a) => { if (a === 'dock') { F.hidden ? DEV.ph.restore() : DEV.ph.hide(); } else { S.phScreen = 'hub'; S.phTab = 'now'; S.phGroup = null; go(); } }); return; }
+  if ((el = c('#phNav button'))) { S.phTab = el.dataset.t; S.phGroup = null; save(); renderPh(); return; }
+  if ((el = c('.sgl button'))) { S.phGroup = el.dataset.g; save(); renderPh(); return; }
+  if ((el = c('#phBack'))) { if (S.phGroup) S.phGroup = null; else S.phScreen = 'page'; go(); return; }
+  if ((el = c('#hlDim'))) { S.hl.dim = !S.hl.dim; apply(); return; }
+  if ((el = c('#hlDash'))) { S.hl.dash = !S.hl.dash; apply(); return; }
+  if ((el = c('.aboutlink'))) {
+    if (devOf(el).phone) { S.phScreen = 'hub'; S.phTab = 'set'; S.phGroup = 'g-about'; go(); }
+    else { S.view = 'hub'; S.tab = 'set'; go(); setTimeout(() => $('#g-about').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }
+    return;
+  }
+  if ((el = c('.arow[data-url]'))) { toast('Opens ' + el.dataset.url.replace('https://', '') + ' in a new tab'); return; }
+  if ((el = c('#chooseFolder'))) {
+    if (el.closest('.phub')) {
+      openPop(el, `<div class="sub" style="padding:6px 8px 2px;max-width:250px;line-height:1.4">Phone browsers can't let an extension pick a folder. Files go to Downloads, into:</div><div class="paste"><input value="${S.phFolder}" spellcheck="false"><button class="btn small acc" data-act="paste">Save</button></div>`,
+        (act, pop) => { const v = $('input', pop).value.trim().replace(/[\\/:*?"<>|]/g, ''); if (v) { S.phFolder = v; save(); paintFolder(); toast(`Saving to Downloads › ${v}`); } });
+      return;
+    }
+    S.folder = 'Videos › Cooking'; save(); paintFolder(); toast('Your system folder picker opens here. Mock: picked Videos › Cooking'); return;
+  }
+  if ((el = c('#resetFolder'))) { S.folder = null; save(); paintFolder(); toast('Back to Downloads › RedDot'); return; }
+  if ((el = c('.updcheck'))) { S.upd = 'checking'; paintUpd(); setTimeout(() => { S.upd = 'avail'; save(); paintUpd(); }, 900); return; }
+  if ((el = c('.updrel'))) { toast('Opens github.com/uukjtisa/reddot/releases/latest'); return; }
+  if ((el = c('.updautotg'))) { S.updAuto = !S.updAuto; save(); paintUpd(); return; }
+  if ((el = c('.updnow'))) { runUpdate(); return; }
+  if ((el = c('.trimbtn'))) { S.trim.on = !S.trim.on; save(); paintRec(); return; }
+  if ((el = c('.tnow'))) { setTrim(el.dataset.h, recSec()); preview(devOf(el), el.dataset.h); save(); toast(`${el.dataset.h === 's' ? 'Start' : 'End'} set to ${clock(S.trim[el.dataset.h])}, where the video is now`); return; }
+  if ((el = c('.savepart'))) { const x = `${fsec(S.trim.s)} → ${fsec(S.trim.e)}`; if (!S.trim.parts.includes(x)) S.trim.parts.push(x); save(); paintTrim(); toast(`Saved · ${partName()} · the selection stays for the next part`); return; }
+  if ((el = c('.dc .btn'))) { const nm = $('.nm', el.closest('.card')).value; toast(`Direct copy saved as ${nm}.mp4 · the name you typed stays`); return; }
+  if ((el = c('.tg'))) { el.classList.toggle('on'); return; }
+  if ((el = c('#resetPos'))) { S.f.pc.win = null; S.f.ph.win = null; S.f.pc.mini = null; S.f.ph.mini = null; for (const d of Object.values(DEV)) d.ready = false; save(); toast('Dock goes back to its default spot'); return; }
+  if ((el = c('[data-act="keys"]'))) { toast('Opens the browser\'s shortcuts page, where the keys are changed'); return; }
+  if ((el = c('[data-act="details"]'))) { toast('Opens RedDot\'s details page, where "Allow in private" lives'); return; }
+  if ((el = c('#hlP'))) { toast('Picked · preview'); return; }
+});
+$('#extIcon').addEventListener('click', () => { const F = S.f.pc; F.hidden || F.min ? DEV.pc.restore() : DEV.pc.hide(); });
+
+// ---------- apply state
+function apply() {
+  const r = document.documentElement, lt = light();
+  r.classList.toggle('light', lt);
+  const mo = S.motion === 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : S.motion;
+  r.classList.remove('motion-reduced', 'motion-off'); if (mo !== 'full') r.classList.add('motion-' + mo);
+  r.classList.remove('dock-compact', 'dock-large'); if (S.dock.size !== 'normal') r.classList.add('dock-' + S.dock.size);
+  r.classList.toggle('surface-glass', S.dock.surf === 'glass');
+  r.style.setProperty('--dock-r', S.dock.corn + 'px');
+  const acc = S.palette === 'own' ? S.own : PAL[S.palette][lt ? 2 : 1];
+  r.style.setProperty('--c-accent', acc); r.style.setProperty('--c-accentSoft', rgba(acc, lt ? 0.14 : 0.16)); r.style.setProperty('--c-accentWash', rgba(acc, lt ? 0.07 : 0.06));
+  r.style.setProperty('--c-onAccent', lum(acc) > 0.35 ? '#08130f' : '#ffffff');
+  const hc = S.hl.col === 'own' ? S.hl.own : acc;
+  r.style.setProperty('--c-hl', hc); r.style.setProperty('--c-hlGlow', rgba(hc, 0.55)); r.style.setProperty('--c-hlSoft', rgba(hc, 0.2));
+  r.style.setProperty('--hl-t', S.hl.thick + 'px');
+  for (const h of $$('.hl')) {
+    h.classList.remove('s-sight', 's-ring', 's-frame', 'a-lock', 'a-sweep', 'a-pulse', 'a-none');
+    h.classList.add('s-' + S.hl.style, 'a-' + S.hl.anim);
+    h.classList.toggle('dim', S.hl.dim && h.id !== 'hlP');
+    h.classList.toggle('nodash', !S.hl.dash);
+    $('.tv', h).textContent = S.hl.click === 'pick' ? ((h.id === 'hlPh' || h.closest('.phub')) ? 'Tap to pick ·' : 'Click to pick ·') : '';
+  }
+  const on = (sel, val, attr) => $$(sel).forEach((b) => b.classList.toggle('on', b.dataset[attr] === String(val)));
+  const vk = S.view === 'phone' && S.phScreen === 'hub' ? 'phonehub' : S.view;
+  on('.mbar [data-view]', vk, 'view'); on('.mbar [data-rec]', S.rec ? 1 : 0, 'rec'); on('[data-theme]', S.theme, 'theme'); on('[data-motion]', S.motion, 'motion');
+  on('#hlStyle button', S.hl.style, 'v'); on('#hlAnim button', S.hl.anim, 'v'); on('#hlCol button', S.hl.col, 'v'); on('#hlClick button', S.hl.click, 'v');
+  on('#dSize button', S.dock.size, 'v'); on('#muteSeg button', S.mute, 'v'); paintFolder(); paintUpd(); on('#dSurf button', S.dock.surf, 'v'); on('#dCorn button', S.dock.corn, 'v'); on('#fnSeg button', S.fn, 'fn');
+  $('#hlOwn').hidden = S.hl.col !== 'own'; $('#hlThick').value = S.hl.thick; $('#hlDim').classList.toggle('on', S.hl.dim); $('#hlDash').classList.toggle('on', S.hl.dash);
+  $$('button.sw').forEach((b) => b.classList.toggle('on', b.dataset.p === S.palette));
+  for (const v of ['pc', 'phone', 'hub']) $('#v-' + v).hidden = S.view !== v;
+  $('#scrPh').hidden = S.view !== 'phone'; $('#scrPc').hidden = S.view !== 'pc'; on('[data-scr]', S.scr, 'scr'); on('[data-mon]', S.mon, 'mon'); sizeFrames();
+  $$('.hovbtn').forEach((b) => b.classList.toggle('on', S.hover));
+  $$('.hoverbar').forEach((b) => (b.hidden = !S.hover));
+  $$('.chip[data-opt]').forEach((c) => c.classList.toggle('on', !!S[c.dataset.opt]));
+  $('.fname-ex').textContent = { n: 'pasta in 30 seconds.mp4', s: 'pasta in 30 seconds · videos.example.com.mp4', d: 'pasta in 30 seconds · 2026-12-15.mp4' }[S.fn];
+  paintRec(); placeTabline(); save();
+}
+function go() { apply(); for (const d of Object.values(DEV)) d.ensure(); renderPh(); showTab(); }
+// a new screen is a new device: its dock and pill start from that screen's defaults
+for (const b of $$('.mbar [data-scr]')) b.addEventListener('click', () => { S.scr = b.dataset.scr; S.f.ph.win = null; S.f.ph.mini = null; go(); });
+for (const b of $$('.mbar [data-mon]')) b.addEventListener('click', () => { S.mon = b.dataset.mon; S.f.pc.win = null; S.f.pc.mini = null; go(); });
+
+// ---------- mock bar
+for (const b of $$('.mbar [data-view]')) b.addEventListener('click', () => { const v = b.dataset.view; if (v === 'phonehub') { S.view = 'phone'; S.phScreen = 'hub'; } else { S.view = v; if (v === 'phone') S.phScreen = 'page'; } go(); });
+for (const b of $$('.mbar [data-rec]')) b.addEventListener('click', () => { S.rec = b.dataset.rec === '1'; t0 = Date.now() - 51000; apply(); });
+for (const b of $$('[data-theme]')) b.addEventListener('click', () => { S.theme = b.dataset.theme; apply(); });
+for (const b of $$('[data-motion]')) b.addEventListener('click', () => { S.motion = b.dataset.motion; apply(); });
+$('#marksBtn').addEventListener('click', (e) => { document.body.classList.toggle('marks'); e.target.classList.toggle('on'); });
+$('#resetBtn').addEventListener('click', () => { localStorage.removeItem(KEY); location.reload(); });
+addEventListener('resize', () => { sizeFrames(); for (const d of Object.values(DEV)) d.ensure(); });
+
+function toast(msg) {
+  const t = S.view === 'pc' ? $('#toastPc') : S.view === 'phone' ? $('#toastPh') : $('#toastHub');
+  $('span', t).textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
+go();
+</script>
+<script type="application/json" id="umf-log">{"done": {"1": "Continue opens a menu of every page found (best match, same page at the time, the video file) plus a paste-a-link box; with one page found it reads 'Continue on <site>' and goes straight there", "2": "Resizable from the top edge and both top corners now, as well as the sides and bottom", "3": "Fixed: the drag started from the window's position instead of the pill's. Mock-only bug; the build gets an e2e test that drags the pill and checks it moves by exactly the drag", "4": "Bottom sheet removed. The phone dock is now a floating card like the PC window (drag up/down, resize top/bottom, snaps, double-tap to reset) that shrinks to a bubble which tucks against a side", "5": "Works on the phone now: crosshair turns on CATCH MODE; press and hold a preview (ring fills) to play and catch it; it stays held and recording after you let go", "6": "Phone hub added (Phone hub button, or the dock's grid button / browser menu on the phone): bottom tabs, settings as a list you tap into, back arrow", "7": "All underlined links are now compact pill buttons with icons (Continue, Record all playing, Clear, Open hub, Reload extension)", "8": "Phone view rebuilt end to end: browser bar with a menu, scrollable page, floating dock, bubble, catch mode, tap-to-sight, phone hub", "9": "It is a setting: Hub, Settings, Dock, Animations (Full / Reduced / Off), Full by default. The mock bar's Animations buttons are the same switch", "10": "A build fix, not a mock change: the name you type must survive every download and save, and only goes back to the detected one if the playback disappears. In the mock, Download instantly now confirms the typed name stays. Logged in the hub for tonight's build", "11": "The phone minimises to the exact PC pill now (red dot, RedDot / REC, time, progress ring, open arrow); the bubble is gone", "12": "Trim added, recordings only and off until you press Trim in the open entry: two handles on the recorded bar (dragging jumps the page's own player there, like Go fill), typed times, Set to now, Save part. The selection persists after each save so you can cut several parts. Names: 'name (0.12 → 0.40).mp4', because ':' and '>' are illegal in Windows file names. While Trim is on, auto-save at 100% waits for you", "13": "Phone trim: bigger handles with wider touch areas, taller time boxes and Set to now buttons, so it works by finger without precise dragging", "14": "The yellow dashed frame is now part of the sight (Appearance, Dashed outline, on by default). Phone: press and hold an entry to scroll the page to its video and show the sight; a tap still opens it. PC keeps hover; each side only gets its own gesture", "15": "10px between each section's title row (Playbacks, Caught previews, Other tabs, Unfinished) and its first entry, on PC and phone. The built dock had an 8px gap that the mock left out; the build uses 10px.", "16": "Phone dock is compact: 38px title bar, phone-scale text, spacing and thumbnails, about a third of the screen by default (Dock size changes it). It now moves and resizes from any edge or corner like PC (this replaces round 2's full-width-only rule), min 220px wide; when narrow the footer buttons go icon-only and the status pills wrap. Title bar buttons keep a 44px-tall touch area", "17": "Saving > Save to: shows the folder (Downloads › RedDot by default) with Choose folder beside it, plus an x to go back to the default. PC: the system folder picker, any folder. Phone: browsers can't let an extension pick a folder, so Choose folder there names the folder inside Downloads", "18": "About now opens with the RedDot card, Filet's signature banner made for RedDot (gradient plate, your mark as the watermark, niccc2007 in Fraunces with the glare sweep, tap it for one more, flourish that draws in). Then Support, then Updates: Check for updates, a daily check toggle, New update available with Update now (PC: writes the new files into RedDot's folder and reloads) and Go to release page; phones get the release page and the steps. The version in the dock's footer opens About and says when an update is out", "19": "Report a problem opens GitHub issues (new issue), and says it needs a GitHub account. No report page", "20": "Fixed, and now compatible: the glow ring was spinning under every animation and Pulse only moved the sight's corners. Now with every style, Lock on snaps in with a flash, Sweep runs the light (the ring spins only here), Pulse breathes the glow, None holds still. The preview replays every few seconds so you can see each one", "21": "Answered in chat: on a phone only the tab in front records, so a Recording now list would only repeat the dock. The phone hub drops it (Unfinished, History, Settings); PC keeps it", "22": "PC: yes, and it's already in v1.1. Background tabs keep recording and are muted, and the file keeps its sound. New: Recording > Mute while recording, Off / In the background (default) / Always. Phone: no, Android pauses the video when you leave the browser and phone browsers don't give extensions tab capture; the phone's Recording settings say so", "23": "The tab bar was still laid out for four tabs after Recording was dropped; the three tabs now share the width evenly", "24": "Rebuilt value for value from Filet's SignatureBanner (AboutPage.kt) and its on-device screenshots. Fixed: the flourish's tapering line never drew (a gradient sized to a zero-height line paints nothing), the plate was saturated mint stretched to 820px, so it's now Filet's muted diagonal high > accent-dim > surface at phone-card width (max 440px), and the heading icon is RedDot's own two-tone line glyph like Filet's app icon. Kept: radius 22, struck edges, light pool, 158px mark at -12 degrees and 9%, Fraunces 700 37/37 with the 2.6s glare every 9s, the flourish drawing once", "25": "About now runs in Filet's order: the card, Project (Support first, Report a problem, Source, Licence, Trawl), Built on as Filet's credits box with licence chips, and Version last: one row, 'v1.2.0 · niccc2007 / Check for updates', tap to check. When an update is out, the row says so and Update now / Go to release page opens under it; the daily-check switch sits at the very bottom", "26": "Phone dock resizes from the four corners only, each with a visible grip, so the top edge (and every edge) moves it instead of resizing. Everything inside is 0.8 of round 5's size (30px title bar, spacing, buttons, thumbnails), default height about a quarter of the screen. Text is floored at 9 to 12px rather than a true 0.8, because 8.4px labels are unreadable on a phone; title bar buttons keep a 42px-tall touch area", "27": "Text now scales with the dock: everything inside, letters included, is a true 0.8 of round 5 (names 9.6px, section titles 8.4px, status pills 7.6px, title 10.4px). The 9-12px floor from #26 is gone", "28": "Fixed: the 0.8 was only ever on the title bar (the body comes from a template that replaced the zoomed wrapper). Now the whole window scales with its width, like a pop-up window: full width is the approved 0.8, narrower shrinks everything in step (0.54 at the 220px minimum) with the layout unchanged, and dragging only up or down shows more or fewer rows at the same size", "29": "The card fills the About column now, edge to edge with the Support card under it (the 460px cap is gone, on PC and phone)", "30": "The pill is the minimised dock, so it now takes the dock's scale: 99x32 on the phone (was 124x40), and it follows the screen like the dock does"}}</script>
+</body>
+</html>

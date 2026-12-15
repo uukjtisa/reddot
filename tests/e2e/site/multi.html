@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Course page</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 14px system-ui; }
+  main { display: flex; gap: 20px; padding: 40px 20px; }
+  figure, .player { margin: 0; width: 300px; }
+  .settings h3 { margin: 0; font-size: 11px; }
+  video { display: block; width: 300px; height: 169px; background: #000; }
+</style>
+<main>
+  <figure><video id="a" src="/media/sync20.mp4" playsinline></video><figcaption>Lecture A</figcaption></figure>
+  <!-- A player whose own settings menu carries a heading that comes before
+       the title: the name must be the title, not "Playback settings". -->
+  <div class="player">
+    <div class="box"><video id="b" src="/media/sync25.mp4" playsinline></video>
+      <div class="settings" role="group"><h3>Playback settings</h3></div></div>
+    <h3>Lecture B</h3>
+  </div>
+  <!-- A player that only gets its video after a while (lazy embed). -->
+  <figure><video id="c" playsinline></video><figcaption>Late clip</figcaption></figure>
+</main>
+<script>
+  setTimeout(() => { document.getElementById('c').src = '/media/sync30.mp4'; }, Number(new URLSearchParams(location.search).get('late') || 4000));
+</script>

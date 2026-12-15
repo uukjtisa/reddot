@@ -1,0 +1,81 @@
+// Static server for the e2e pages and media, with HTTP Range support (video
+// seeking needs it). Serves tests/e2e/site and tests/e2e/media.
+//
+// Options make it a hostile video host for the scenarios that need one:
+//   cors: false     never answer CORS (a page on another origin gets a
+//                   video it cannot read)
+//   referer: 'x'    refuse (403) media requests whose Referer does not start
+//                   with x (a hotlink check)
+// and /hang/<path> serves /media/<path>, except that segments (.ts, .m4s)
+// are never answered (a stream that stalls mid-copy).
+
+import { createServer } from 'node:http';
+import { createReadStream, statSync, existsSync } from 'node:fs';
+import { join, extname, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('./', import.meta.url));
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.mp4': 'video/mp4',
+  '.m4s': 'video/iso.segment',
+  '.ts': 'video/mp2t',
+  '.m3u8': 'application/vnd.apple.mpegurl',
+  '.mpd': 'application/dash+xml',
+};
+
+export function serve(port = 0, { cors = true, referer = null } = {}) {
+  const hung = new Set();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    let p = decodeURIComponent(url.pathname);
+    // Every page asks for one; a 404 here was the unexplained console error
+    // printed with failing scenarios.
+    if (p === '/favicon.ico') {
+      res.writeHead(204).end();
+      return;
+    }
+    if (p.startsWith('/hang/')) {
+      if (/\.(ts|m4s)$/.test(p)) {
+        hung.add(res);
+        req.on('close', () => hung.delete(res));
+        return; // never answered
+      }
+      p = `/media/${p.slice(6)}`;
+    }
+    if (referer && p.startsWith('/media/') && !(req.headers.referer || '').startsWith(referer)) {
+      res.writeHead(403).end('hotlink refused');
+      return;
+    }
+    const allow = cors ? { 'Access-Control-Allow-Origin': '*' } : {};
+    const file = normalize(join(ROOT, p.startsWith('/media/') ? p : join('site', p === '/' ? 'play.html' : p)));
+    if (!file.startsWith(ROOT) || !existsSync(file)) {
+      res.writeHead(404).end('not found');
+      return;
+    }
+    const size = statSync(file).size;
+    const type = TYPES[extname(file)] || 'application/octet-stream';
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (range) {
+      const start = range[1] ? Number(range[1]) : 0;
+      const end = range[2] ? Number(range[2]) : size - 1;
+      res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes', ...allow });
+      createReadStream(file, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', ...allow });
+      createReadStream(file).pipe(res);
+    }
+  });
+  const close = server.close.bind(server);
+  server.close = (cb) => {
+    for (const r of hung) r.destroy();
+    server.closeAllConnections?.();
+    return close(cb);
+  };
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port })));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  serve(Number(process.argv[2]) || 8787).then(({ port }) => console.log(`serving on http://127.0.0.1:${port}/`));
+}

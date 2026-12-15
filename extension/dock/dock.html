@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>RedDot</title>
+  <link rel="stylesheet" href="dock.css">
+  <script type="module" src="dock.js"></script>
+</head>
+<body>
+  <div id="root">
+    <section id="panel" class="panel">
+      <header id="head" class="head">
+        <span class="logo"></span>
+        <span class="title">RedDot</span>
+        <span id="count" class="count" hidden></span>
+        <button id="retract" class="icon" title="Retract">&#8250;</button>
+        <button id="close" class="icon" title="Hide dock (recording keeps going)">&#10005;</button>
+      </header>
+
+      <div id="scroll" class="scroll">
+        <section id="playbacks" class="playbacks">
+          <div class="sec">
+            <span id="listTitle" class="sec-t">Playbacks on this page</span>
+            <button id="recordAll" class="link" hidden title="Record every video that is playing on screen">record all playing</button>
+          </div>
+          <div id="empty" class="sub" hidden></div>
+          <div id="cards" class="cards"></div>
+          <div id="more" class="sub" hidden></div>
+        </section>
+
+        <!-- The open card's controls. Moved into whichever card is open. -->
+        <div id="body" class="card-body">
+          <div class="status">
+            <span id="dot" class="dot"></span>
+            <span id="statusText" class="status-text"></span>
+          </div>
+          <div id="statusSub" class="sub" hidden></div>
+
+          <div id="coverage" class="coverage" hidden>
+            <div id="bar" class="bar"></div>
+            <div id="scale" class="scale"><span>0:00</span><span id="scaleEnd"></span></div>
+            <div id="covText" class="sub"></div>
+            <ul id="gaps" class="gaps"></ul>
+          </div>
+
+          <div class="grid">
+            <label class="label" for="name">Name</label>
+            <div class="stack">
+              <div class="field">
+                <input id="name" class="nm" maxlength="140" spellcheck="false" autocomplete="off" title="Names the recording and the direct copy">
+                <button id="nameUndo" class="undo" type="button" title="Use the detected name again" hidden>&#8634;</button>
+              </div>
+              <span id="nameDetected" class="sub detected" hidden></span>
+            </div>
+            <span class="label">Speed</span>
+            <div id="speed" class="seg">
+              <button data-rate="1" class="on">1x</button>
+              <button data-rate="1.5">1.5x</button>
+              <button data-rate="2">2x</button>
+            </div>
+            <label class="label" for="size">Output</label>
+            <div class="stack">
+              <select id="size" class="select">
+                <option value="source" selected title="The video's own size: nothing is scaled, so recording costs the least">Same as source</option>
+                <option value="auto" title="1080p, or more when the source has more">Auto (1080p+)</option>
+                <option value="2160">2160p</option>
+                <option value="1440">1440p</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+              </select>
+              <span id="sizeNote" class="sub">MP4</span>
+            </div>
+          </div>
+
+          <div id="actions" class="actions"></div>
+          <div id="continueRow" class="sub" hidden></div>
+          <div id="keepNote" class="note" hidden></div>
+          <div id="autoNote" class="note" hidden></div>
+          <div id="error" class="error" hidden></div>
+
+          <div id="dc" class="dc" hidden>
+            <div class="dc-head">
+              <span class="pill fast">DIRECT</span>
+              <span id="dcTitle" class="dc-title"></span>
+              <button id="dcGo" class="btn small" hidden>Download instantly</button>
+              <span id="dcBusy" class="sub" hidden>copying, see below</span>
+            </div>
+            <div id="dcRows" class="srcs" hidden></div>
+            <div id="dcSub" class="sub"></div>
+            <div id="dcSaveAs" class="sub saveas" hidden>Saves as <b></b></div>
+          </div>
+
+          <div id="jobs" class="jobs"></div>
+        </div>
+
+        <section id="others" class="block" hidden>
+          <div class="sec"><span class="sec-t">Recording in other tabs</span></div>
+          <ul id="othersList" class="list"></ul>
+        </section>
+
+        <section id="unfinished" class="block" hidden>
+          <div class="sec"><span class="sec-t">Unfinished recordings</span></div>
+          <ul id="unfinishedList" class="list"></ul>
+        </section>
+      </div>
+
+      <footer id="foot" class="foot">
+        <span id="version"></span>
+        <button id="reload" class="link" title="Reload the extension after an update; the dock reopens by itself">reload extension</button>
+      </footer>
+    </section>
+
+    <button id="tab" class="tab" hidden title="Open the dock">
+      <span id="tabDot" class="dot"></span>
+      <span id="tabState" class="tab-state">IDLE</span>
+      <span id="tabPct" class="tab-pct"></span>
+      <span class="tab-open">&#8249;</span>
+    </button>
+  </div>
+</body>
+</html>

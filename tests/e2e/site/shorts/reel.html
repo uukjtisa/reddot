@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shorts</title>
+<style>
+  body { margin: 0; background: #000; display: flex; justify-content: center; }
+  video { height: 96vh; aspect-ratio: 9 / 16; object-fit: cover; margin-top: 2vh; background: #000; }
+</style>
+<!-- One <video> reused for every clip, the way some reel players do it.
+     swipe(id) changes the address and the clip. -->
+<video id="v" playsinline></video>
+<script>
+  const CLIPS = { a: 'sync20.mp4', b: 'half20.mp4' };
+  const v = document.getElementById('v');
+  const load = (id) => { v.src = '/media/' + CLIPS[id]; };
+  load(new URLSearchParams(location.search).get('v') || 'a');
+  window.swipe = (id, at = 0) => new Promise((resolve) => {
+    history.pushState(null, '', '?v=' + id);
+    v.addEventListener('loadedmetadata', () => { v.currentTime = at; v.play().then(resolve, resolve); }, { once: true });
+    load(id);
+  });
+</script>

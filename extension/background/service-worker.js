@@ -1,0 +1,509 @@
+// RedDot service worker.
+//
+// - The toolbar icon / Alt+Shift+R injects the page agent and toggles the dock.
+// - Recorders stream encoded chunks here over a port; they go straight to
+//   IndexedDB, so the page can vanish at any moment without losing them.
+// - When a page with a recording in progress comes back (redirect back, new
+//   tab, reload, browser restart, "continue where you left off"), the agent is
+//   re-injected and told which recording to look for; it resumes into the
+//   same timeline.
+// - Saving lives in jobs.js, background tabs and continuing in tabs.js,
+//   direct copies in manifests.js.
+
+import { caps } from './caps.js';
+import { noteLinks, linkList } from '../kit/links.js';
+import * as store from './store.js';
+import { fromB64 } from '../kit/b64.js';
+import { sameVideo } from '../kit/names.js';
+import { Timeline } from '../content/timeline.js';
+import { attached, enqueue, broadcast, settle, liveTabs, sessionValue } from './state.js';
+import { startSave, startFastpath, cancelJob, handOff, listJobs, noteSinkJob } from './jobs.js';
+import { allowReading, dropTabRules } from './net.js';
+import { candidates, forgetTab } from './manifests.js';
+import {
+  ensureKeepAlive,
+  releaseSoon,
+  keepState,
+  keepEnded,
+  releaseKeepAlive,
+  unmuteIfOurs,
+  tabActivated,
+  tabClosed,
+  focusTab,
+  continueSession,
+  continueFor,
+  continueDone,
+} from './tabs.js';
+
+const RESUME_WINDOW_MS = 6 * 60 * 60 * 1000;
+const TOMB_MAX = 200;
+
+// ---------------------------------------------------------------- agent
+
+function loadAgent(url) {
+  if (!globalThis.__reddotAgent) globalThis.__reddotAgent = import(url);
+  return globalThis.__reddotAgent.then(() => true, (e) => String(e));
+}
+
+async function inject(tabId, frameIds) {
+  const target = frameIds ? { tabId, frameIds } : { tabId, allFrames: true };
+  try {
+    await chrome.scripting.executeScript({ target, func: loadAgent, args: [chrome.runtime.getURL('content/main.js')] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The dock lives in the top frame, so only that frame has to be ready before
+// it opens; the other frames get the agent afterwards, in the background (on
+// a page full of ad frames, waiting for all of them took seconds). A message
+// to a top frame that already has the agent opens it at once.
+const toTop = (tabId, msg) =>
+  chrome.tabs.sendMessage(tabId, msg, { frameId: 0 }).then(
+    () => true,
+    () => false,
+  );
+
+async function showDock(tabId, type) {
+  let ok = await toTop(tabId, { type, tabId });
+  if (!ok && (await inject(tabId, [0]))) ok = await toTop(tabId, { type, tabId });
+  inject(tabId);
+  return ok;
+}
+
+// Clicks that arrive while one is still being handled count once: a slow
+// page used to turn every extra click into another open or close.
+const clicking = new Set();
+async function toggleDock(tabId) {
+  if (clicking.has(tabId)) return true;
+  clicking.add(tabId);
+  try {
+    return await showDock(tabId, 'toggle-dock');
+  } finally {
+    clicking.delete(tabId);
+  }
+}
+
+async function openDock(tabId) {
+  await showDock(tabId, 'open-dock');
+}
+
+// The click is also the permission Chrome wants before it hands out the
+// capture that keeps a tab recording in the background: a recording tab
+// without one takes it and keeps the dock open instead of toggling it.
+async function clickIcon(tab) {
+  if (tab?.id == null) return;
+  if (liveTabs().has(tab.id) && !(await keepState(tab.id)).held && (await ensureKeepAlive(tab.id))) {
+    await openDock(tab.id);
+    return;
+  }
+  await toggleDock(tab.id);
+}
+chrome.action.onClicked.addListener(clickIcon);
+
+// ---------------------------------------------------------------- sessions
+
+async function tabInfo(tabId) {
+  try {
+    const t = await chrome.tabs.get(tabId);
+    return { title: t.title || '', url: t.url || '' };
+  } catch {
+    return { title: '', url: '' };
+  }
+}
+
+// Discarded sessions are remembered for the browser session, so a page
+// agent still holding one cannot bring it back by reattaching.
+async function isTomb(id) {
+  return (await sessionValue('tomb', [])).includes(id);
+}
+
+async function addTomb(id) {
+  const tomb = await sessionValue('tomb', []);
+  if (!tomb.includes(id)) await chrome.storage.session.set({ tomb: [...tomb, id].slice(-TOMB_MAX) });
+}
+
+// Links a recorder's report adds to its session (kit/links.js): the tab's
+// address now, and the video's own address. In an embedded player the
+// agent's link is often the player itself; it is kept as "player" then.
+function seenLinks(port, tabUrl, link, start = false) {
+  const inFrame = (port.sender?.frameId ?? 0) !== 0;
+  const frameUrl = port.sender?.url || '';
+  const seen = { page: tabUrl, player: inFrame ? frameUrl : null };
+  if (link && !(inFrame && link === frameUrl)) seen.video = link;
+  if (start) seen.start = tabUrl;
+  return seen;
+}
+
+async function openSession(msg, port, tabId) {
+  if (msg.sessionId && (await isTomb(msg.sessionId))) return { error: 'discarded', message: 'That recording was discarded.' };
+  const all = await store.listSessions();
+  let s = null;
+  if (msg.sessionId) {
+    s = all.find((x) => x.id === msg.sessionId) || null;
+    // A reattach names its session; if that is gone (saved and finished, or
+    // discarded) it must not quietly start a new one.
+    if (!s) return { error: 'discarded', message: 'That recording is gone.' };
+  } else {
+    // Record pressed: continue an unfinished recording of the same clip,
+    // unless one is being recorded right now (by another player or tab).
+    const matches = all.filter((x) => sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated);
+    if (msg.fresh) for (const m of matches) await discard(m.id);
+    else s = matches[0] || null;
+  }
+  const tab = await tabInfo(tabId);
+  if (s) {
+    const holder = attached.get(s.id);
+    if (holder && holder.port !== port && holder.tabId !== tabId) return { error: 'busy', message: 'This video is being recorded in another tab.' };
+    const patch = { state: 'recording', tabId, closedAt: null, links: noteLinks(s.links, seenLinks(port, tab.url, msg.link)) };
+    if (!s.thumb && msg.thumb) patch.thumb = msg.thumb;
+    await store.patchSession(s.id, patch);
+    broadcast({ type: 'sessions-changed' });
+    return { session: { ...s, ...patch }, resumed: true };
+  }
+  const session = {
+    id: crypto.randomUUID(),
+    created: Date.now(),
+    state: 'recording',
+    key: msg.key,
+    // The card's name names the file: on a page with several players the
+    // page title alone would give every recording the same name.
+    title: msg.name || tab.title || msg.pageTitle || msg.key.host || 'video',
+    name: msg.name || '',
+    link: msg.link || tab.url || msg.key.url,
+    pageUrl: tab.url || msg.key.url,
+    links: noteLinks(null, seenLinks(port, tab.url, msg.link, true)),
+    thumb: msg.thumb || null,
+    tabId,
+    out: null,
+    video: null,
+    audio: null,
+    runs: [],
+    stalls: [],
+    fp: {},
+    savedRecorded: 0,
+  };
+  await store.putSession(session);
+  broadcast({ type: 'sessions-changed' });
+  return { session, resumed: false };
+}
+
+async function discard(sessionId) {
+  await addTomb(sessionId);
+  const holder = attached.get(sessionId);
+  if (holder) {
+    try {
+      holder.port.postMessage({ op: 'discarded' });
+    } catch {
+      /* gone */
+    }
+    attached.delete(sessionId);
+  }
+  broadcast({ type: 'sessions-changed', gone: sessionId });
+  await settle(sessionId, 2000);
+  await store.deleteSession(sessionId);
+  broadcast({ type: 'sessions-changed' });
+  if (holder) afterRecorderLeft(holder.tabId, { stopped: true });
+}
+
+// Stop without a recorder (a remembered recording whose clip is not on the
+// page): keep what is stored, drop it if nothing is unsaved.
+async function stopSession(id) {
+  await settle(id);
+  await store.patchSession(id, { state: 'stopped' });
+  const s = await store.getSession(id);
+  if (s) {
+    const sum = new Timeline(s).summary(s.key?.duration ?? null);
+    if (sum.recorded - (s.savedRecorded || 0) <= 0.5) await store.deleteSession(id);
+  }
+  broadcast({ type: 'sessions-changed' });
+}
+
+function afterRecorderLeft(tabId, { stopped = false } = {}) {
+  if (tabId == null || liveTabs().has(tabId)) return;
+  // Stopped by hand: the tab's sound comes back now. Lost for another reason
+  // (navigation, an ad, a reload): keep the capture a while for the comeback.
+  if (stopped) releaseKeepAlive(tabId);
+  else {
+    unmuteIfOurs(tabId);
+    releaseSoon();
+  }
+}
+
+async function summaries() {
+  const all = await store.listSessions();
+  return all
+    .sort((a, b) => b.updated - a.updated)
+    .map((s) => {
+      const sum = new Timeline(s).summary(s.key?.duration ?? null);
+      return {
+        id: s.id,
+        title: s.title,
+        name: s.name || '',
+        typed: !!s.typed,
+        key: s.key,
+        link: s.link || s.pageUrl || s.key?.url || null,
+        links: linkList(s.links || noteLinks(null, { page: s.pageUrl, video: s.link, start: s.pageUrl })),
+        thumb: s.thumb || null,
+        state: s.state,
+        updated: s.updated,
+        leftAt: s.leftAt ?? null,
+        closedAt: s.closedAt || null,
+        attached: attached.has(s.id) ? { tabId: attached.get(s.id).tabId } : null,
+        recorded: sum.recorded,
+        duration: sum.duration,
+        gaps: sum.gaps.length,
+        complete: sum.complete,
+        unsaved: sum.recorded - (s.savedRecorded || 0) > 0.5,
+      };
+    });
+}
+
+// ---------------------------------------------------------------- recorder ports
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'reddot-rec') return;
+  const tabId = port.sender?.tab?.id ?? -1;
+  const frameId = port.sender?.frameId ?? 0;
+  let sessionId = null;
+  const reply = (rid, body) => {
+    try {
+      port.postMessage({ rid, ...body });
+    } catch {
+      /* port closed */
+    }
+  };
+
+  port.onMessage.addListener(async (msg) => {
+    switch (msg.op) {
+      case 'open': {
+        const res = await openSession(msg, port, tabId);
+        if (res.session) {
+          sessionId = res.session.id;
+          attached.set(sessionId, { port, tabId, frameId });
+          continueDone(tabId, sessionId);
+          ensureKeepAlive(tabId);
+        }
+        reply(msg.rid, res);
+        break;
+      }
+      case 'attach': {
+        if (await isTomb(msg.session)) {
+          reply(msg.rid, { error: 'discarded' });
+          try {
+            port.postMessage({ op: 'discarded' });
+          } catch {
+            /* gone */
+          }
+          break;
+        }
+        sessionId = msg.session;
+        attached.set(sessionId, { port, tabId, frameId });
+        enqueue(sessionId, () => store.patchSession(sessionId, { state: 'recording', tabId, closedAt: null }));
+        reply(msg.rid, { ok: true });
+        break;
+      }
+      case 'chunks': {
+        const items = msg.items.map((it) => ({ ...it, data: fromB64(it.b64).buffer }));
+        enqueue(msg.session, () => store.putChunks(msg.session, items));
+        break;
+      }
+      case 'meta': {
+        const { fpAdd, link, ...patch } = msg.patch;
+        enqueue(msg.session, async () => {
+          const s = fpAdd || link !== undefined ? await store.getSession(msg.session) : null;
+          if (fpAdd && s) patch.fp = { ...(s.fp || {}), ...fpAdd };
+          // Where it is being watched now: the tab may have moved on (a feed
+          // scrolled into, a thread opened) since the recording began.
+          if (link !== undefined && s) {
+            const tab = await chrome.tabs.get(tabId).catch(() => null);
+            patch.links = noteLinks(s.links, seenLinks(port, tab?.url, link));
+          }
+          return store.patchSession(msg.session, patch);
+        });
+        break;
+      }
+      case 'save':
+        startSave(msg.session, { finish: !!msg.finish, auto: !!msg.auto });
+        break;
+      case 'stop': {
+        const id = msg.session;
+        if (attached.get(id)?.port === port) attached.delete(id);
+        await stopSession(id);
+        afterRecorderLeft(tabId, { stopped: true });
+        break;
+      }
+      default:
+        break;
+    }
+  });
+
+  port.onDisconnect.addListener(() => {
+    if (sessionId && attached.get(sessionId)?.port === port) {
+      attached.delete(sessionId);
+      broadcast({ type: 'sessions-changed' });
+      afterRecorderLeft(tabId);
+    }
+  });
+});
+
+// ---------------------------------------------------------------- resume after navigation
+
+async function resumable(host) {
+  const now = Date.now();
+  const all = await store.listSessions();
+  const out = [];
+  for (const s of all) {
+    if (s.state !== 'recording' || attached.has(s.id)) continue;
+    if (now - s.updated > RESUME_WINDOW_MS) {
+      await store.patchSession(s.id, { state: 'stopped' });
+      continue;
+    }
+    if (s.key?.host === host) out.push({ id: s.id, key: s.key, fp: s.key?.reel ? s.fp || null : null });
+  }
+  return out;
+}
+
+chrome.webNavigation?.onCompleted?.addListener(async (d) => {
+  let host = '';
+  try {
+    host = new URL(d.url).hostname.replace(/^www\./, '');
+  } catch {
+    return;
+  }
+  if (!host) return;
+  let sessions = await resumable(host);
+  if (!sessions.length) return;
+  const cont = await continueFor(d.tabId);
+  if (cont) sessions = sessions.map((s) => (s.id === cont.sessionId ? { ...s, seek: cont.seek } : s));
+  if (!(await inject(d.tabId, [d.frameId]))) return;
+  if (d.frameId !== 0) await inject(d.tabId, [0]);
+  chrome.tabs.sendMessage(d.tabId, { type: 'resume-watch', sessions }, { frameId: d.frameId }).catch(() => {});
+});
+
+// ---------------------------------------------------------------- tabs
+
+chrome.tabs.onActivated.addListener(tabActivated);
+chrome.tabs.onRemoved.addListener((tabId) => {
+  forgetTab(tabId);
+  tabClosed(tabId);
+  dropTabRules(tabId);
+});
+
+// ---------------------------------------------------------------- dock / sink messages
+
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (!msg) return false;
+  if (msg.type === 'job' && sender.url?.includes('/sink/')) {
+    noteSinkJob(msg);
+    return false;
+  }
+  if (msg.to !== 'sw') return false;
+  const run = async () => {
+    switch (msg.op) {
+      case 'list':
+        return summaries();
+      case 'jobs':
+        return listJobs();
+      case 'save':
+        return { jobId: await startSave(msg.sessionId, { finish: !!msg.finish }) };
+      case 'discard':
+        await discard(msg.sessionId);
+        return { ok: true };
+      case 'stop':
+        await stopSession(msg.sessionId);
+        return { ok: true };
+      case 'continue':
+        return continueSession(msg.sessionId, msg.url || null);
+      // The name box: the recording (and its file) takes the name; typed
+      // marks a name the user chose, which detection never replaces.
+      case 'rename': {
+        const name = String(msg.name || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+        if (!name || !msg.sessionId) return { ok: false };
+        await enqueue(msg.sessionId, () => store.patchSession(msg.sessionId, { name, title: name, typed: !!msg.typed }));
+        broadcast({ type: 'sessions-changed' });
+        return { ok: true };
+      }
+      case 'focus-tab':
+        return { ok: await focusTab(msg.tabId) };
+      case 'keep-state':
+        return keepState(msg.tabId);
+      case 'candidates':
+        return candidates(msg.tabId, msg.extra || []);
+      case 'fastpath':
+        return { jobId: await startFastpath(msg.candidate, { title: msg.title, tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '' }) };
+      case 'allow-reading': {
+        // A page agent found its video unreadable (served from another site
+        // without CORS): answer for that host so a reload can read it.
+        if (sender.tab?.id == null || !sender.origin || !/^https?:/.test(sender.origin)) return { ok: false };
+        const rule = await allowReading(sender.tab.id, sender.origin).catch(() => null);
+        return { ok: rule != null };
+      }
+      case 'cancel-job':
+        return cancelJob(msg.jobId);
+      case 'reload':
+        // "reload extension": reopen a fresh dock in this tab afterwards,
+        // as if the user had closed it and clicked the icon again.
+        await chrome.storage.local.set({ reopenDock: { tabId: msg.tabId, at: Date.now() } });
+        chrome.runtime.reload();
+        return { ok: true };
+      case 'inject':
+        return { ok: await inject(msg.tabId) };
+      case 'open-dock':
+        await openDock(sender.tab?.id ?? msg.tabId);
+        return { ok: true };
+      case 'download':
+        await handOff(msg);
+        return { ok: true };
+      case 'keep-ended':
+        await keepEnded(msg.tabId);
+        return { ok: true };
+      default:
+        return { error: 'unknown op' };
+    }
+  };
+  run().then(respond, (e) => respond({ error: String(e?.message || e) }));
+  return true;
+});
+
+// After a reload (the dock's "reload extension", or the reload button on
+// chrome://extensions) every agent on every page is orphaned, and a dock
+// left open shows the old build. Do what the user would otherwise do by
+// hand, closing it and clicking the icon again: in each tab that shows a
+// dock, the new agent retires the old one and opens a fresh dock; in each
+// tab that was recording, the new agent picks the recordings back up.
+const pageHasDock = () => !!document.querySelector('reddot-dock');
+let reviving = null;
+function reviveTabs(focusTabId = null) {
+  reviving ||= (async () => {
+    const all = await store.listSessions();
+    const recording = new Set(all.filter((s) => s.state === 'recording' && s.tabId != null && !s.closedAt).map((s) => s.tabId));
+    for (const tab of await chrome.tabs.query({})) {
+      if (tab.id == null || !/^https?:|^file:/.test(tab.url || '')) continue;
+      const shown = await chrome.scripting
+        .executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: pageHasDock })
+        .then((r) => !!r?.[0]?.result, () => false);
+      if (shown || tab.id === focusTabId) await openDock(tab.id);
+      if (!recording.has(tab.id)) continue;
+      const host = new URL(tab.url).hostname.replace(/^www\./, '');
+      const sessions = await resumable(host);
+      if (!sessions.length) continue;
+      await inject(tab.id);
+      chrome.tabs.sendMessage(tab.id, { type: 'resume-watch', sessions }).catch(() => {});
+    }
+  })().catch((e) => console.warn('[RedDot] reopening docks after reload:', e));
+  return reviving;
+}
+
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'update') reviveTabs();
+});
+chrome.storage.local.get('reopenDock').then(({ reopenDock }) => {
+  if (!reopenDock) return;
+  chrome.storage.local.remove('reopenDock');
+  if (Date.now() - reopenDock.at < 60000) reviveTabs(reopenDock.tabId);
+});
+
+// Test hook for the end-to-end suite (harmless in normal use).
+globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs };

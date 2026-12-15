@@ -1,0 +1,318 @@
+// What the agent knows about each <video> on the page: where it is, how much
+// of it is on screen, a name a person recognises, the clip's own address,
+// a thumbnail and a picture fingerprint. The dock builds its cards from this.
+
+import { videoKey, dHash } from '../kit/names.js';
+import { CLIP_PATH, classify } from '../kit/shapes.js';
+import { tokens } from '../kit/tokens.js';
+import { siteName, stripSite } from './site-names.js';
+
+const ids = new WeakMap();
+let nextId = 1;
+export const idOf = (v) => {
+  if (!ids.has(v)) ids.set(v, nextId++);
+  return ids.get(v);
+};
+
+export function allVideos() {
+  const out = [...document.querySelectorAll('video')];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) {
+        out.push(...el.shadowRoot.querySelectorAll('video'));
+        walk(el.shadowRoot);
+      }
+    }
+  };
+  walk(document);
+  return out;
+}
+
+export function findVideo(id) {
+  return allVideos().find((v) => idOf(v) === id) || null;
+}
+
+// ------------------------------------------------------------ geometry
+
+function visibleFraction(r) {
+  const area = r.width * r.height;
+  if (area <= 0) return 0;
+  const w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+  const h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+  return (w * h) / area;
+}
+
+const up = (node) => node.parentElement || (node.getRootNode?.() instanceof ShadowRoot ? node.getRootNode().host : null);
+
+// ------------------------------------------------------------ name + link
+
+const holdsOthers = (node) => (node.querySelectorAll?.('video').length || 0) > 1;
+
+const GENERIC = /^(video|videos|player|video player|media|media player|.*\bplayer)$/i;
+const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+
+// The page's main video is the biggest one that is mostly on screen.
+let mainVideo = null;
+
+// Player chrome is not a name: a heading or label made only of control
+// words ("Playback settings", "Video player", "Volume", "Picture in
+// picture") belongs to the player's own menus. A real title has at least
+// one word outside this list.
+const UI_WORDS = new Set(
+  ('video videos player media playback settings setting controls control volume mute unmute fullscreen full screen exit enter ' +
+    'captions caption subtitles subtitle cc quality speed rate menu options option more play pause replay picture in pip mode ' +
+    'chapters chapter loading audio track tracks seek slider progress bar time remaining current duration live autoplay on off ' +
+    'theater theatre mini share watch later the and of')
+    .split(' '),
+);
+const uiOnly = (s) => {
+  const words = s.toLowerCase().match(/[a-z]+/g) || [];
+  return words.length > 0 && words.length <= 6 && words.every((w) => UI_WORDS.has(w));
+};
+const named = (s) => !!s && s.length > 3 && !GENERIC.test(s) && !uiOnly(s);
+// Text in a closed menu, a hidden panel or a toolbar is the player's UI.
+const UI_PARTS = '[aria-hidden="true"], [hidden], [role="menu"], [role="menubar"], [role="dialog"], [role="toolbar"], [role="listbox"], [role="tooltip"]';
+const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest(UI_PARTS);
+
+// The name and, when the site shows one, who posted it (a handle: what tells
+// two clips apart when their names match). Site rules first, then the
+// generic search: the player's own label, then the nearest heading or
+// caption, then the page's title.
+export function nameInfo(v) {
+  const site = siteName(v, v === mainVideo);
+  if (site?.name && named(site.name)) return { name: site.name, who: site.who || '', from: 'site' };
+  return { ...genericName(v), who: site?.who || '' };
+}
+
+export const nameOf = (v) => nameInfo(v).name;
+
+function genericName(v) {
+  const own = clean(v.getAttribute('aria-label') || v.getAttribute('title'));
+  if (named(own)) return { name: own, from: 'label' };
+  let node = v;
+  for (let depth = 0; depth < 5; depth++) {
+    node = up(node);
+    if (!node || node === document.body || node === document.documentElement) break;
+    // A container holding several players names none of them.
+    if (holdsOthers(node)) break;
+    const label = clean(node.getAttribute?.('aria-label'));
+    if (named(label)) return { name: label, from: 'label' };
+    if (node.tagName === 'FIGURE') {
+      const cap = node.querySelector('figcaption');
+      const text = clean(cap?.textContent);
+      if (shown(cap) && named(text)) return { name: text, from: 'heading' };
+    }
+    for (const head of node.querySelectorAll?.('h1, h2, h3, h4, [role="heading"]') || []) {
+      const text = clean(head.textContent);
+      if (shown(head) && named(text)) return { name: text, from: 'heading' };
+    }
+  }
+  if (v === mainVideo || window !== window.top) {
+    // The page's title names the page, not this video: weak, and the dock
+    // prefers a direct copy's file name over it when one reads like a title.
+    const title = stripSite(document.title);
+    if (named(title)) return { name: title, from: 'page' };
+    const og = stripSite(document.querySelector('meta[property="og:title"]')?.content);
+    return { name: named(og) ? og : title, from: 'page' };
+  }
+  return { name: '', from: '' };
+}
+
+const links = new WeakMap(); // video -> { at, link }
+
+// The clip's own address: the page itself when its address names one clip
+// and this is the main video, else the nearest link that names one.
+// Cached for a second, but never across a change of address or source: a
+// reel swipe changes both at once, and a stale link would file the new clip
+// under the old one's identity.
+function clipAnchor(node) {
+  for (const a of node.querySelectorAll?.('a[href]') || []) {
+    try {
+      const u = new URL(a.href, location.href);
+      if (/^https?:$/.test(u.protocol) && CLIP_PATH.test(u.pathname + u.search)) return u.href;
+    } catch {
+      /* not a URL */
+    }
+  }
+  return null;
+}
+
+export function linkOf(v) {
+  const hit = links.get(v);
+  if (hit && Date.now() - hit.at < 1000 && hit.href === location.href && hit.src === v.currentSrc) return hit.link;
+  let link = null;
+  const here = location.pathname + location.search;
+  // A video inside its own post (an <article>, as feeds and threads mark
+  // them) is named by that post's link, even when the address bar names
+  // another post: a reply's video in a thread is not the thread's.
+  const unit = v.closest?.('article, [role="article"]');
+  if (unit && !holdsOthers(unit)) link = clipAnchor(unit);
+  if (link) {
+    /* found in its own post */
+  } else if (v === mainVideo && CLIP_PATH.test(here)) {
+    link = location.href;
+  } else {
+    let node = v;
+    for (let depth = 0; depth < 8 && !link; depth++) {
+      node = up(node);
+      if (!node || node === document.body || holdsOthers(node)) break;
+      const anchors = node.matches?.('a[href]') ? [node] : [...(node.querySelectorAll?.('a[href]') || [])];
+      for (const a of anchors) {
+        try {
+          const u = new URL(a.href, location.href);
+          if (/^https?:$/.test(u.protocol) && CLIP_PATH.test(u.pathname + u.search)) {
+            link = u.href;
+            break;
+          }
+        } catch {
+          /* not a URL */
+        }
+      }
+    }
+  }
+  links.set(v, { at: Date.now(), link, href: location.href, src: v.currentSrc });
+  return link;
+}
+
+// ------------------------------------------------------------ shape + key
+
+let shape = 'single';
+
+// reel: whether clip addresses must match. A new recording takes it from the
+// page's shape; checking an element against a stored recording passes the
+// recording's own flag, so a page that changes shape mid-recording (a feed
+// loading more players) cannot make a healthy recording look like another clip.
+export function keyOf(v, { reel = shape === 'reel' || shape === 'feed' } = {}) {
+  return videoKey(location.href, v.duration, { src: v.currentSrc, link: linkOf(v), reel });
+}
+
+// ------------------------------------------------------------ thumbnails
+
+const thumbs = new Map(); // id -> { sig, url, kind }
+let thumbCanvas = null;
+
+function thumbSig(v) {
+  return `${v.currentSrc || ''}|${Number.isFinite(v.duration) ? Math.round(v.duration) : 'x'}|${v.videoWidth}x${v.videoHeight}`;
+}
+
+// One small picture per clip, taken once it shows a real frame. Videos from
+// sites that forbid reading their pixels fall back to the poster; with
+// neither, the dock may crop one from a screenshot of the tab.
+function takeThumb(v, id) {
+  const sig = thumbSig(v);
+  const have = thumbs.get(id);
+  if (have && have.sig === sig) return have;
+  if (v.readyState < 2 || !v.videoWidth) return have || null;
+  if (!v.paused && v.currentTime < 0.4) return have || null;
+  const { w, h } = tokens.thumb.capture;
+  if (!thumbCanvas) {
+    thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = w;
+    thumbCanvas.height = h;
+  }
+  const ctx = thumbCanvas.getContext('2d');
+  let url = null;
+  try {
+    const s = Math.min(w / v.videoWidth, h / v.videoHeight);
+    ctx.fillStyle = tokens.color.black;
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(v, (w - v.videoWidth * s) / 2, (h - v.videoHeight * s) / 2, v.videoWidth * s, v.videoHeight * s);
+    url = thumbCanvas.toDataURL('image/jpeg', 0.72);
+  } catch {
+    url = null; // tainted: the site forbids reading the picture
+  }
+  let kind = url ? 'frame' : 'none';
+  if (!url && v.poster) {
+    try {
+      url = new URL(v.poster, location.href).href;
+      kind = 'poster';
+    } catch {
+      /* bad poster */
+    }
+  }
+  const entry = { sig, url, kind };
+  thumbs.set(id, entry);
+  return entry;
+}
+
+export function thumbsFor(idList) {
+  const out = {};
+  for (const id of idList) {
+    const t = thumbs.get(id);
+    if (t?.url) out[id] = t.url;
+  }
+  return out;
+}
+
+export function thumbNow(v) {
+  return takeThumb(v, idOf(v))?.url || null;
+}
+
+// ------------------------------------------------------------ fingerprint
+
+let fpCtx = null;
+
+// dHash of what the element (or a frame snapshot) shows right now; null when
+// the picture cannot be read.
+export function fingerprint(src) {
+  try {
+    if (!fpCtx) fpCtx = new OffscreenCanvas(9, 8).getContext('2d', { willReadFrequently: true });
+    fpCtx.drawImage(src, 0, 0, 9, 8);
+    const d = fpCtx.getImageData(0, 0, 9, 8).data;
+    const grey = new Array(72);
+    for (let i = 0; i < 72; i++) grey[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+    return dHash(grey);
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------ describe
+
+export function describeAll(recordingOf) {
+  const list = allVideos();
+  const rects = list.map((v) => v.getBoundingClientRect());
+  let best = null;
+  let bestScore = 0;
+  list.forEach((v, i) => {
+    const score = rects[i].width * rects[i].height * visibleFraction(rects[i]);
+    if (score > bestScore) {
+      bestScore = score;
+      best = v;
+    }
+  });
+  mainVideo = window === window.top ? best : null;
+  const out = list.map((v, i) => {
+    const r = rects[i];
+    const src = v.currentSrc || '';
+    const id = idOf(v);
+    const thumb = takeThumb(v, id);
+    return {
+      id,
+      width: v.videoWidth,
+      height: v.videoHeight,
+      area: Math.max(0, r.width) * Math.max(0, r.height),
+      rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+      viewH: innerHeight,
+      dpr: devicePixelRatio,
+      vis: Math.round(visibleFraction(r) * 100) / 100,
+      portrait: v.videoHeight > v.videoWidth || (!v.videoWidth && r.height > r.width),
+      main: v === mainVideo,
+      duration: Number.isFinite(v.duration) ? v.duration : null,
+      live: v.duration === Infinity,
+      paused: v.paused,
+      time: v.currentTime,
+      ready: v.readyState,
+      srcKind: !src ? 'none' : src.startsWith('blob:') ? 'stream' : /^https?:/.test(src) ? 'file' : 'other',
+      src: /^https?:/.test(src) ? src : null,
+      drm: !!v.mediaKeys,
+      sessionId: recordingOf(v),
+      ...nameInfo(v),
+      link: linkOf(v),
+      thumb: thumb ? { sig: thumb.sig, kind: thumb.kind } : null,
+    };
+  });
+  shape = classify(out, location.href);
+  for (const d of out) d.key = keyOf(list.find((v) => idOf(v) === d.id));
+  return { videos: out, shape };
+}

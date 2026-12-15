@@ -1,0 +1,1186 @@
+// End-to-end suite: real Chromium with the unpacked extension loaded,
+// driving real video playback, then checking the saved MP4 with ffmpeg.
+//
+//   node scripts/make-test-media.mjs      (once)
+//   node tests/e2e/run.mjs                (all scenarios)
+//   node tests/e2e/run.mjs timeline speed (some)
+//   set HEADED=1 to watch it
+//
+// Uses Playwright's Chromium build: branded Chrome 137+ ignores
+// --load-extension, so it cannot be driven this way.
+
+import { chromium } from 'playwright-core';
+import { copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from './server.mjs';
+import { analyze } from './analyze.mjs';
+
+const EXT = fileURLToPath(new URL('../../extension/', import.meta.url)).replace(/[\\/]$/, '');
+const CHROME = process.env.REDDOT_CHROME || join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1228', 'chrome-win64', 'chrome.exe');
+const SYNC_LIMIT = 0.06;
+
+// ------------------------------------------------------------ harness
+
+async function setup() {
+  const { server, port } = await serve();
+  // Another origin: no CORS, and a hotlink check that wants this page's address.
+  const other = await serve(0, { cors: false, referer: `http://127.0.0.1:${port}/` });
+  const userDataDir = mkdtempSync(join(tmpdir(), 'reddot-e2e-'));
+  const ctx = await chromium.launchPersistentContext(userDataDir, {
+    executablePath: CHROME,
+    headless: !process.env.HEADED,
+    acceptDownloads: true,
+    viewport: { width: 1400, height: 900 },
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required'],
+  });
+  const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 20000 }));
+  const logs = [];
+  ctx.on('console', (m) => {
+    if (/RedDot/i.test(m.text()) || m.type() === 'error') logs.push(`[${m.type()}] ${m.text()}`);
+  });
+  return {
+    ctx,
+    sw,
+    logs,
+    base: `http://127.0.0.1:${port}`,
+    alt: `http://localhost:${port}`,
+    other: `http://127.0.0.1:${other.port}`,
+    async close() {
+      await ctx.close().catch(() => {});
+      server.close();
+      other.server.close();
+      rmSync(userDataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(fn, { timeout = 15000, every = 200, what = 'condition' } = {}) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(every);
+  }
+  throw new Error(`timed out waiting for ${what} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
+}
+
+// The dock's frame, once the dock is on screen: it stays invisible until it
+// has painted, and a click before that lands on the page underneath.
+async function dockOf(page, timeout = 15000) {
+  const frame = await until(() => page.frames().find((f) => f.url().includes('/dock/dock.html')), { timeout, what: 'dock frame' });
+  await until(
+    () => page.evaluate(() => [...document.querySelectorAll('reddot-dock')].some((h) => getComputedStyle(h).visibility === 'visible')).catch(() => false),
+    { timeout, what: 'dock on screen' },
+  );
+  return frame;
+}
+
+async function activate(env, page) {
+  await page.bringToFront();
+  await env.sw.evaluate(async () => {
+    const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return globalThis.__reddot.toggleDock(t.id);
+  });
+  return dockOf(page);
+}
+
+// A real mouse click at the button's spot on screen, so the test also proves
+// the page lets clicks through to the dock. (Playwright's own click refuses:
+// its hit test cannot see into an iframe inside a closed shadow root.)
+// Both frames get two animation frames first: the dock is an out-of-process
+// frame, and right after it resizes Chrome routes clicks with its old
+// geometry for a frame or two.
+const frames2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+async function settle(frame) {
+  await frame.page().evaluate(frames2).catch(() => {});
+  await frame.evaluate(frames2).catch(() => {});
+}
+
+async function press(frame, sel) {
+  return pressLoc(frame, frame.locator(sel).first(), sel);
+}
+
+async function pressLoc(frame, loc, what = 'element') {
+  await settle(frame);
+  const box = await until(() => loc.boundingBox(), { what: `${what} on screen` });
+  await frame.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+// Open a playback card by its name (click its header unless already open).
+async function openCardNamed(dock, name) {
+  const card = dock.locator('.card', { hasText: name });
+  if (!(await card.evaluate((n) => n.classList.contains('open')).catch(() => false))) await pressLoc(dock, card.locator('.card-head'), `${name} card`);
+  await until(() => card.evaluate((n) => n.classList.contains('open')), { what: `${name} card open` });
+  return card;
+}
+
+const sessionsOf = (env) => env.sw.evaluate(() => globalThis.__reddot.summaries());
+
+// For presses that resize the dock: press, and press again (up to 3 times)
+// only while the effect has not happened. Returns how many presses it took,
+// which the scenario reports, so a retry is visible and never silent.
+async function pressUntil(frame, sel, done, what) {
+  for (let n = 1; n <= 3; n++) {
+    await press(frame, sel);
+    try {
+      await until(done, { timeout: 2000, what });
+      return n;
+    } catch {
+      /* press again */
+    }
+  }
+  throw new Error(`timed out waiting for ${what} after 3 presses of ${sel}`);
+}
+
+async function text(frame, sel) {
+  return (await frame.locator(sel).first().textContent().catch(() => '')) || '';
+}
+
+async function waitText(frame, sel, re, timeout = 15000) {
+  let seen = '';
+  try {
+    return await until(async () => {
+      seen = await text(frame, sel);
+      return re.test(seen) && seen;
+    }, { timeout, what: `${sel} ~ ${re}` });
+  } catch (e) {
+    throw new Error(`${e.message.split(' (last')[0]}; it read: "${seen}"`);
+  }
+}
+
+// Record, and wait until the recorder is armed (it reports the paused video).
+// Press Record and wait for it to take. A press can miss when the dock grows
+// under the pointer (a direct-copy box appearing a moment after it opens);
+// that gets one more press. A press the dock DID receive that starts nothing
+// is a real failure and is never retried.
+async function startRecording(dock) {
+  const presses = () => dock.evaluate(() => globalThis.__reddotDock?.recordPresses || 0);
+  for (let n = 1; ; n++) {
+    const before = await presses();
+    await press(dock, '#actions .btn.rec');
+    try {
+      await waitText(dock, '#statusText', /Paused|REC/, 4000);
+      return;
+    } catch (e) {
+      if ((await presses()) > before) {
+        // Received: it gets the full wait, and no second press.
+        await waitText(dock, '#statusText', /Paused|REC/, 11000).catch((e2) => {
+          throw new Error(`Record was pressed and received, but nothing started (${e2.message})`);
+        });
+        return;
+      }
+      if (n === 2) throw new Error(`Record missed twice: the button moved under the pointer both times (${e.message})`);
+    }
+  }
+}
+
+const vid = (page, fn, arg) => page.evaluate(fn, arg);
+const playTo = (page, t, timeout = 60000) =>
+  until(() => vid(page, (x) => document.querySelector('video').currentTime >= x, t), { timeout, every: 100, what: `playback to ${t}s` });
+
+async function newDownload(env, since, timeout = 60000) {
+  return until(
+    () =>
+      env.sw.evaluate(async (s) => {
+        const items = await chrome.downloads.search({ orderBy: ['-startTime'] });
+        const hit = items.find((i) => i.state === 'complete' && new Date(i.startTime).getTime() >= s - 1000);
+        return hit ? { file: hit.filename, bytes: hit.bytesReceived } : null;
+      }, since),
+    { timeout, what: 'a finished download' },
+  ).then((d) => {
+    if (process.env.REDDOT_KEEP) copyFileSync(d.file, join(process.env.REDDOT_KEEP, basename(d.file)));
+    return d;
+  });
+}
+
+// The file name the extension asked the browser for, for the latest save.
+// (This harness names downloads by random ids, so the file's own name can't tell.)
+const askedName = (env) =>
+  env.sw.evaluate(async () => {
+    const jobs = Object.values((await chrome.storage.session.get('jobs')).jobs || {});
+    const last = jobs.filter((j) => j.phase === 'saved' && j.filename).sort((a, b) => b.at - a.at)[0];
+    return last ? last.filename.split('/').pop() : null;
+  });
+
+async function openPlayer(env, path) {
+  const page = await env.ctx.newPage();
+  page.on('dialog', (d) => d.accept().catch(() => {}));
+  await page.goto(`${env.base}${path}`);
+  await until(() => vid(page, () => document.querySelector('video')?.readyState >= 2), { what: 'video data' });
+  return page;
+}
+
+function expect(cond, message, facts) {
+  if (!cond) throw new Error(`${message}\n  ${JSON.stringify(facts)}`);
+}
+
+function checkFile(a, { duration, tol = 0.6, audio = true, lossy = false }) {
+  const v = a.streams.find((s) => s.type === 'video');
+  expect(v && v.codec === 'h264', 'video stream should be H.264', a);
+  if (audio) expect(a.streams.some((s) => s.type === 'audio'), 'audio stream missing', a);
+  expect(Math.abs(a.duration - duration) <= tol, `duration ${a.duration.toFixed(2)}s, expected ~${duration}s`, a);
+  if (lossy) {
+    expect(a.flashes >= Math.round(duration) * 0.5, `only ${a.flashes} flashes survived`, a);
+    expect(a.badOrder === 0, `timeline out of order: ${a.badOrder} flash gaps not whole seconds`, a);
+  } else {
+    expect(Math.abs(a.flashes - Math.round(duration)) <= 1, `flash count ${a.flashes}, expected ~${Math.round(duration)}`, a);
+    expect(a.badSpacing === 0, `timeline out of order: ${a.badSpacing} flash gaps off 1.0s (min ${a.spacingMin}, max ${a.spacingMax})`, a);
+  }
+  if (audio) expect(a.syncMedian != null && Math.abs(a.syncMedian) <= SYNC_LIMIT, `A/V sync off: median ${a.syncMedian}`, a);
+}
+
+// ------------------------------------------------------------ scenarios
+
+const scenarios = {
+  // Skip ahead, rewind into the hole, save early: one file in video order,
+  // no repeats, the unfilled tail cut.
+  // His report: the icon clicked again and again because the dock was slow,
+  // then a white sheet around the dock. Every click must count once: clicks
+  // while it opens are ignored, one dock only, nothing opaque around it.
+  async rapidopen(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    await page.bringToFront();
+    const t0 = Date.now();
+    await env.sw.evaluate(async (n) => {
+      globalThis.__clicks = n;
+      const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      for (let i = 0; i < (globalThis.__clicks || 6); i++) globalThis.__reddot.clickIcon(t);
+    }, Number(process.env.REDDOT_CLICKS || 6));
+    const dock = await dockOf(page);
+    await waitText(dock, '#statusText', /Ready/);
+    const openMs = Date.now() - t0;
+    await sleep(1500);
+    const docks = await page.evaluate(() => document.querySelectorAll('reddot-dock').length);
+    expect(docks === 1, 'one dock after six quick clicks', { docks });
+    const box = await page.evaluate(() => {
+      const r = document.querySelector('reddot-dock').getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    });
+    // The 8px margin the panel leaves for its shadow must show the page (#111), not a sheet.
+    const shot = await page.screenshot({ clip: { x: Math.round(box.x), y: Math.round(box.y + box.h - 4), width: 4, height: 3 } });
+    const px = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + b64;
+      await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height);
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      return Array.from(g.getImageData(1, 1, 1, 1).data.slice(0, 3));
+    }, shot.toString('base64'));
+    expect(Math.max(...px) < 80, 'no opaque sheet around the dock', { px, box });
+    // One more click after it opened closes it.
+    await env.sw.evaluate(async () => {
+      const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      await globalThis.__reddot.clickIcon(t);
+    });
+    await until(() => page.evaluate(() => !document.querySelector('reddot-dock')), { what: 'closed by the next click' });
+    return { openMs, docks, px };
+  },
+
+  // His report: frame spikes, worst on a phone. The page's CPU is slowed 4x
+  // (a phone-class device) and the same kind of clip is recorded at the old
+  // default (upscaled to 1080p) and at source size; the file's frame pacing
+  // is measured. Source size must hold its frames.
+  async smooth(env) {
+    const rate = Number(process.env.REDDOT_THROTTLE || 4);
+    const one = async (clip, size) => {
+      const page = await openPlayer(env, `/play.html?src=${clip}`);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+      const dock = await activate(env, page);
+      await waitText(dock, '#statusText', /Ready/);
+      await dock.evaluate((s) => { const el = document.getElementById('size'); el.value = s; el.dispatchEvent(new Event('change')); }, size);
+      await startRecording(dock);
+      await vid(page, () => document.querySelector('video').play());
+      await playTo(page, 11);
+      await vid(page, () => document.querySelector('video').pause());
+      await sleep(1200);
+      const st = await dock.evaluate(() => {
+        const c = (globalThis.__reddotDock?.model?.list || []).find((x) => x.st);
+        return c ? { presented: c.st.presented, skipped: c.st.skipped, backlog: c.st.backlog } : null;
+      });
+      const since = Date.now();
+      await press(dock, '#actions .btn.primary');
+      await waitText(dock, '#jobs', /Saved/, 90000);
+      const { file } = await newDownload(env, since);
+      const a = analyze(file);
+      const v = a.streams.find((s) => s.type === 'video');
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await page.close();
+      return { st, size: `${v.width}x${v.height}`, frames: v.frames, perSec: Math.round((v.frames / a.duration) * 10) / 10, hitches: a.hitches, worstGap: a.worstGap, badOrder: a.badOrder };
+    };
+    const old = await one('sync20.mp4', 'auto');
+    const src = await one('sync25.mp4', 'source');
+    expect(src.size === '1280x720', 'source size keeps the video size', src);
+    expect(src.perSec >= 27, 'source size keeps nearly every frame on a slow CPU', { old, src });
+    return { rate, upscaled: old, source: src };
+  },
+
+  // TikTok-shaped page (served at tiktok.com through a route): the caption
+  // and the handle name a clip, a clip with only a handle is named by it,
+  // and no two cards share a name.
+  async names(env) {
+    const page = await env.ctx.newPage();
+    const item = (src, desc, who) =>
+      `<div data-e2e="recommend-list-item-container" style="height:170px"><video muted loop autoplay playsinline src="/media/${src}" style="height:140px"></video>` +
+      (desc ? `<div data-e2e="video-desc">${desc}</div>` : '') + (who ? `<a data-e2e="video-author-uniqueid">${who}</a>` : '') + '</div>';
+    const html = `<!doctype html><title>For You | TikTok</title><body style="margin:0;background:#111;color:#ddd">` +
+      item('sync20.mp4', 'cooking pasta in 30 seconds #food #fyp', 'ana_cooks') + item('sync25.mp4', '', 'bo.films') + item('sync30.mp4', '', '') + '</body>';
+    await page.route('https://www.tiktok.com/**', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.pathname.startsWith('/media/')) return route.fulfill({ response: await page.request.fetch(`${env.base}${u.pathname}`, { headers: route.request().headers() }) });
+      return route.fulfill({ body: html, contentType: 'text/html' });
+    });
+    await page.goto('https://www.tiktok.com/foryou');
+    await until(() => vid(page, () => [...document.querySelectorAll('video')].filter((v) => !v.paused && v.readyState >= 2).length === 3), { what: 'three clips playing' });
+    const dock = await activate(env, page);
+    const names = await until(async () => {
+      const n = await dock.locator('.card-name').allTextContents();
+      return n.length === 3 && n.some((x) => x.startsWith('@ana_cooks')) && n;
+    }, { what: 'three named cards', timeout: 20000 });
+    expect(names.includes('@ana_cooks · cooking pasta in 30 seconds'), 'caption and handle name the clip', { names });
+    expect(names.some((x) => x.startsWith('@bo.films')), 'a handle names a clip without a caption', { names });
+    expect(new Set(names).size === 3, 'no two cards share a name', { names });
+    expect(!names.some((x) => /playback settings/i.test(x)), 'no player chrome as a name', { names });
+    await page.close();
+    return { names };
+  },
+
+  // The name box: typed once, it names the card, survives a reload, and
+  // names both the recording's file and the direct copy's. ↺ goes back.
+  async namebox(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    let dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    const detected = await until(() => dock.locator('#name').inputValue().then((v) => v || null), { what: 'the detected name in the box' });
+    await dock.locator('#name').fill('My test name');
+    await waitText(dock, '.card-name', /^My test name$/);
+    await sleep(600);
+    await page.reload();
+    await until(() => vid(page, () => document.querySelector('video')?.readyState >= 2), { what: 'video data after reload' });
+    dock = await dockOf(page).catch(() => null) || await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    const kept = await until(() => dock.locator('#name').inputValue().then((v) => (v === 'My test name' ? v : null)), { what: 'the typed name after a reload' });
+    // The direct copy takes the name.
+    await waitText(dock, '#dcTitle', /Video file/, 20000);
+    let since = Date.now();
+    await press(dock, '#dcGo');
+    await newDownload(env, since);
+    const copy = await until(() => askedName(env), { what: 'the copy saved' });
+    expect(copy.startsWith('My test name'), 'the direct copy is saved under the typed name', { copy });
+    // The recording takes it too.
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 4);
+    await vid(page, () => document.querySelector('video').pause());
+    since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    await newDownload(env, since);
+    const rec = await until(async () => { const n = await askedName(env); return n !== copy && n; }, { what: 'the recording saved' });
+    expect(rec.startsWith('My test name'), 'the recording is saved under the typed name', { rec });
+    await press(dock, '#nameUndo');
+    const back = await until(() => dock.locator('#name').inputValue().then((v) => (v === detected ? v : null)), { what: 'the detected name back after ↺' });
+    return { detected, kept, copy, recording: rec, back };
+  },
+
+  // A phone-sized screen (360 px wide, touch, a phone's user agent): the dock
+  // fits inside it, and recording works.
+  async phone(env) {
+    const page = await env.ctx.newPage();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const PHONE_UA = {
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
+      userAgentMetadata: { platform: 'Android', platformVersion: '14', architecture: '', model: 'Pixel 8', mobile: true },
+    };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await cdp.send('Emulation.setUserAgentOverride', PHONE_UA);
+    await page.goto(`${env.base}/play.html?src=sync20.mp4`);
+    await until(() => vid(page, () => document.querySelector('video')?.readyState >= 2), { what: 'video data' });
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await sleep(800);
+    const fit = await page.evaluate(() => ({ dock: document.querySelector('reddot-dock').getBoundingClientRect().width, screen: innerWidth }));
+    expect(fit.dock <= fit.screen, 'the dock fits a phone-wide screen', fit);
+    const panel = await dock.evaluate(() => ({ panel: document.querySelector('.panel').getBoundingClientRect().width, frame: innerWidth }));
+    expect(panel.panel <= panel.frame, 'the panel fits its frame', panel);
+    // The dock (its own frame) tells a phone from a computer.
+    const dcdp = await page.context().newCDPSession(dock);
+    await dcdp.send('Emulation.setUserAgentOverride', PHONE_UA);
+    const kind = await dock.evaluate(() => import(chrome.runtime.getURL('kit/platform.js')).then((m) => m.platform().kind));
+    expect(kind === 'phone', 'a phone is told apart from a computer', { kind });
+    const foot = await dock.locator('#version').textContent();
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 4);
+    await vid(page, () => document.querySelector('video').pause());
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 4, tol: 0.8 });
+    return { fit, panel, kind, foot, duration: a.duration };
+  },
+
+  // A browser with no download manager and no offscreen documents (some
+  // phone builds): saving goes through a sink tab and a download link, and a
+  // direct copy is fetched by the extension.
+  async nodl(env) {
+    await env.sw.evaluate(async () => {
+      Object.assign(globalThis.__reddot.caps, { downloads: false, offscreen: false });
+      await chrome.offscreen.closeDocument().catch(() => {});
+    });
+    // Downloads a page starts get a random name in this harness; the name the
+    // page asked for is the download's suggested name.
+    const asked = [];
+    const watch = (p) => p.on('download', (d) => asked.push(d.suggestedFilename()));
+    env.ctx.pages().forEach(watch);
+    env.ctx.on('page', watch);
+    try {
+      const page = await openPlayer(env, '/play.html?src=sync25.mp4');
+      const dock = await activate(env, page);
+      await waitText(dock, '#statusText', /Ready/);
+      await startRecording(dock);
+      await vid(page, () => document.querySelector('video').play());
+      await playTo(page, 4);
+      await vid(page, () => document.querySelector('video').pause());
+      let since = Date.now();
+      await press(dock, '#actions .btn.primary');
+      await waitText(dock, '#jobs', /Saved/, 60000);
+      const rec = await newDownload(env, since);
+      const sinkTab = env.ctx.pages().some((p) => /sink\/sink\.html\?tab=1/.test(p.url()));
+      expect(sinkTab, 'the sink runs in a tab of its own', {});
+      checkFile(analyze(rec.file), { duration: 4, tol: 0.8 });
+      await waitText(dock, '#dcTitle', /Video file/, 20000);
+      since = Date.now();
+      await press(dock, '#dcGo');
+      const copy = await newDownload(env, since);
+      const source = statSync(fileURLToPath(new URL('./media/sync25.mp4', import.meta.url))).size;
+      expect(copy.bytes === source, `direct copy ${copy.bytes} bytes, source ${source}`, {});
+      expect(asked.length >= 2 && asked.every((n) => /^Test clip/.test(n)), 'saved under the video\'s name', { asked });
+      return { asked, copyBytes: copy.bytes, sinkTab };
+    } finally {
+      await env.sw.evaluate(() => Object.assign(globalThis.__reddot.caps, { downloads: true, offscreen: true }));
+      for (const p of env.ctx.pages()) if (/sink\/sink\.html/.test(p.url())) await p.close().catch(() => {});
+    }
+  },
+
+  async timeline(env) {
+    const page = await openPlayer(env, '/play.html?src=sync30.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await waitText(dock, '#statusText', /REC/);
+    await playTo(page, 5);
+    await vid(page, () => {
+      document.querySelector('video').currentTime = 12;
+    });
+    await playTo(page, 16);
+    await vid(page, () => {
+      document.querySelector('video').currentTime = 5;
+    });
+    await playTo(page, 12.6);
+    await vid(page, () => document.querySelector('video').pause());
+    const cov = await waitText(dock, '#covText', /of 0:30 recorded · 1 gap/);
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 16 });
+    return { coverage: cov, duration: a.duration, sync: a.syncMedian };
+  },
+
+  // 2x capture, then auto-save the moment the bar fills.
+  async speed(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await press(dock, '#speed button[data-rate="2"]');
+    await until(() => vid(page, () => document.querySelector('video').playbackRate === 2), { what: '2x' });
+    const since = Date.now();
+    await vid(page, () => document.querySelector('video').play());
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    // At 2x the compositor skips frames (the dock says so); the copy keeps
+    // its length, order and sync, with some frames held longer.
+    checkFile(a, { duration: 20, lossy: true });
+    const frames = a.streams.find((s) => s.type === 'video').frames;
+    // Finished means deleted: nothing may be left behind in storage, even
+    // chunks that were still in flight when the save completed.
+    await sleep(2000);
+    const left = await env.sw.evaluate(async () => {
+      const db = await globalThis.__reddot.store.openDb();
+      const count = (name) => new Promise((r) => { const q = db.transaction(name).objectStore(name).count(); q.onsuccess = () => r(q.result); });
+      return { sessions: await count('sessions'), chunks: await count('chunks') };
+    });
+    expect(left.sessions === 0 && left.chunks === 0, 'finished recording left data in storage', left);
+    return { duration: a.duration, sync: a.syncMedian, frames: `${frames}/600`, flashes: `${a.flashes}/20` };
+  },
+
+  // A real buffering stall (Media Source starved mid-play): recording pauses,
+  // marks the stall, resumes, and the file has no frozen stretch.
+  async stall(env) {
+    const page = await env.ctx.newPage();
+    page.on('dialog', (d) => d.accept().catch(() => {}));
+    await page.goto(`${env.base}/mse.html`);
+    await until(() => vid(page, () => window.mseReady === true), { what: 'MSE ready' });
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await waitText(dock, '#statusText', /buffering/, 30000);
+    const stallMarks = await dock.locator('#bar .seg-stall').count();
+    await sleep(2500);
+    const since = Date.now();
+    await vid(page, () => window.releaseRest());
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 24 });
+    expect(stallMarks >= 1, 'stall marker missing on the coverage bar', { stallMarks });
+    return { duration: a.duration, sync: a.syncMedian, stallMarks };
+  },
+
+  // An "ad" hijacks the tab to another site; going back resumes the same
+  // recording by itself and the file holds both halves.
+  async redirect(env) {
+    const page = await openPlayer(env, '/play.html?src=sync25.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 6);
+    await page.goto(`${env.alt}/ad.html`);
+    await sleep(1500);
+    await page.goBack();
+    const dock2 = await dockOf(page, 20000);
+    await waitText(dock2, '#statusText', /Paused|REC/, 20000);
+    await vid(page, () => {
+      const v = document.querySelector('video');
+      v.currentTime = 6;
+      return v.play();
+    });
+    await playTo(page, 12);
+    await vid(page, () => document.querySelector('video').pause());
+    const cov = await waitText(dock2, '#covText', /0:1[12] of 0:25 recorded · 1 gap/);
+    const since = Date.now();
+    await press(dock2, '#actions .btn.primary');
+    await waitText(dock2, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 12 });
+    return { coverage: cov, duration: a.duration, sync: a.syncMedian };
+  },
+
+  // The tab is closed outright and the video reopened in a new tab: the
+  // recording is remembered and continues there.
+  async newtab(env) {
+    const page = await openPlayer(env, '/play.html?src=sync25.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 5);
+    await page.close({ runBeforeUnload: false });
+    await sleep(1000);
+    const page2 = await openPlayer(env, '/play.html?src=sync25.mp4');
+    const dock2 = await dockOf(page2, 20000);
+    await waitText(dock2, '#statusText', /Paused|REC/, 20000);
+    await vid(page2, () => {
+      const v = document.querySelector('video');
+      v.currentTime = 5;
+      return v.play();
+    });
+    await playTo(page2, 10);
+    await vid(page2, () => document.querySelector('video').pause());
+    const cov = await waitText(dock2, '#covText', /0:(09|10) of 0:25 recorded · 1 gap/);
+    const since = Date.now();
+    await press(dock2, '#actions .btn.primary');
+    await waitText(dock2, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 10 });
+    return { coverage: cov, duration: a.duration, sync: a.syncMedian };
+  },
+
+  // A mid-roll ad swapped into the same <video> (the YouTube way): the ad is
+  // not recorded, and the main video carries on in the same recording.
+  async inlinead(env) {
+    const page = await openPlayer(env, '/play.html?src=sync30.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 6);
+    const swap = (src, at) =>
+      vid(
+        page,
+        ([s, x]) =>
+          new Promise((resolve) => {
+            const v = document.querySelector('video');
+            v.addEventListener('loadedmetadata', () => {
+              v.currentTime = x;
+              v.play().then(resolve, resolve);
+            }, { once: true });
+            v.src = `/media/${s}`;
+          }),
+        [src, at],
+      );
+    await swap('sync20.mp4', 10); // the "ad": a different clip, mid-way in
+    await playTo(page, 13);
+    const during = await text(dock, '#statusText');
+    await swap('sync30.mp4', 6);
+    await playTo(page, 12);
+    await vid(page, () => document.querySelector('video').pause());
+    const cov = await waitText(dock, '#covText', /0:1[12] of 0:30 recorded · 1 gap/);
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 12 });
+    expect(!/REC/.test(during), `recorded during the ad (status "${during}")`, {});
+    return { coverage: cov, duringAd: during, duration: a.duration, sync: a.syncMedian };
+  },
+
+  // The dock's own controls: go-fill jumps to a hole, retract/expand, the
+  // strip on the player, and hiding the dock leaves the recording running.
+  async dock(env) {
+    const page = await openPlayer(env, '/play.html?src=sync30.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 4);
+    await vid(page, () => {
+      document.querySelector('video').currentTime = 10;
+    });
+    await playTo(page, 13);
+    await waitText(dock, '#gaps', /go fill/);
+    const strip = await page.evaluate(() => {
+      const s = document.querySelector('reddot-strip');
+      return s ? s.getBoundingClientRect().height : 0;
+    });
+    expect(strip > 0, 'coverage strip is not on the player', { strip });
+
+    await press(dock, '#gaps button');
+    await until(() => vid(page, () => { const v = document.querySelector('video'); return !v.paused && v.currentTime >= 4 && v.currentTime < 5.5; }), { what: 'go fill to land at the hole' });
+
+    const width = () => page.evaluate(() => document.querySelector('reddot-dock').getBoundingClientRect().width);
+    const open = await width();
+    const presses = [];
+    presses.push(await pressUntil(dock, '#retract', async () => (await width()) < open / 2, 'retracted dock'));
+    const tab = await text(dock, '#tabState');
+    presses.push(await pressUntil(dock, '#tab', async () => (await width()) >= open - 1, 'expanded dock'));
+
+    const secs = (s) => {
+      const m = /(\d+):(\d+) of/.exec(s);
+      return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    };
+    const before = secs(await text(dock, '#covText'));
+    const hidden = () => page.evaluate(() => !document.querySelector('reddot-dock') || document.querySelector('reddot-dock').getBoundingClientRect().width === 0);
+    presses.push(await pressUntil(dock, '#close', hidden, 'hidden dock'));
+    await sleep(3000);
+    const dock2 = await activate(env, page);
+    await waitText(dock2, '#statusText', /REC/);
+    const cov = await text(dock2, '#covText');
+    expect(secs(cov) >= before + 2, 'recording did not keep going while the dock was hidden', { before, cov });
+    return { strip, tab, coverage: `${before}s -> ${cov}`, presses: presses.join('/') };
+  },
+
+  // Record pressed while the video is already playing, on a machine with no
+  // stored audio latency: the calibration seek keeps sync exact.
+  async midstart(env) {
+    const page = await openPlayer(env, '/play.html?src=sync30.mp4');
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 3);
+    const dock = await activate(env, page);
+    await press(dock, '#actions .btn.rec');
+    await waitText(dock, '#statusText', /REC/);
+    await playTo(page, 11);
+    await vid(page, () => document.querySelector('video').pause());
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    expect(a.duration > 6.5 && a.duration < 8.5, `duration ${a.duration}`, a);
+    expect(a.badSpacing === 0, 'timeline out of order', a);
+    expect(a.syncMedian != null && Math.abs(a.syncMedian) <= SYNC_LIMIT, `A/V sync off: ${a.syncMedian}`, a);
+    const stored = await env.sw.evaluate(() => chrome.storage.local.get('avLatency'));
+    expect(Number.isFinite(stored.avLatency), 'output latency was not learned', stored);
+    return { duration: a.duration, sync: a.syncMedian, latency: stored.avLatency };
+  },
+
+  // Several players on one page: a lazy one turns ready by itself, hovering
+  // a card outlines its player, two record at once, each saves its own file.
+  async multi(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/multi.html`);
+    await until(() => vid(page, () => document.querySelector('#a').readyState >= 2 && document.querySelector('#b').readyState >= 2), { what: 'two players loaded' });
+    const dock = await activate(env, page);
+    await waitText(dock, '#listTitle', /Playbacks on this page · 3/);
+    // Player B's own settings menu has a "Playback settings" heading before its title.
+    const cardNames = await until(async () => {
+      const n = (await dock.locator('.card-name').allTextContents()).join(',');
+      return n === 'Lecture A,Lecture B,Late clip' && n;
+    }, { what: 'cards named by their titles, not the player menu' });
+    const late = dock.locator('.card', { hasText: 'Late clip' }).locator('.card-head');
+    const lateBefore = await until(async () => { const t = await late.textContent(); return /LOADING/.test(t) && t; }, { what: 'late clip loading' });
+    const lateAfter = await until(async () => { const t = await late.textContent(); return /READY/.test(t) && /1280x720/.test(t) && /0:30/.test(t) && t; }, { timeout: 15000, what: 'late clip ready without reopening the dock' });
+
+    await settle(dock);
+    const head = await dock.locator('.card', { hasText: 'Lecture B' }).locator('.card-head').boundingBox();
+    await page.mouse.move(head.x + 30, head.y + head.height / 2);
+    const outline = await until(
+      () =>
+        page.evaluate(() => {
+          const o = document.querySelector('reddot-outline');
+          if (!o || o.style.display === 'none') return null;
+          const r = o.getBoundingClientRect();
+          const b = document.querySelector('#b').getBoundingClientRect();
+          return Math.abs(r.left - b.left) < 6 && Math.abs(r.width - b.width) < 8 ? `${Math.round(r.left)}+${Math.round(r.width)}` : null;
+        }),
+      { what: 'outline around player B' },
+    );
+
+    for (const name of ['Lecture A', 'Lecture B']) {
+      const card = await openCardNamed(dock, name);
+      await dock.selectOption('#size', '720');
+      await pressLoc(dock, card.locator('#actions .btn.rec'), 'Record');
+      await until(async () => /Paused|REC/.test(await card.locator('#statusText').textContent()), { what: `${name} armed` });
+    }
+    await vid(page, () => Promise.all([document.querySelector('#a').play(), document.querySelector('#b').play()]));
+    await until(() => vid(page, () => document.querySelector('#a').currentTime >= 7 && document.querySelector('#b').currentTime >= 7), { timeout: 30000, what: 'both at 7s' });
+    const live = (await sessionsOf(env)).filter((s) => s.attached).length;
+    expect(live === 2, 'two recordings should run at once', { live });
+
+    const width = () => page.evaluate(() => document.querySelector('reddot-dock').getBoundingClientRect().width);
+    const open = await width();
+    await pressUntil(dock, '#retract', async () => (await width()) < open / 2, 'retracted dock');
+    const tab = await waitText(dock, '#tabState', /REC 2/);
+    await pressUntil(dock, '#tab', async () => (await width()) >= open - 1, 'expanded dock');
+    await vid(page, () => ['#a', '#b'].forEach((s) => document.querySelector(s).pause()));
+
+    const files = [];
+    for (const name of ['Lecture A', 'Lecture B']) {
+      const card = await openCardNamed(dock, name);
+      const since = Date.now();
+      await pressLoc(dock, card.locator('#actions .btn.primary'), 'Save now');
+      await until(async () => /Saved/.test(await card.locator('#jobs').textContent()), { timeout: 60000, what: `${name} saved` });
+      const { file } = await newDownload(env, since);
+      const a = analyze(file);
+      expect(a.duration > 6 && a.duration < 9, `${name}: duration ${a.duration}`, a);
+      // Two encodes at once drop frames under load (as 2x does): the check is
+      // order (whole-second flash gaps) and sync, not every frame.
+      expect(a.badOrder === 0, `${name}: timeline out of order`, a);
+      expect(a.flashes >= 3, `${name}: only ${a.flashes} flashes survived`, a);
+      expect(a.syncMedian != null && Math.abs(a.syncMedian) <= SYNC_LIMIT, `${name}: A/V sync off ${a.syncMedian}`, a);
+      files.push(`${basename(file)} ${a.duration.toFixed(1)}s ${a.streams[0].frames}f ${a.flashes} flashes`);
+    }
+    return { cardNames, lateBefore, lateAfter, outline, tab, files };
+  },
+
+  // A reel player reusing one <video>: swiping away pauses the recording and
+  // keeps it, the next clip records on its own, swiping back resumes the
+  // first, and its file holds none of the other clip (whose flashes sit on
+  // the half-seconds) even though both are 20 s long.
+  async reel(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/shorts/reel.html?v=a`);
+    await until(() => vid(page, () => document.querySelector('video').readyState >= 2), { what: 'clip a' });
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 5);
+    await vid(page, () => window.swipe('b'));
+    await until(async () => (await dock.locator('.card').count()) === 2, { what: 'clip a kept as its own card' });
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await playTo(page, 4);
+    await vid(page, async () => {
+      await window.swipe('a', 5);
+      document.querySelector('video').pause();
+    });
+    const both = await until(async () => {
+      const s = await sessionsOf(env);
+      const a = s.find((x) => /v=a/.test(x.link || ''));
+      const b = s.find((x) => /v=b/.test(x.link || ''));
+      return a && b && a.attached && !b.attached ? { a, b } : null;
+    }, { what: 'clip a reattached, clip b let go' });
+    await vid(page, () => {
+      const v = document.querySelector('video');
+      v.currentTime = 5;
+      return v.play();
+    });
+    await playTo(page, 10);
+    await vid(page, () => document.querySelector('video').pause());
+    const cov = await waitText(dock, '#covText', /0:(09|10) of 0:20 recorded · 1 gap/);
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 10 });
+    const b = (await sessionsOf(env)).find((x) => /v=b/.test(x.link || ''));
+    expect(b && b.recorded >= 3 && b.recorded <= 5.5, 'clip b should hold its own ~4 s', b);
+    return { coverage: cov, aLink: both.a.link.split('/').pop(), bRecorded: b.recorded, duration: a.duration, sync: a.syncMedian };
+  },
+
+  // A feed: only what is on screen gets a card, the rest is counted, "record
+  // all playing" starts both, and they keep going after scrolling on.
+  async feed(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/feed.html`);
+    await until(() => vid(page, () => [...document.querySelectorAll('video')].filter((v) => !v.paused && v.readyState >= 2).length >= 2), { what: 'feed playing' });
+    const dock = await activate(env, page);
+    const title = await waitText(dock, '#listTitle', /on screen · 2/i);
+    const more = await waitText(dock, '#more', /\+4 more/);
+    await waitText(dock, '#recordAll', /record all playing \(2\)/);
+    await press(dock, '#recordAll');
+    const first = await until(async () => {
+      const s = (await sessionsOf(env)).filter((x) => x.attached);
+      return s.length === 2 && s;
+    }, { what: 'two recordings' });
+    const links = first.map((s) => s.link.replace(/^.*\/status\//, '')).sort().join(',');
+    expect(links === '1000,1001', 'each post keeps its own link', { links });
+    const names = (await dock.locator('.card-name').allTextContents()).join(',');
+    await page.evaluate(() => window.scrollTo(0, 900));
+    await sleep(3500);
+    const later = (await sessionsOf(env)).filter((x) => x.attached);
+    const grew = later.every((s) => s.recorded > (first.find((f) => f.id === s.id)?.recorded ?? 0) + 2);
+    expect(later.length === 2 && grew, 'recordings stopped after scrolling on', { first, later });
+    return { title, more, names, links };
+  },
+
+  // Discard removes a recording at once, for good: a page agent that still
+  // remembers it cannot bring it back.
+  async discard(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 4);
+    await vid(page, () => document.querySelector('video').pause());
+    await press(dock, '#actions .btn:not(.primary)');
+    const row = dock.locator('#unfinishedList li');
+    await until(async () => (await row.count()) === 1, { what: 'stopped recording listed as unfinished' });
+    const [{ id, key }] = await sessionsOf(env);
+    await pressLoc(dock, row.locator('.drop'), 'Discard');
+    await waitText(dock, '#unfinishedList .drop', /Sure\?/);
+    await pressLoc(dock, row.locator('.drop'), 'Sure?');
+    await until(async () => (await row.count()) === 0, { timeout: 1500, what: 'row gone at once' });
+    await until(async () => (await sessionsOf(env)).length === 0, { what: 'recording deleted' });
+    await env.sw.evaluate(async ([sid, k]) => {
+      const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      await chrome.tabs.sendMessage(t.id, { type: 'resume-watch', sessions: [{ id: sid, key: k }] });
+    }, [id, key]);
+    await vid(page, () => document.querySelector('video').play());
+    await sleep(3000);
+    const left = await sessionsOf(env);
+    expect(left.length === 0, 'a discarded recording came back', left);
+    const label = await waitText(dock, '#actions .btn.rec', /^Record$/);
+    return { label };
+  },
+
+  // The dock shows "Saved" right when the file is written, not seconds later.
+  async jobs(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 5);
+    await vid(page, () => document.querySelector('video').pause());
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    const shown = await until(async () => /Saved/.test(await text(dock, '#jobs')) && Date.now(), { timeout: 60000, every: 50, what: 'Saved shown' });
+    const ended = await env.sw.evaluate(async (s) => {
+      const items = await chrome.downloads.search({ orderBy: ['-startTime'] });
+      const hit = items.find((i) => i.state === 'complete' && new Date(i.startTime).getTime() >= s - 1000);
+      return hit ? new Date(hit.endTime).getTime() : null;
+    }, since);
+    const lag = shown - ended;
+    expect(ended && lag < 1500, `"Saved" showed ${lag} ms after the file was written`, { shown, ended });
+    return { lagMs: lag };
+  },
+
+  // A save outlives its tab. A recording whose tab is closed stays listed
+  // with "continue where you left off", which reopens the page, seeks to the
+  // spot and records on into the same recording.
+  async closetab(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 8);
+    await vid(page, () => document.querySelector('video').pause());
+    await waitText(dock, '#covText', /0:0[78] of 0:20/);
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await page.close();
+    const { file } = await newDownload(env, since);
+    const saved = analyze(file);
+    checkFile(saved, { duration: 8, tol: 0.8 });
+
+    const page2 = await openPlayer(env, '/play.html?src=sync25.mp4');
+    const dock2 = await activate(env, page2);
+    await waitText(dock2, '#statusText', /Ready/);
+    await startRecording(dock2);
+    await vid(page2, () => document.querySelector('video').play());
+    await playTo(page2, 5);
+    await vid(page2, () => document.querySelector('video').pause());
+    await sleep(1500);
+    await page2.close();
+
+    const page3 = await env.ctx.newPage();
+    await page3.goto(`${env.alt}/play.html?src=sync20.mp4`);
+    const dock3 = await activate(env, page3);
+    const row = await waitText(dock3, '#unfinishedList li', /tab closed · left off at 0:0[45]/, 20000);
+    const opened = env.ctx.waitForEvent('page', { timeout: 20000 });
+    await press(dock3, '#unfinishedList .cont');
+    // Its saved links (the page, the site) are offered as a list; the first is the best guess.
+    const offered = await until(async () => (await dock3.locator('#unfinishedList .cmenu .mi').count()) >= 2 && (await dock3.locator('#unfinishedList .cmenu .mi b').allTextContents()).join(', '), { what: 'the continue list' });
+    await pressLoc(dock3, dock3.locator('#unfinishedList .cmenu .mi').first(), 'first link');
+    const page4 = await opened;
+    page4.on('dialog', (d) => d.accept().catch(() => {}));
+    const dock4 = await dockOf(page4, 20000);
+    await waitText(dock4, '#statusText', /Paused|REC/, 20000);
+    const at = await until(() => vid(page4, () => { const v = document.querySelector('video'); return v.currentTime >= 4 && v.currentTime < 6.5 && v.currentTime; }), { what: 'seeked to where it left off' });
+    await vid(page4, () => document.querySelector('video').play());
+    await playTo(page4, 10);
+    await vid(page4, () => document.querySelector('video').pause());
+    const cov = await waitText(dock4, '#covText', /0:(09|10) of 0:25 recorded · 1 gap/);
+    const since2 = Date.now();
+    await press(dock4, '#actions .btn.primary');
+    await waitText(dock4, '#jobs', /Saved/, 60000);
+    const { file: file2 } = await newDownload(env, since2);
+    const a = analyze(file2);
+    checkFile(a, { duration: 10 });
+    return { savedAfterClose: saved.duration, row, offered, resumedAt: Number(at.toFixed(2)), coverage: cov, duration: a.duration };
+  },
+
+  // His X case: a post's video recorded from a feed, then the address moves
+  // on (a thread opened) while it records, then the tab is closed. Continue
+  // offers the video's own post, the page he was on, where he started and
+  // the site, and opens the one picked.
+  async links(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/feed.html`);
+    await until(() => vid(page, () => [...document.querySelectorAll('video')].filter((v) => !v.paused && v.readyState >= 2).length >= 2), { what: 'feed playing' });
+    const dock = await activate(env, page);
+    const card = await openCardNamed(dock, 'Post 0');
+    await pressLoc(dock, card.locator('#actions .btn.rec'), 'Record');
+    await until(async () => /REC/.test(await card.locator('#statusText').textContent()), { what: 'Post 0 recording' });
+    await sleep(2000);
+    await vid(page, () => history.pushState(null, '', '/u9/status/1999'));
+    await sleep(6500); // the link report runs every 5 s
+    await page.close();
+
+    const page2 = await env.ctx.newPage();
+    await page2.goto(`${env.alt}/play.html?src=sync30.mp4`);
+    const dock2 = await activate(env, page2);
+    await waitText(dock2, '#unfinishedList li', /Post 0/, 20000);
+    await press(dock2, '#unfinishedList .cont');
+    const items = await until(async () => {
+      const n = await dock2.locator('#unfinishedList .cmenu .mi').count();
+      return n >= 4 && dock2.locator('#unfinishedList .cmenu .mi').evaluateAll((els) => els.map((e) => [e.querySelector('b').textContent, e.title]));
+    }, { what: 'four saved links' });
+    const kinds = items.map(([label, url]) => `${label}: ${url.replace(/^https?:\/\/[^/]+/, '')}`);
+    expect(/u0\/status\/1000$/.test(items[0][1]), "first: the video's own post", { kinds });
+    expect(items.some(([l, u]) => /page you were on/.test(l) && /u9\/status\/1999$/.test(u)), 'the page he moved on to', { kinds });
+    expect(items.some(([l, u]) => /Where you started/.test(l) && /feed\.html$/.test(u)), 'where he started', { kinds });
+    expect(items.some(([l]) => /The site/.test(l)), 'the site', { kinds });
+    const opened = env.ctx.waitForEvent('page', { timeout: 20000 });
+    await pressLoc(dock2, dock2.locator('#unfinishedList .cmenu .mi', { hasText: 'Where you started' }), 'Where you started');
+    const page3 = await opened;
+    await page3.waitForLoadState('domcontentloaded');
+    expect(/feed\.html$/.test(page3.url()), 'opens the picked link', { url: page3.url() });
+    return { kinds, opened: page3.url().replace(/^https?:\/\/[^/]+/, '') };
+  },
+
+  async fasthls(env) {
+    return fastpath(env, '/stream.html?manifest=/media/hls/master.m3u8', /HLS 720p/, 16);
+  },
+
+  // A video from another site that sends no CORS: unreadable as served. The
+  // recorder gets it readable (a network rule plus a reload at the same
+  // spot) and records it like any other.
+  async crossorigin(env) {
+    const page = await openPlayer(env, `/play.html?src=${encodeURIComponent(`${env.other}/media/sync20.mp4`)}`);
+    // A frame snapshot is what the recorder reads; Chrome refuses it here
+    // even where a canvas would still read the element.
+    const unreadable = await vid(page, () => {
+      try {
+        new VideoFrame(document.querySelector('video')).close();
+        return false;
+      } catch (e) {
+        return e.name === 'SecurityError';
+      }
+    });
+    expect(unreadable, 'the test video should start unreadable', {});
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await press(dock, '#actions .btn.rec');
+    await waitText(dock, '#statusText', /Paused|REC/, 30000);
+    const mode = await vid(page, () => document.querySelector('video').crossOrigin);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 6);
+    await vid(page, () => document.querySelector('video').pause());
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 6, tol: 0.8 });
+    return { unreadable, mode, duration: a.duration, sync: a.syncMedian };
+  },
+
+  // A direct copy of a file whose host refuses requests that do not come
+  // from its page (403 without the page's Referer).
+  async hotlink(env) {
+    const page = await openPlayer(env, `/play.html?src=${encodeURIComponent(`${env.other}/media/sync20.mp4`)}`);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /Video file/, 20000);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { bytes } = await newDownload(env, since);
+    const source = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
+    expect(bytes === source, `downloaded ${bytes} bytes, source is ${source}`, {});
+    const job = await env.sw.evaluate(() => chrome.storage.session.get('jobs').then((r) => Object.values(r.jobs || {}).find((j) => j.direct && j.phase === 'saved')));
+    const rules = await env.sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules().then((r) => r.filter((x) => x.action.requestHeaders).length));
+    expect(rules === 0, 'the Referer rule should be gone once the copy ended', { rules });
+    return { bytes, path: job?.fellBack ? 'fetched by the extension' : 'browser download' };
+  },
+
+  // A stream whose segments never answer: the copy runs once (pressing again
+  // is not possible), is called stuck after 20 s with the faulty-copy
+  // warning, and Cancel ends it as cancelled, not failed.
+  async faststall(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/stream.html?manifest=/hang/hls/master.m3u8`);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /HLS 720p/, 20000);
+    await press(dock, '#dcGo');
+    // #dcBusy always holds its text; what changes is whether it shows.
+    await until(() => dock.locator('#dcBusy').isVisible(), { what: 'the button replaced by "copying"' });
+    const copies = await env.sw.evaluate(() => chrome.storage.session.get('jobs').then((r) => Object.values(r.jobs || {}).filter((j) => j.direct).length));
+    expect(copies === 1, 'one copy should run', { copies });
+    const warn = await waitText(dock, '#jobs', /may be faulty/, 45000);
+    await pressLoc(dock, dock.locator('#jobs .job .actions .btn', { hasText: 'Cancel' }).first(), 'Cancel');
+    const after = await waitText(dock, '#jobs', /cancelled/);
+    await waitText(dock, '#jobs', /copy again/);
+    await sleep(1500);
+    const phase = await env.sw.evaluate(() => chrome.storage.session.get('jobs').then((r) => Object.values(r.jobs || {}).find((j) => j.direct)?.phase));
+    expect(phase === 'cancelled', 'the copy should stay cancelled', { phase });
+    return { warn: warn.slice(0, 80), after: after.slice(0, 60) };
+  },
+
+  // A player that re-requests its manifest with a fresh token every 400 ms:
+  // one source, not a growing, reshuffling list.
+  async churn(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/stream.html?manifest=/media/hls/master.m3u8&churn=1`);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /HLS 720p/, 20000);
+    const seen = new Set();
+    for (let i = 0; i < 12; i++) {
+      seen.add(await text(dock, '#dcTitle'));
+      await sleep(500);
+    }
+    const rows = await dock.locator('#dcRows .src').count();
+    expect(seen.size === 1 && rows === 0, 'the direct copy should stay one stable source', { seen: [...seen], rows });
+    return { title: [...seen][0] };
+  },
+
+  // Two sources for one player: both offered as rows, best first, and the
+  // second copies on its own.
+  async sources(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/stream.html?manifest=/media/hls/master.m3u8&manifest=/media/dash/manifest.mpd`);
+    const dock = await activate(env, page);
+    const title = await waitText(dock, '#dcTitle', /2 copies found/, 20000);
+    const rows = await dock.locator('#dcRows .src').allTextContents();
+    expect(rows.length === 2 && /best/.test(rows[0]), 'two rows, best first', { rows });
+    const since = Date.now();
+    await pressLoc(dock, dock.locator('#dcRows .src').nth(1).locator('.btn'), 'second source');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 16 });
+    return { title, rows: rows.map((r) => r.replace(/\s+/g, ' ').slice(0, 40)), duration: a.duration };
+  },
+
+  async fastdash(env) {
+    return fastpath(env, '/stream.html?manifest=/media/dash/manifest.mpd', /DASH 720p/, 16);
+  },
+
+  async fastfile(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /Video file/, 20000);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    const { file, bytes } = await newDownload(env, since);
+    const source = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
+    expect(bytes === source, `downloaded ${bytes} bytes, source is ${source}`, { file });
+    return { bytes };
+  },
+};
+
+async function fastpath(env, path, label, duration) {
+  const page = await env.ctx.newPage();
+  await page.goto(`${env.base}${path}`);
+  const dock = await activate(env, page);
+  const found = await waitText(dock, '#dcTitle', label, 20000);
+  const since = Date.now();
+  await press(dock, '#dcGo');
+  await waitText(dock, '#jobs', /Saved/, 60000);
+  const { file } = await newDownload(env, since);
+  const a = analyze(file);
+  checkFile(a, { duration });
+  return { found, duration: a.duration, sync: a.syncMedian };
+}
+
+// ------------------------------------------------------------ main
+
+const pick = process.argv.slice(2);
+const names = pick.length ? pick : Object.keys(scenarios);
+const results = [];
+for (const name of names) {
+  const env = await setup();
+  const t0 = Date.now();
+  try {
+    const facts = await scenarios[name](env);
+    results.push({ name, ok: true, secs: ((Date.now() - t0) / 1000).toFixed(1), facts });
+    console.log(`PASS ${name}`, JSON.stringify(facts));
+  } catch (e) {
+    results.push({ name, ok: false, error: e.message });
+    console.log(`FAIL ${name}: ${e.message}`);
+    if (env.logs.length) console.log(env.logs.slice(-25).join('\n'));
+  } finally {
+    await env.close();
+  }
+}
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} scenarios passed`);
+process.exit(failed.length ? 1 : 0);

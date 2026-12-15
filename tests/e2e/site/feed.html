@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Home feed</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 14px system-ui; }
+  article { height: 450px; box-sizing: border-box; padding: 20px 40px; border-bottom: 1px solid #333; }
+  h3 { margin: 0 0 8px; }
+  video { display: block; width: 480px; height: 270px; background: #000; }
+</style>
+<div id="feed"></div>
+<script>
+  const SRC = ['sync20.mp4', 'sync25.mp4', 'sync30.mp4'];
+  const feed = document.getElementById('feed');
+  for (let i = 0; i < 6; i++) {
+    const a = document.createElement('article');
+    a.innerHTML = `<h3>Post ${i}</h3><video muted loop autoplay playsinline src="/media/${SRC[i % 3]}"></video><a href="/u${i}/status/${1000 + i}">open post</a>`;
+    feed.append(a);
+  }
+</script>

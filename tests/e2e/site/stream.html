@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Stream page</title>
+<style>body{margin:0;background:#111}video{display:block;width:960px;margin:40px}</style>
+<video id="v" controls playsinline></video>
+<script>
+  // Requests a manifest the way a streaming player would, so the fast path
+  // can find it, and plays a clip from Media Source (a blob: URL, as real
+  // stream players do).
+  const q = new URLSearchParams(location.search);
+  // Every manifest= is requested (several sources for one player); churn=1
+  // re-requests them with a fresh token every 400 ms for 6 s, as players
+  // with expiring tokens do.
+  const manifests = q.getAll('manifest');
+  for (const m of manifests) fetch(m).then((r) => r.text());
+  if (q.get('churn')) {
+    let n = 0;
+    const timer = setInterval(() => {
+      n += 1;
+      for (const m of manifests) fetch(`${m}${m.includes('?') ? '&' : '?'}token=${n}`).then((r) => r.text());
+      if (n >= 15) clearInterval(timer);
+    }, 400);
+  }
+  const v = document.getElementById('v');
+  const ms = new MediaSource();
+  v.src = URL.createObjectURL(ms);
+  ms.addEventListener('sourceopen', async () => {
+    const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
+    const buf = await (await fetch('/media/frag24.mp4')).arrayBuffer();
+    sb.addEventListener('updateend', () => ms.endOfStream(), { once: true });
+    sb.appendBuffer(buf);
+  });
+</script>

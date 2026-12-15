@@ -1,0 +1,29 @@
+RedDot dock: the approved mock (2026-12-14). The visual reference for
+every later dock change: a new control is drawn into THIS file first.
+
+OPEN (right edge)                                           RETRACTED (tab on the edge)
+┌──────────────────────────────────┐                          ┌──────┐
+│ RedDot           ›  ✕ │  › retract  ✕ hide       │● REC │
+├──────────────────────────────────┤    (recording goes on)   │ 63%  │
+│ Video [main player 1920x1080 ▾]  │  only if 2+ videos       │  ‹   │
+│ ● REC  following the timeline    │  / paused: buffering     └──────┘
+│ ████████░░░░░░████████░░░░░░░░░░ │  █ recorded ░ missing ▴ stall
+│ 0:00                       20:00 │
+│ 12:40 of 20:00 recorded · 2 gaps │
+│  gap  7:00 - 9:00     [go fill]  │  seeks the player there
+│  gap 15:10 - 20:00    [go fill]  │
+│ Speed  [1x] 1.5x  2x             │
+│ Output [Auto (1080p+) ▾]  MP4    │
+│ [ Save now ]  [ Stop ]           │  Save works with gaps
+├──────────────────────────────────┤
+│ Direct copy available: HLS 1080p │  fast path, only when found
+│ [ Download instantly ]           │
+├──────────────────────────────────┤
+│ Unfinished                       │  sessions kept after Stop / a lost tab
+│  Title · 12:40 of 20:00 [Save][x]│
+├──────────────────────────────────┤
+│ v1.0.0          reload extension │
+└──────────────────────────────────┘
+
+On the player: a 4 px coverage strip along the top edge of the video
+(same colours as the bar), following it into fullscreen.

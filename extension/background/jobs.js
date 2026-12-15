@@ -1,0 +1,295 @@
+// Saving. The sink builds the MP4 and hands back a blob URL; the browser
+// writes it to disk. Every save is a job whose phase is kept in
+// storage.session, so a dock that missed a message, or a worker that was
+// stopped mid-save, still knows where each save stands. Saves run here and in
+// the sink, never in the page: closing the tab does not interrupt one.
+
+import { caps } from './caps.js';
+import * as store from './store.js';
+import { Timeline } from '../content/timeline.js';
+import { outputName, copyExt } from '../kit/names.js';
+import { attached, broadcast, settle, ensureSink, sessionValue } from './state.js';
+import { sendReferrer, dropRules } from './net.js';
+
+const JOB_KEEP_MS = 10 * 60 * 1000;
+// A direct copy this close in length to a recording counts as the same video.
+const SAME_LENGTH = 1.5;
+const ENDED = new Set(['saved', 'error', 'cancelled', 'skipped']);
+const HISTORY_MAX = 500;
+const DL = (id) => `dl:${id}`;
+
+// ---------------------------------------------------------------- job table
+
+let jobWrite = Promise.resolve();
+const lastPhase = new Map(); // jobId -> phase|pct bucket, to skip needless writes
+
+export function setJob(jobId, patch, { quiet = false } = {}) {
+  jobWrite = jobWrite
+    .then(async () => {
+      const jobs = await sessionValue('jobs', {});
+      const now = Date.now();
+      for (const [id, j] of Object.entries(jobs)) if (now - j.at > JOB_KEEP_MS) delete jobs[id];
+      const was = jobs[jobId] || { jobId };
+      // An ended save stays ended: a progress message still in flight when
+      // it was cancelled must not bring it back to life.
+      if (ENDED.has(was.phase) && patch.phase && !ENDED.has(patch.phase)) return;
+      jobs[jobId] = { ...was, ...patch, jobId, at: now };
+      await chrome.storage.session.set({ jobs });
+      if (ENDED.has(jobs[jobId].phase) && jobs[jobId].rule != null) dropRules([jobs[jobId].rule]);
+      if (!quiet) broadcast({ type: 'job', ...jobs[jobId] });
+    })
+    .catch((e) => console.warn('[RedDot] job', e));
+  return jobWrite;
+}
+
+// Progress the sink broadcasts reaches the docks directly; it is stored here
+// only when the phase (or a tenth of progress) changes.
+export function noteSinkJob(msg) {
+  const bucket = `${msg.phase}|${Math.floor((msg.pct || 0) * 10)}`;
+  if (lastPhase.get(msg.jobId) === bucket) return;
+  lastPhase.set(msg.jobId, bucket);
+  const { type, ...rest } = msg;
+  setJob(msg.jobId, rest, { quiet: true });
+  if ((msg.phase === 'error' || msg.phase === 'cancelled') && msg.sessionId) tellHolder(msg.sessionId, { op: 'save-ended' });
+}
+
+function tellHolder(sessionId, msg) {
+  try {
+    attached.get(sessionId)?.port.postMessage(msg);
+  } catch {
+    /* gone */
+  }
+}
+
+const jobsNow = () => sessionValue('jobs', {});
+
+export async function listJobs() {
+  await checkDownloads();
+  await jobWrite;
+  return Object.values(await sessionValue('jobs', {}));
+}
+
+// ---------------------------------------------------------------- starting
+
+// auto: the recorder's own save when the bar fills. It is skipped when a
+// direct copy of the same video (same tab, same length) is already running
+// or done: that is the duplicate the user would otherwise cancel by hand.
+export async function startSave(sessionId, { finish = false, auto = false } = {}) {
+  await settle(sessionId, 5000);
+  const jobId = crypto.randomUUID();
+  if (auto) {
+    const s = await store.getSession(sessionId);
+    const len = s?.key?.duration;
+    const copy = Object.values(await jobsNow()).find(
+      (j) => j.direct && j.tabId === s?.tabId && j.phase !== 'error' && j.phase !== 'cancelled' && len && j.duration && Math.abs(j.duration - len) <= SAME_LENGTH,
+    );
+    if (copy) {
+      await setJob(jobId, { sessionId, phase: 'skipped', copyJob: copy.jobId });
+      tellHolder(sessionId, { op: 'save-ended' });
+      return jobId;
+    }
+  }
+  await ensureSink();
+  await setJob(jobId, { sessionId, phase: 'start', pct: 0, kind: 'recording' });
+  broadcast({ to: 'sink', op: 'save', jobId, sessionId, finish });
+  return jobId;
+}
+
+// One running copy per stream: asking again returns the running one instead
+// of starting over from 0.
+// referrer: the address of the page (frame) playing it, sent as Referer on
+// the copy's requests, because many video hosts refuse a download that does
+// not come from their own page.
+export async function startFastpath(candidate, { title, tabId = null, duration = null, referrer = '' } = {}) {
+  const running = Object.values(await jobsNow()).find((j) => j.candKey === candidate.key && !ENDED.has(j.phase));
+  if (running) return running.jobId;
+  const jobId = crypto.randomUUID();
+  const rule = await sendReferrer(candidate.url, referrer).catch(() => null);
+  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', rule };
+  if (candidate.kind === 'file') {
+    const ext = copyExt({ ...candidate, kind: 'file' });
+    await setJob(jobId, { ...base, phase: 'downloading', pct: 0 });
+    await download({ jobId, sessionId: null, direct: true, title, url: candidate.url, filename: outputName(title, { ext }), external: true });
+    return jobId;
+  }
+  await ensureSink();
+  await setJob(jobId, { ...base, phase: 'start', pct: 0 });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: candidate.url, title });
+  return jobId;
+}
+
+// The browser's download of a plain file was refused (often a hotlink or
+// cookie check its download does not pass): fetch it through the extension
+// instead, which presents the page's address and the user's cookies, then
+// hand the result to the browser to write.
+async function fetchInstead(job) {
+  await ensureSink();
+  await setJob(job.jobId, { phase: 'downloading', pct: 0, downloadId: null, fellBack: true });
+  broadcast({ to: 'sink', op: 'fastpath', jobId: job.jobId, kind: 'file', url: job.url, filename: job.filename, title: job.title });
+}
+
+// Cancel a save wherever it is: building or copying in the sink, or being
+// written by the browser.
+export async function cancelJob(jobId) {
+  const job = (await jobsNow())[jobId];
+  if (!job || ENDED.has(job.phase)) return { ok: false };
+  if (job.downloadId != null) await chrome.downloads.cancel(job.downloadId).catch(() => {});
+  broadcast({ to: 'sink', op: 'cancel', jobId });
+  await setJob(jobId, { phase: 'cancelled' });
+  if (job.sessionId) tellHolder(job.sessionId, { op: 'save-ended' });
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- downloads
+
+// The sink's finished blob (or a direct file URL) goes to chrome.downloads.
+// The pending download is written down BEFORE anything else happens, and its
+// state is checked right away: a blob download can complete before
+// download() even resolves, and its "complete" event would then be missed.
+export async function handOff(msg) {
+  const known = (await sessionValue('jobs', {}))[msg.jobId] || {};
+  if (known.phase === 'cancelled') {
+    broadcast({ to: 'sink', op: 'revoke', url: msg.url });
+    return;
+  }
+  await setJob(msg.jobId, { phase: 'writing', pct: 1 });
+  await download({ ...msg, direct: !!known.direct, title: known.title || '' });
+}
+
+async function download(job) {
+  if (!caps.downloads) return downloadByLink(job);
+  let id;
+  try {
+    id = await chrome.downloads.download({ url: job.url, filename: job.filename, conflictAction: 'uniquify', saveAs: false });
+  } catch (e) {
+    if (!job.external) broadcast({ to: 'sink', op: 'revoke', url: job.url });
+    await setJob(job.jobId, { phase: 'error', message: String(e?.message || e) });
+    return;
+  }
+  await chrome.storage.session.set({ [DL(id)]: job });
+  // The name asked for (the browser may still add " (1)" on a clash).
+  await setJob(job.jobId, { downloadId: id, filename: job.filename }, { quiet: true });
+  await settleDownload(id);
+}
+
+const claimed = new Set();
+
+async function settleDownload(id) {
+  const job = await sessionValue(DL(id));
+  if (!job || claimed.has(id)) return;
+  const [item] = await chrome.downloads.search({ id }).catch(() => []);
+  if (!item) return;
+  if (item.state === 'in_progress') {
+    // Progress of the browser writing it: a direct file's download is the
+    // copy itself (pct); a built file's is the writing step (wpct).
+    if (item.totalBytes > 0) {
+      const share = item.bytesReceived / item.totalBytes;
+      await setJob(job.jobId, job.external ? { pct: share } : { wpct: share }, { quiet: true });
+    }
+    return;
+  }
+  claimed.add(id);
+  await chrome.storage.session.remove(DL(id));
+  if (!job.external) broadcast({ to: 'sink', op: 'revoke', url: job.url });
+  if (item.state === 'complete') await afterSaved(job, item.filename || '', item.fileSize || item.totalBytes || 0);
+  else if (item.error === 'USER_CANCELED') {
+    // Cancelled in the browser's own download UI: not a failure, and a
+    // recording's data is untouched.
+    await setJob(job.jobId, { phase: 'cancelled', by: 'browser' });
+    if (job.sessionId) tellHolder(job.sessionId, { op: 'save-ended' });
+  } else if (job.external && !job.fellBack) {
+    await fetchInstead(job);
+  } else {
+    const why = job.fellBack ? 'the site refused the copy both ways' : item.error || 'interrupted';
+    await setJob(job.jobId, { phase: 'error', message: `Download failed (${why})` });
+    if (job.sessionId) tellHolder(job.sessionId, { op: 'save-ended' });
+  }
+}
+
+export async function checkDownloads() {
+  const all = await chrome.storage.session.get(null);
+  await Promise.all(
+    Object.keys(all)
+      .filter((k) => k.startsWith('dl:'))
+      .map((k) => settleDownload(Number(k.slice(3)))),
+  );
+}
+
+// No download manager (some phone builds): a direct file is fetched by the
+// extension, and a finished file is saved by clicking a download link in the
+// sink's tab. The browser says nothing back, so the save counts as done once
+// the click is made; the browser's own download list shows the rest.
+async function downloadByLink(job) {
+  if (job.external) {
+    if (!job.fellBack) return fetchInstead(job);
+    await setJob(job.jobId, { phase: 'error', message: 'This browser has no download manager, and the site refused the copy.' });
+    return;
+  }
+  await ensureSink();
+  const res = await chrome.runtime.sendMessage({ to: 'sink', op: 'anchor', url: job.url, filename: job.filename }).catch(() => null);
+  if (!res?.ok) {
+    await setJob(job.jobId, { phase: 'error', message: `Saving failed (${res?.error || 'no page to save from'})` });
+    if (job.sessionId) tellHolder(job.sessionId, { op: 'save-ended' });
+    return;
+  }
+  await setJob(job.jobId, { filename: job.filename }, { quiet: true });
+  await afterSaved(job, job.filename.split('/').pop(), job.bytes || 0);
+}
+
+chrome.downloads?.onChanged?.addListener((delta) => {
+  if (delta.state || delta.error) settleDownload(delta.id);
+});
+
+// ---------------------------------------------------------------- after a save
+
+async function afterSaved(job, path, bytes) {
+  let session = null;
+  if (job.sessionId) {
+    const s = await store.getSession(job.sessionId);
+    session = s;
+    if (s) {
+      const sum = new Timeline(s).summary(s.key?.duration ?? null);
+      const everything = job.recorded >= sum.recorded - 0.5;
+      const holder = attached.get(job.sessionId);
+      const tell = (msg) => {
+        try {
+          holder?.port.postMessage(msg);
+        } catch {
+          /* gone */
+        }
+      };
+      if (job.finish || (s.state === 'stopped' && everything)) {
+        tell({ op: 'finished', path });
+        attached.delete(job.sessionId);
+        await store.deleteSession(job.sessionId);
+      } else {
+        await store.patchSession(job.sessionId, { savedRecorded: job.recorded });
+        tell({ op: 'saved', recorded: job.recorded, path });
+      }
+      broadcast({ type: 'sessions-changed' });
+    }
+  }
+  await remember(job, session, path, bytes);
+  await setJob(job.jobId, { phase: 'saved', path, bytes, partial: !!job.partial, pct: 1 });
+}
+
+// History for the extension's hub page: one entry per saved file.
+async function remember(job, s, path, bytes) {
+  const { history = [] } = await chrome.storage.local.get('history');
+  history.unshift({
+    id: job.jobId,
+    at: Date.now(),
+    title: s?.title || job.title || '',
+    name: s?.name || '',
+    path,
+    bytes,
+    recorded: job.recorded ?? null,
+    duration: s?.key?.duration ?? null,
+    partial: !!job.partial,
+    direct: !!job.direct,
+    link: s?.link || s?.key?.url || null,
+    host: s?.key?.host || null,
+    thumb: s?.thumb || null,
+  });
+  await chrome.storage.local.set({ history: history.slice(0, HISTORY_MAX) });
+}

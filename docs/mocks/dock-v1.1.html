@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RedDot dock: v1.1 mock</title>
+<style>
+  /* Tokens copied 1:1 from extension/kit/tokens.js */
+  :root {
+    --c-surface:#15171c; --c-surfaceRaised:#1d2027; --c-line:#2b303a; --c-text:#e9ebef; --c-textDim:#9aa3b1;
+    --c-rec:#e5484d; --c-covered:#3fb37f; --c-stall:#f5a524; --c-missing:#353b46; --c-button:#272b34;
+    --c-buttonHover:#323845; --c-primary:#e9ebef; --c-onPrimary:#15171c; --c-focus:#7aa2ff; --c-danger:#ff6b6b;
+    --r-s:6px; --r-m:10px; --r-l:14px; --r-pill:999px; --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px;
+    --f-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --f-mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+    --f-s:11px; --f-m:12.5px; --f-l:14px; --f-medium:550; --f-bold:650; --shadow:0 10px 30px rgba(0,0,0,.45);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0c0f; color: var(--c-text); font-family: var(--f-family); font-size: var(--f-m); }
+  .bar-top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: #101216; border-bottom: 1px solid var(--c-line); }
+  .bar-top b { margin-right: 6px; }
+  .bar-top button { font: inherit; color: var(--c-text); background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: 4px 10px; cursor: pointer; }
+  .bar-top button.on { background: var(--c-primary); color: var(--c-onPrimary); }
+  .bar-top .sep { width: 1px; height: 20px; background: var(--c-line); margin: 0 6px; }
+  .stage { display: flex; gap: 40px; padding: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .frame { display: flex; flex-direction: column; gap: 8px; }
+  .frame > h2 { margin: 0; font-size: 13px; color: var(--c-textDim); font-weight: 600; letter-spacing: .02em; }
+  .page { position: relative; width: 760px; min-height: 860px; background: #1a1c22; border-radius: 8px; overflow: hidden; }
+  .page .player { position: absolute; left: 24px; top: 40px; width: 380px; height: 214px; border-radius: 4px; background: linear-gradient(90deg,#c0c0c0 0 14%,#c0c000 14% 28%,#00c0c0 28% 42%,#00c000 42% 57%,#c000c0 57% 71%,#c00000 71% 85%,#0000c0 85%); }
+  .page .player.b { top: 290px; filter: hue-rotate(120deg) saturate(.7); }
+  .page .player .strip { position: absolute; left: 0; top: 0; right: 0; height: 4px; background: var(--c-missing); }
+  .page .player .strip i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+  .page .cap { position: absolute; left: 24px; font-size: 13px; color: #bbb; }
+  .dockpos { position: absolute; right: 0; top: 16px; }
+
+  /* ================= CURRENT BUILD (v1.1 as coded in dock.css) ================= */
+  .cur.panel { width: 320px; background: var(--c-surface); border: 1px solid var(--c-line); border-right: 0; border-radius: var(--r-l) 0 0 var(--r-l); box-shadow: var(--shadow); padding: var(--s-3) var(--s-4) var(--s-2); display: flex; flex-direction: column; gap: var(--s-3); }
+  .cur .head { display: flex; align-items: center; gap: var(--s-1); }
+  .cur .title { flex: 1; font-size: var(--f-l); font-weight: var(--f-bold); }
+  .icon { width: 26px; height: 26px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--c-textDim); font-size: var(--f-l); }
+  .cur .block-title { font-weight: var(--f-medium); }
+  .cur .list-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .link { border: 0; background: none; padding: 0; color: var(--c-textDim); text-decoration: underline; font-size: var(--f-s); font-family: inherit; cursor: pointer; }
+  .cur .cards { display: flex; flex-direction: column; gap: var(--s-1); }
+  .cur .card { border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised); }
+  .cur .card.open { border-color: var(--c-buttonHover); }
+  .cur .card-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-2); }
+  .cur .chev { width: 10px; color: var(--c-textDim); }
+  .thumb { width: 48px; height: 27px; border-radius: var(--r-s); background: var(--c-missing); flex: none; }
+  .thumb.img { background: linear-gradient(90deg,#c0c0c0 0 14%,#c0c000 14% 28%,#00c0c0 28% 42%,#00c000 42% 57%,#c000c0 57% 71%,#c00000 71% 85%,#0000c0 85%); }
+  .thumb.img.b { filter: hue-rotate(120deg) saturate(.7); }
+  .cur .card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .cur .card-title { display: flex; align-items: center; gap: var(--s-1); font-weight: var(--f-medium); }
+  .dot { width: 9px; height: 9px; border-radius: var(--r-pill); background: var(--c-missing); flex: none; display: inline-block; }
+  .dot.rec { background: var(--c-rec); } .dot.pause { background: var(--c-stall); } .dot.hollow { background: transparent; border: 1px solid var(--c-textDim); }
+  .sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; }
+  .cur .body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-1) var(--s-3) var(--s-3); }
+  .cur .status { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--f-medium); }
+  .cbar { position: relative; height: 10px; border-radius: var(--r-s); background: var(--c-missing); overflow: hidden; }
+  .cbar i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+  .scale { display: flex; justify-content: space-between; color: var(--c-textDim); font-size: var(--f-s); font-family: var(--f-mono); }
+  .gaps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+  .gaps li { display: flex; align-items: center; gap: var(--s-2); font-size: var(--f-s); }
+  .gaps .when { flex: 1; font-family: var(--f-mono); color: var(--c-textDim); }
+  .row { display: flex; align-items: center; gap: var(--s-2); }
+  .label { width: 52px; color: var(--c-textDim); flex: none; }
+  .seg { display: flex; background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: 2px; gap: 2px; }
+  .seg button { font: inherit; border: 0; background: transparent; border-radius: 4px; padding: 3px 12px; color: var(--c-textDim); }
+  .seg button.on { background: var(--c-buttonHover); color: var(--c-text); }
+  .select { flex: 1; height: 28px; padding: 0 8px; font: inherit; color: var(--c-text); background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); }
+  .actions { display: flex; gap: var(--s-2); }
+  .btn { flex: 1; height: 32px; font: inherit; color: var(--c-text); border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-button); font-weight: var(--f-medium); cursor: pointer; }
+  .btn.primary { background: var(--c-primary); color: var(--c-onPrimary); border-color: var(--c-primary); }
+  .btn.rec { background: var(--c-rec); color: var(--c-primary); border-color: var(--c-rec); }
+  .btn.small { flex: none; height: 24px; padding: 0 8px; font-size: var(--f-s); }
+  .cur .block { border-top: 1px solid var(--c-line); padding-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+  .list li { display: flex; align-items: center; gap: var(--s-2); }
+  .list .meta { flex: 1; min-width: 0; }
+  .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .foot { display: flex; justify-content: space-between; color: var(--c-textDim); font-size: var(--f-s); border-top: 1px solid var(--c-line); padding-top: var(--s-2); }
+
+  /* ================= PROPOSED ================= */
+  .new.panel { width: 340px; background: var(--c-surface); border: 1px solid var(--c-line); border-right: 0; border-radius: var(--r-l) 0 0 var(--r-l); box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+  .new .head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); border-bottom: 1px solid var(--c-line); }
+  .new .logo { width: 10px; height: 10px; border-radius: var(--r-pill); background: var(--c-rec); box-shadow: 0 0 0 3px rgba(229,72,77,.18); }
+  .new .title { flex: 1; font-size: var(--f-l); font-weight: var(--f-bold); white-space: nowrap; }
+  .new .count { font-size: var(--f-s); color: var(--c-textDim); background: var(--c-button); border-radius: var(--r-pill); padding: 2px 8px; }
+  .new .scroll { padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-3); }
+  .new .sec { display: flex; align-items: baseline; justify-content: space-between; padding: 0 var(--s-1); }
+  .new .sec-t { font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--c-textDim); }
+  .new .cards { display: flex; flex-direction: column; gap: var(--s-2); }
+  .new .card { border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised); overflow: hidden; transition: border-color .15s; }
+  .new .card:hover { border-color: var(--c-buttonHover); }
+  .new .card.open { border-color: #3a4150; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  .new .card.rec { border-left: 3px solid var(--c-rec); }
+  .new .card-head { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); cursor: pointer; }
+  .new .thumbwrap { position: relative; flex: none; display: block; }
+  .new .thumb { width: 64px; height: 36px; display: block; }
+  .new .dur { position: absolute; right: 3px; bottom: 3px; font-size: 9.5px; font-family: var(--f-mono); background: rgba(0,0,0,.75); color: #fff; padding: 0 3px; border-radius: 3px; }
+  .new .card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .new .name { font-weight: var(--f-medium); }
+  .new .meta2 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: var(--f-bold); letter-spacing: .05em; border-radius: var(--r-pill); padding: 1px 7px; background: var(--c-button); color: var(--c-textDim); flex: none; }
+  .pill.rec { background: rgba(229,72,77,.16); color: #ff8a8d; }
+  .pill.rec::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--c-rec); animation: blink 1.2s ease-in-out infinite; }
+  .pill.pause { background: rgba(245,165,36,.15); color: var(--c-stall); }
+  .pill.ready { background: rgba(63,179,127,.14); color: var(--c-covered); }
+  .pill.fast { background: rgba(122,162,255,.14); color: var(--c-focus); }
+  @keyframes blink { 50% { opacity: .35; } }
+  .new .chev { color: var(--c-textDim); font-size: 11px; transition: transform .15s; }
+  .new .card.open .chev { transform: rotate(90deg); }
+  .new .mini { height: 3px; background: var(--c-missing); position: relative; }
+  .new .mini i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+  .new .body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-top: 1px solid var(--c-line); }
+  .new .status { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--f-medium); }
+  .new .cov { display: flex; flex-direction: column; gap: 6px; }
+  .new .cbar { height: 8px; border-radius: var(--r-pill); }
+  .new .grid { display: grid; grid-template-columns: 52px 1fr; gap: var(--s-2); align-items: center; }
+  .new .btn { height: 34px; border-radius: var(--r-s); }
+  .new .btn.small { height: 24px; }
+  .new .btn.rec { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .new .btn.rec::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #fff; }
+  .new .btn.ghost { background: transparent; }
+  /* Direct copy, inside the card */
+  .new .dc { border: 1px dashed #3a4150; border-radius: var(--r-s); padding: var(--s-2) var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); background: rgba(122,162,255,.04); }
+  .new .dc-head { display: flex; align-items: center; gap: var(--s-2); }
+  .new .dc-head .t { flex: 1; font-weight: var(--f-medium); }
+  /* Save jobs: one row each, inside the card they belong to */
+  .new .jobs { display: flex; flex-direction: column; gap: var(--s-2); }
+  .new .srcs { display: flex; flex-direction: column; gap: 2px; }
+  .new .src { display: flex; align-items: center; gap: var(--s-2); padding: 5px var(--s-2); border-radius: var(--r-s); }
+  .new .src:hover { background: var(--c-button); }
+  .new .src-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .new .src-t b { font-weight: var(--f-medium); }
+  .new .tag { font-size: 10px; color: var(--c-covered); }
+  .job { display: flex; flex-direction: column; gap: 5px; padding: var(--s-2) var(--s-3); border-radius: var(--r-s); background: var(--c-surface); border: 1px solid var(--c-line); }
+  .job-top { display: flex; align-items: center; gap: var(--s-2); }
+  .job-top .what { flex: 1; min-width: 0; font-size: var(--f-s); }
+  .job-top .what b { font-weight: var(--f-medium); color: var(--c-text); }
+  .job .pct { font-family: var(--f-mono); font-size: var(--f-s); color: var(--c-textDim); }
+  .jbar { height: 4px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; position: relative; }
+  .jbar i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--c-focus); border-radius: var(--r-pill); }
+  .jbar.busy i { width: 30% !important; animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { from { left: -30%; } to { left: 100%; } }
+  .job.stuck { border-color: rgba(245,165,36,.5); }
+  .job.stuck .jbar i { background: var(--c-stall); }
+  .job.done .jbar i { background: var(--c-covered); }
+  .job.cancel { opacity: .8; }
+  .warn { font-size: var(--f-s); color: var(--c-stall); line-height: 1.45; }
+  .ok { color: var(--c-covered); }
+  .note { font-size: var(--f-s); line-height: 1.45; color: var(--c-textDim); background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: var(--s-2) var(--s-3); }
+  .new .block { display: flex; flex-direction: column; gap: var(--s-2); }
+  .new .rowcard { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-surfaceRaised); }
+  .new .foot { padding: var(--s-2) var(--s-4); }
+  .hide { display: none !important; }
+  .caption { max-width: 1200px; margin: 0 24px 40px; color: var(--c-textDim); line-height: 1.6; font-size: 13px; }
+  .caption h3 { color: var(--c-text); font-size: 14px; margin: 18px 0 6px; }
+</style>
+</head>
+<body>
+<div class="bar-top" data-part="P0 Mock controls">
+  <b>State</b>
+  <button data-state="idle">Ready, direct copy found</button>
+  <button data-state="multi">Several copies found</button>
+  <button data-state="rec" class="on">Recording + direct copy running</button>
+  <button data-state="stuck">Direct copy stuck</button>
+  <button data-state="done">Saved, one cancelled</button>
+  <button data-state="skip">Auto-save skipped</button>
+  <span class="sep"></span>
+  <b>Show</b>
+  <button data-show="both" class="on">Both</button>
+  <button data-show="cur">Current build</button>
+  <button data-show="new">Proposed</button>
+</div>
+
+<div class="stage">
+  <!-- ======================================================= CURRENT -->
+  <div class="frame" id="fCur">
+    <h2>CURRENT BUILD (v1.1 as coded, not loaded in your browser yet): direct copy is one block for the whole page; one plain status line per save</h2>
+    <div class="page">
+      <div class="player"><div class="strip"><i style="left:0;width:41%"></i></div></div><div class="cap" style="top:258px">Lecture A</div>
+      <div class="player b"></div><div class="cap" style="top:508px">Lecture B</div>
+      <div class="dockpos">
+        <section class="cur panel" data-part="P1 Current dock">
+          <header class="head"><span class="title">RedDot</span><button class="icon">&#8250;</button><button class="icon">&#10005;</button></header>
+          <div class="list-head"><span class="block-title">Playbacks on this page (3)</span><button class="link">record all playing (2)</button></div>
+          <div class="cards">
+            <div class="card open">
+              <div class="card-head"><span class="chev">▾</span><span class="thumb img"></span><span class="card-text"><span class="card-title"><span class="dot rec"></span><span class="ell">Lecture A</span></span><span class="sub ell">1280x720 · 20:00 · 41%</span></span></div>
+              <div class="body">
+                <div class="status"><span class="dot rec"></span><span>REC, following the timeline</span></div>
+                <div style="display:flex;flex-direction:column;gap:4px"><div class="cbar"><i style="left:0;width:41%"></i></div><div class="scale"><span>0:00</span><span>20:00</span></div><div class="sub">8:12 of 20:00 recorded · 1 gap</div>
+                <ul class="gaps"><li><span class="when">gap 8:12 - 20:00</span><button class="btn small">go fill</button></li></ul></div>
+                <div class="row"><span class="label">Speed</span><div class="seg"><button class="on">1x</button><button>1.5x</button><button>2x</button></div></div>
+                <div class="row"><span class="label">Output</span><select class="select"><option>Auto (1080p+)</option></select></div>
+                <div class="row" style="margin-top:-8px"><span class="label"></span><span class="sub">1920x1080 · H.264 · MP4</span></div>
+                <div class="actions"><button class="btn primary">Save now</button><button class="btn">Stop</button></div>
+                <div class="sub cs-rec">Building the MP4… 62%</div>
+                <div class="sub cs-stuck hide">Building the MP4… 62%</div>
+                <div class="sub cs-done hide">Saved: Lecture A.mp4</div>
+                <div class="sub cs-skip hide">Saved: Lecture A.mp4</div>
+              </div>
+            </div>
+            <div class="card"><div class="card-head"><span class="chev">▸</span><span class="thumb img b"></span><span class="card-text"><span class="card-title"><span class="dot"></span><span class="ell">Lecture B</span></span><span class="sub ell">1280x720 · 25:00</span></span></div></div>
+            <div class="card"><div class="card-head"><span class="chev">▸</span><span class="thumb"></span><span class="card-text"><span class="card-title"><span class="dot hollow"></span><span class="ell">Late clip</span></span><span class="sub ell">loading…</span></span></div></div>
+          </div>
+          <div class="block"><div class="block-title">Direct copy available: HLS 1080p · 20:00</div><select class="select"><option>HLS 1080p · 20:00 — cdn.example.com</option></select><div class="actions"><button class="btn">Download instantly</button></div><div class="sub cs-rec">Downloading… 0%</div><div class="sub cs-stuck hide">Downloading… 0%</div><div class="sub cs-done hide" style="color:var(--c-danger)">Failed: Download failed (USER_CANCELED)</div><div class="sub cs-skip hide">Downloading… 71%</div></div>
+          <div class="block"><div class="block-title">Unfinished recordings</div><ul class="list"><li><div class="meta"><div class="ell">Lecture 2</div><div class="sub">12:40 of 20:00 · tab closed · left off at 12:40</div><button class="link">continue where you left off</button></div><button class="btn small">Save</button><button class="btn small">Discard</button></li></ul></div>
+          <footer class="foot"><span>v1.1.0</span><button class="link">reload extension</button></footer>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================= PROPOSED -->
+  <div class="frame" id="fNew">
+    <h2>PROPOSED: direct copy and every save inside the playback it belongs to; progress bars, cancel, stuck warning</h2>
+    <div class="page">
+      <div class="player"><div class="strip"><i style="left:0;width:41%"></i></div></div><div class="cap" style="top:258px">Lecture A</div>
+      <div class="player b"></div><div class="cap" style="top:508px">Lecture B</div>
+      <div class="dockpos">
+        <section class="new panel" data-part="P2 Proposed dock">
+          <header class="head" data-part="P3 Header"><span class="logo"></span><span class="title">RedDot</span><span class="count">1 recording</span><button class="icon">&#8250;</button><button class="icon">&#10005;</button></header>
+          <div class="scroll">
+            <div class="sec" data-part="P4 List header"><span class="sec-t">Playbacks on this page · 3</span><button class="link">record all playing (2)</button></div>
+            <div class="cards">
+              <!-- open card -->
+              <div class="card open rec" data-part="P5 Open card">
+                <div class="card-head" data-part="P6 Card header">
+                  <span class="thumbwrap"><span class="thumb img"></span><span class="dur">20:00</span></span>
+                  <span class="card-text"><span class="name ell">Lecture A</span>
+                    <span class="meta2"><span class="pill rec ns-rec ns-stuck ns-done">REC</span><span class="pill pause ns-skip hide">COMPLETE</span><span class="pill ready ns-idle ns-multi hide">READY</span><span class="pill fast ns-idle ns-multi hide">DIRECT</span><span class="sub ell ns-rec ns-stuck ns-done ns-skip">1280x720 · 41% recorded</span><span class="sub ell ns-idle ns-multi hide">1280x720</span></span></span>
+                  <span class="chev">▶</span>
+                </div>
+                <div class="mini ns-rec ns-stuck ns-done ns-skip"><i style="left:0;width:41%"></i></div>
+                <div class="body">
+                  <div class="status ns-rec ns-stuck ns-done"><span class="dot rec"></span><span>REC, following the timeline</span></div>
+                  <div class="status ns-skip hide"><span class="dot" style="background:var(--c-covered)"></span><span>Complete: every second recorded</span></div>
+                  <div class="status ns-idle ns-multi hide"><span class="dot"></span><span>Ready</span></div>
+                  <div class="cov ns-rec ns-stuck ns-done ns-skip" data-part="P7 Coverage"><div class="cbar"><i class="covw" style="left:0;width:41%"></i></div><div class="scale"><span>0:00</span><span>20:00</span></div>
+                    <div class="sub ns-rec ns-stuck ns-done">8:12 of 20:00 recorded · 1 gap</div><div class="sub ns-skip hide">20:00 of 20:00 recorded · complete</div>
+                    <ul class="gaps ns-rec ns-stuck ns-done"><li><span class="when">gap 8:12 - 20:00</span><button class="btn small">go fill</button></li></ul></div>
+                  <div class="grid" data-part="P8 Settings">
+                    <span class="label">Speed</span><div class="seg" style="justify-self:start"><button class="on">1x</button><button>1.5x</button><button>2x</button></div>
+                    <span class="label">Output</span><div style="display:flex;flex-direction:column;gap:3px"><select class="select" disabled><option>Auto (1080p+)</option></select><span class="sub">1920x1080 · H.264 · MP4</span></div>
+                  </div>
+                  <div class="actions ns-rec ns-stuck ns-done ns-skip" data-part="P9 Actions"><button class="btn primary">Save now</button><button class="btn">Stop</button></div>
+                  <div class="actions ns-idle ns-multi hide" data-part="P9b Record"><button class="btn rec">Record</button></div>
+
+                  <div class="note ns-skip hide" data-part="P10 Auto-save note">Not saved automatically: <b style="color:var(--c-text)">the direct copy below is already saving this video.</b> Save now if you want the recording too.</div>
+
+                  <div class="dc ns-idle ns-rec ns-stuck ns-done ns-skip" data-part="P11 Direct copy">
+                    <div class="dc-head"><span class="pill fast">DIRECT</span><span class="t ell">HLS 1080p · 20:00</span><button class="btn small ns-idle ns-done">Download instantly</button><span class="sub ns-rec ns-stuck ns-skip">copying, see below</span></div>
+                    <div class="sub">Copies the stream the page already loads, without playing it. Faster than recording, and the quality is the source's. cdn.example.com</div>
+                  </div>
+
+                  <div class="dc ns-multi hide" data-part="P11b Several copies">
+                    <div class="dc-head"><span class="pill fast">DIRECT</span><span class="t">3 copies found for this video</span></div>
+                    <div class="srcs">
+                      <div class="src best"><span class="src-t"><b>HLS 1080p</b> · 20:00<span class="sub"> · cdn.example.com</span></span><span class="tag">best</span><button class="btn small">Download</button></div>
+                      <div class="src"><span class="src-t"><b>HLS 720p</b> · 20:00<span class="sub"> · cdn.example.com</span></span><span class="pct">34%</span><span class="sub">copying</span></div>
+                      <div class="src"><span class="src-t"><b>Video file</b> · 20:00<span class="sub"> · media.example.com</span></span><button class="btn small">Download</button></div>
+                    </div>
+                    <div class="sub">Best first. Each can be copied on its own; one already copying shows its progress instead of restarting.</div>
+                  </div>
+
+                  <div class="jobs ns-rec ns-stuck ns-done ns-skip ns-multi" data-part="P12 Saves">
+                    <div class="job ns-multi hide">
+                      <div class="job-top"><span class="what"><b>Direct copy</b> · HLS 720p · downloading</span><span class="pct">34%</span><button class="btn small">Cancel</button></div>
+                      <div class="jbar"><i style="width:34%"></i></div>
+                    </div>
+                    <!-- running -->
+                    <div class="job ns-rec">
+                      <div class="job-top"><span class="what"><b>Direct copy</b> · downloading</span><span class="pct">34%</span><button class="btn small">Cancel</button></div>
+                      <div class="jbar"><i style="width:34%"></i></div>
+                    </div>
+                    <div class="job ns-rec">
+                      <div class="job-top"><span class="what"><b>Recording</b> · building the MP4</span><span class="pct">62%</span><button class="btn small">Cancel</button></div>
+                      <div class="jbar"><i style="width:62%"></i></div>
+                    </div>
+                    <!-- stuck -->
+                    <div class="job stuck ns-stuck hide">
+                      <div class="job-top"><span class="what"><b>Direct copy</b> · not moving for 20 s</span><span class="pct">0%</span></div>
+                      <div class="jbar"><i style="width:2%"></i></div>
+                      <div class="warn">This direct copy may be faulty: the site may be refusing it. Cancel it and record the video instead.</div>
+                      <div class="actions"><button class="btn small" style="flex:1">Cancel</button><button class="btn small ghost" style="flex:1">Keep waiting</button></div>
+                    </div>
+                    <div class="job ns-stuck hide">
+                      <div class="job-top"><span class="what"><b>Recording</b> · writing the file</span><span class="pct">…</span><button class="btn small">Cancel</button></div>
+                      <div class="jbar busy"><i></i></div>
+                    </div>
+                    <!-- done / cancelled -->
+                    <div class="job done ns-done hide">
+                      <div class="job-top"><span class="what ok"><b class="ok">✓ Saved</b> · Lecture A.mp4 · 412 MB</span><button class="link">show</button></div>
+                    </div>
+                    <div class="job cancel ns-done hide">
+                      <div class="job-top"><span class="what"><b>Recording</b> · cancelled in the browser</span><button class="link">save again</button></div>
+                      <div class="sub">Nothing was lost: the recording is still here.</div>
+                    </div>
+                    <!-- skip -->
+                    <div class="job ns-skip hide">
+                      <div class="job-top"><span class="what"><b>Direct copy</b> · downloading</span><span class="pct">71%</span><button class="btn small">Cancel</button></div>
+                      <div class="jbar"><i style="width:71%"></i></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <!-- folded cards -->
+              <div class="card" data-part="P13 Folded card">
+                <div class="card-head"><span class="thumbwrap"><span class="thumb img b"></span><span class="dur">25:00</span></span><span class="card-text"><span class="name ell">Lecture B</span><span class="meta2"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub ell">1280x720</span></span></span><span class="chev">▶</span></div>
+              </div>
+              <div class="card" data-part="P14 Loading card">
+                <div class="card-head"><span class="thumbwrap"><span class="thumb"></span></span><span class="card-text"><span class="name ell">Late clip</span><span class="meta2"><span class="pill">LOADING</span><span class="sub ell">turns ready by itself</span></span></span><span class="chev">▶</span></div>
+              </div>
+            </div>
+
+            <div class="block" data-part="P15 Other tabs">
+              <div class="sec"><span class="sec-t">Recording in other tabs</span></div>
+              <div class="rowcard"><span class="pill rec">REC</span><div class="meta" style="flex:1;min-width:0"><div class="ell">Lecture 3</div><div class="sub">22:10 of 1:10:00 · Course portal</div></div><button class="btn small">go</button></div>
+            </div>
+
+            <div class="block" data-part="P16 Unfinished">
+              <div class="sec"><span class="sec-t">Unfinished recordings</span></div>
+              <div class="rowcard"><span class="thumb img b" style="width:48px;height:27px"></span><div style="flex:1;min-width:0"><div class="ell">Lecture 2</div><div class="sub">12:40 of 20:00 · tab closed at 12:40</div><button class="link">continue where you left off</button></div><button class="btn small">Save</button><button class="btn small">Discard</button></div>
+            </div>
+          </div>
+          <footer class="foot"><span>v1.1.0</span><button class="link">reload extension</button></footer>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="caption" data-part="P17 Notes">
+  <h3>Round 2 (2026-12-14)</h3>
+  Added the two states you asked for: <b>Ready, direct copy found</b> (dormant: found, not started) and <b>Several copies found</b> (one row per source, best first, each with its own Download; one already copying shows its progress instead of a button).
+  <h3>Round 1 (2026-12-14)</h3>
+  The left frame is the v1.1 build as coded (from dock.css and dock.js), before your two new asks. The right frame is the proposal. What changes:
+  <ul>
+    <li><b>Direct copy moves into the card of the playback it copies</b> (P11). Matching: a plain file by its address, a stream by its frame and length. A folded card shows a blue DIRECT pill when it has one. A copy the dock cannot tie to one player goes on the main player's card.</li>
+    <li><b>Every save is a row with a progress bar and Cancel</b> (P12): recording saves and direct copies, several at once. "Writing the file" gets a moving bar, so it never looks dead.</li>
+    <li><b>Download instantly again does not restart</b> a copy that is already running; the button hides while it runs.</li>
+    <li><b>Stuck warning</b>: a save that does not move for 20 s turns amber with "Cancel / Keep waiting" (state "Direct copy stuck").</li>
+    <li><b>Cancelled is not an error</b>: a save you cancel in the browser reads "cancelled", with "save again"; the recording stays (state "Saved, one cancelled").</li>
+    <li><b>No double save</b>: when a recording completes while a direct copy of the same video is running or done, it does not auto-save; it says so (P10, state "Auto-save skipped").</li>
+    <li><b>Looks</b>: status pills (REC blinking, PAUSED, READY, LOADING, DIRECT), bigger thumbnails with the length on them, a thin coverage line under every card header, a red edge on recording cards, uppercase section labels, one header bar with a count. Every colour is an existing token.</li>
+  </ul>
+</div>
+
+<script>
+  const setState = (s) => {
+    document.querySelectorAll('[data-state]').forEach((b) => b.classList.toggle('on', b.dataset.state === s));
+    for (const k of ['idle', 'multi', 'rec', 'stuck', 'done', 'skip']) {
+      document.querySelectorAll(`.ns-${k}, .cs-${k}`).forEach((n) => n.classList.add('hide'));
+    }
+    document.querySelectorAll(`.ns-${s}, .cs-${s}`).forEach((n) => n.classList.remove('hide'));
+    document.querySelectorAll('.covw').forEach((n) => (n.style.width = s === 'skip' ? '100%' : '41%'));
+    document.querySelector('.new .card.open').classList.toggle('rec', ['rec', 'stuck', 'done'].includes(s));
+    document.querySelector('.new .count').classList.toggle('hide', ['idle', 'multi'].includes(s));
+    localStorage.setItem('reddot-mock-state', s);
+  };
+  const setShow = (s) => {
+    document.querySelectorAll('[data-show]').forEach((b) => b.classList.toggle('on', b.dataset.show === s));
+    document.getElementById('fCur').classList.toggle('hide', s === 'new');
+    document.getElementById('fNew').classList.toggle('hide', s === 'cur');
+    localStorage.setItem('reddot-mock-show', s);
+  };
+  document.querySelectorAll('[data-state]').forEach((b) => (b.onclick = () => setState(b.dataset.state)));
+  document.querySelectorAll('[data-show]').forEach((b) => (b.onclick = () => setShow(b.dataset.show)));
+  setState(localStorage.getItem('reddot-mock-state') || 'rec');
+  setShow(localStorage.getItem('reddot-mock-show') || 'both');
+</script>
+</body>
+</html>

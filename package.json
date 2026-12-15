@@ -1,0 +1,17 @@
+{
+  "name": "reddot",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension that records the playing video onto its own timeline.",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.mjs",
+    "check": "node scripts/check-standard.mjs --selftest && node scripts/check-standard.mjs",
+    "e2e": "node tests/e2e/run.mjs",
+    "e2e:bg": "node tests/e2e/background.mjs",
+    "spec": "node scripts/mock-spec.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}

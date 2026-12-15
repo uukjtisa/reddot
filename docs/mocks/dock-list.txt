@@ -1,0 +1,41 @@
+RedDot dock v1.1 mock: one card per playback (2026-12-14, awaiting approval)
+Drawn FROM docs/mocks/dock.txt. Everything there stays; NEW parts are marked <NEW>.
+Removed: the "Video [... ▾]" dropdown row (the list replaces it).
+
+OPEN (right edge)
+┌──────────────────────────────────────┐
+│ RedDot               ›  ✕ │
+├──────────────────────────────────────┤
+│ Playbacks on this page (3)     <NEW> │  live: rescanned every second
+│ ┌──────────────────────────────────┐ │
+│ │▾ ● Main player · 1920x1080 · 57:32│ │  <NEW> card header; click to fold
+│ │  ● REC, following the timeline    │ │  ┐
+│ │  ██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  │ │  │
+│ │  0:00                       57:32 │ │  │
+│ │  3:38 of 57:32 recorded · 2 gaps  │ │  │ the CURRENT panel, unchanged,
+│ │  gap 0:00 - 0:25        [go fill] │ │  │ now one per playback
+│ │  gap 4:03 - 57:32       [go fill] │ │  │
+│ │  Speed  [1x] 1.5x  2x             │ │  │
+│ │  Output [Auto (1080p+) ▾]         │ │  │
+│ │         1920x1080 · H.264 · MP4   │ │  │
+│ │  [ Save now ]  [ Stop ]           │ │  ┘
+│ └──────────────────────────────────┘ │
+│ ▸ ● Embedded · 1280x720 · 12:04  41% │  <NEW> folded card: one line
+│ ▸ ○ Embedded · loading…              │  <NEW> turns Ready by itself
+│ ▸ ○ Sidebar clip · 640x360 · 0:45    │
+│                                      │
+│ Recording in other tabs        <NEW> │  option
+│  ● Lecture 3 · 22:10 of 1:10:00 [go] │
+├──────────────────────────────────────┤
+│ Direct copy available: HLS 1080p     │  unchanged
+│ [ Download instantly ]               │
+├──────────────────────────────────────┤
+│ Unfinished                           │  unchanged
+│  Title · 12:40 of 20:00 [Save][x]    │
+├──────────────────────────────────────┤
+│ v1.1.0              reload extension │
+└──────────────────────────────────────┘
+
+RETRACTED tab: unchanged; shows REC and the count when more than one records ("REC 2").
+Background tabs: a tab with a recording keeps recording after you switch away
+(Chrome marks it with its "tab is being captured" icon).

@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MSE stall clip</title>
+<style>body{margin:0;background:#111}video{display:block;width:960px;margin:40px}</style>
+<video id="v" controls playsinline></video>
+<script>
+  // Plays a fragmented MP4 through Media Source and starves it on purpose:
+  // the first 40% is appended at once, the rest only after a 3 s pause, so
+  // the element really stalls (waiting) mid-playback.
+  const v = document.getElementById('v');
+  const ms = new MediaSource();
+  v.src = URL.createObjectURL(ms);
+  ms.addEventListener('sourceopen', async () => {
+    const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
+    const buf = new Uint8Array(await (await fetch('/media/frag24.mp4')).arrayBuffer());
+    const append = (bytes) => new Promise((r) => { sb.addEventListener('updateend', r, { once: true }); sb.appendBuffer(bytes); });
+    const cut = Math.floor(buf.length * 0.4);
+    await append(buf.subarray(0, cut));
+    window.releaseRest = async () => { await append(buf.subarray(cut)); ms.endOfStream(); };
+    window.mseReady = true;
+  });
+</script>

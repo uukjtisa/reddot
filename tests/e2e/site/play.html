@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Test clip</title>
+<style>body{margin:0;background:#111}video{display:block;width:960px;margin:40px}</style>
+<video id="v" controls playsinline></video>
+<script>
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById('v');
+  const src = q.get('src') || 'sync30.mp4';
+  v.src = src.includes('://') ? src : '/media/' + src; // a full address: another site's video
+  if (q.has('autoplay')) v.autoplay = true;
+</script>

@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RedDot: name box mock (round A)</title>
+<style>
+:root{--c-surface:#15171c;--c-surfaceRaised:#1d2027;--c-line:#2b303a;--c-text:#e9ebef;--c-textDim:#9aa3b1;--c-rec:#e5484d;--c-covered:#3fb37f;--c-stall:#f5a524;--c-missing:#353b46;--c-button:#272b34;--c-buttonHover:#323845;--c-primary:#e9ebef;--c-onPrimary:#15171c;--c-focus:#7aa2ff;--c-danger:#ff6b6b;--c-black:#000000;--c-white:#ffffff;--c-lineStrong:#3a4150;--c-recSoft:rgba(229, 72, 77, 0.16);--c-recText:#ff8a8d;--c-stallSoft:rgba(245, 165, 36, 0.15);--c-coveredSoft:rgba(63, 179, 127, 0.14);--c-focusSoft:rgba(122, 162, 255, 0.14);--c-focusWash:rgba(122, 162, 255, 0.04);--c-stallLine:rgba(245, 165, 36, 0.5);--c-scrim:rgba(0, 0, 0, 0.75);--r-s:6px;--r-m:10px;--r-l:14px;--r-pill:999px;--s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--f-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;--f-mono:ui-monospace, "Cascadia Mono", Consolas, monospace;--f-xs:10px;--f-s:11px;--f-m:12.5px;--f-l:14px;--f-regular:400;--f-medium:550;--f-bold:650;--shadow:0 10px 30px rgba(0, 0, 0, 0.45);--shadow-card:0 6px 18px rgba(0, 0, 0, 0.35);--glow-rec:0 0 0 3px rgba(229, 72, 77, 0.18);--m-fast:150ms;--m-blink:1.2s;--m-slide:1.1s;--dock-width:340px;--thumb-w:64px;--thumb-h:36px}
+/* Dock styles. Every colour, size and font comes from kit/tokens.js through
+   CSS variables (applyTokens); this file holds none of its own.
+   The look follows the approved mock (docs/mocks/dock-list.txt, round 2). */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body {
+  font-family: var(--f-family);
+  font-size: var(--f-m);
+  color: var(--c-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+
+.root { display: flex; justify-content: flex-end; padding: 0 0 var(--s-2) var(--s-2); }
+
+/* ------------------------------------------------------------ frame */
+
+.panel {
+  width: var(--dock-width);
+  max-height: calc(100vh - var(--s-2));
+  flex-shrink: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  border-right: 0;
+  border-radius: var(--r-l) 0 0 var(--r-l);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.head {
+  display: flex; align-items: center; gap: var(--s-2);
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--c-line);
+}
+.logo { width: 10px; height: 10px; flex: none; border-radius: var(--r-pill); background: var(--c-rec); box-shadow: var(--glow-rec); }
+.title { flex: 1; font-size: var(--f-l); font-weight: var(--f-bold); white-space: nowrap; }
+.count { font-size: var(--f-s); color: var(--c-textDim); background: var(--c-button); border-radius: var(--r-pill); padding: 2px var(--s-2); white-space: nowrap; }
+.icon {
+  width: 26px; height: 26px; flex: none; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--c-textDim); cursor: pointer; font-size: var(--f-l);
+}
+.icon:hover { background: var(--c-button); color: var(--c-text); }
+
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-3); }
+
+.foot {
+  display: flex; justify-content: space-between; align-items: center;
+  color: var(--c-textDim); font-size: var(--f-s);
+  border-top: 1px solid var(--c-line); padding: var(--s-2) var(--s-4);
+}
+
+/* ------------------------------------------------------------ shared bits */
+
+.sec { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); padding: 0 var(--s-1); }
+.sec-t { font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-textDim); }
+.sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; }
+.error { color: var(--c-danger); font-size: var(--f-s); line-height: 1.45; }
+.note {
+  font-size: var(--f-s); line-height: 1.45; color: var(--c-textDim);
+  background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: var(--s-2) var(--s-3);
+}
+.note b { color: var(--c-text); font-weight: var(--f-medium); }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.dot { width: 9px; height: 9px; border-radius: var(--r-pill); background: var(--c-missing); flex: none; display: inline-block; }
+.dot.rec { background: var(--c-rec); }
+.dot.pause { background: var(--c-stall); }
+.dot.done { background: var(--c-covered); }
+.dot.hollow { background: transparent; border: 1px solid var(--c-textDim); }
+
+.pill {
+  display: inline-flex; align-items: center; gap: var(--s-1); flex: none;
+  font-size: var(--f-xs); font-weight: var(--f-bold); letter-spacing: 0.05em;
+  border-radius: var(--r-pill); padding: 1px 7px; background: var(--c-button); color: var(--c-textDim);
+}
+.pill.rec { background: var(--c-recSoft); color: var(--c-recText); }
+.pill.rec::before { content: ''; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--c-rec); }
+.pill.pause { background: var(--c-stallSoft); color: var(--c-stall); }
+.pill.ready, .pill.done { background: var(--c-coveredSoft); color: var(--c-covered); }
+.pill.fast { background: var(--c-focusSoft); color: var(--c-focus); }
+
+.link { border: 0; background: none; padding: 0; color: var(--c-textDim); cursor: pointer; text-decoration: underline; font-size: var(--f-s); }
+.link:hover { color: var(--c-text); }
+
+.btn {
+  flex: 1; height: 34px; border: 1px solid var(--c-line); border-radius: var(--r-s);
+  background: var(--c-button); cursor: pointer; font-weight: var(--f-medium);
+}
+.btn:hover { background: var(--c-buttonHover); }
+.btn.primary { background: var(--c-primary); color: var(--c-onPrimary); border-color: var(--c-primary); }
+.btn.rec { background: var(--c-rec); color: var(--c-white); border-color: var(--c-rec); display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
+.btn.rec::before { content: ''; width: 9px; height: 9px; border-radius: var(--r-pill); background: var(--c-white); }
+.btn.ghost { background: transparent; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.small { flex: none; height: 24px; padding: 0 var(--s-2); font-size: var(--f-s); }
+
+/* ------------------------------------------------------------ cards */
+
+.playbacks { display: flex; flex-direction: column; gap: var(--s-2); }
+.cards { display: flex; flex-direction: column; gap: var(--s-2); }
+.card {
+  border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised);
+  overflow: hidden; transition: border-color var(--m-fast);
+}
+.card:hover { border-color: var(--c-buttonHover); }
+.card.open { border-color: var(--c-lineStrong); box-shadow: var(--shadow-card); }
+.card.rec { border-left: 3px solid var(--c-rec); }
+.card-head {
+  width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3);
+  border: 0; background: transparent; cursor: pointer; text-align: left;
+}
+.thumbwrap { position: relative; flex: none; display: block; }
+.thumb { width: var(--thumb-w); height: var(--thumb-h); display: block; border-radius: var(--r-s); background: var(--c-missing); object-fit: cover; }
+.dur {
+  position: absolute; right: 3px; bottom: 3px; padding: 0 3px; border-radius: 3px;
+  font-size: var(--f-xs); font-family: var(--f-mono); background: var(--c-scrim); color: var(--c-white);
+}
+.card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.card-name { font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-meta .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chev { flex: none; color: var(--c-textDim); font-size: var(--f-s); transition: transform var(--m-fast); }
+.card.open .chev { transform: rotate(90deg); }
+.mini { position: relative; height: 3px; background: var(--c-missing); overflow: hidden; }
+.mini i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+
+.card-body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-top: 1px solid var(--c-line); }
+.status { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--f-medium); }
+.status-text { flex: 1; }
+
+.coverage { display: flex; flex-direction: column; gap: 6px; }
+.bar { position: relative; height: 8px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.bar .seg-covered { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+.bar .seg-stall { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--c-stall); }
+.scale { display: flex; justify-content: space-between; color: var(--c-textDim); font-size: var(--f-s); font-family: var(--f-mono); }
+.gaps { list-style: none; margin: var(--s-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.gaps li { display: flex; align-items: center; gap: var(--s-2); font-size: var(--f-s); }
+.gaps .when { flex: 1; font-family: var(--f-mono); color: var(--c-textDim); }
+
+.grid { display: grid; grid-template-columns: 52px 1fr; gap: var(--s-2); align-items: center; }
+.label { color: var(--c-textDim); }
+.stack { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.select {
+  width: 100%; min-width: 0; height: 28px; padding: 0 var(--s-2);
+  background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s);
+}
+.select:disabled { opacity: 0.6; }
+.seg { justify-self: start; display: flex; background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: 2px; gap: 2px; }
+.seg button { border: 0; background: transparent; border-radius: 4px; padding: 3px var(--s-3); cursor: pointer; color: var(--c-textDim); }
+.seg button.on { background: var(--c-buttonHover); color: var(--c-text); }
+.seg button:disabled { opacity: 0.5; cursor: default; }
+
+.actions { display: flex; gap: var(--s-2); }
+
+/* Direct copy, inside the card of the video it copies */
+.dc {
+  display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) var(--s-3);
+  border: 1px dashed var(--c-lineStrong); border-radius: var(--r-s); background: var(--c-focusWash);
+}
+.dc-head { display: flex; align-items: center; gap: var(--s-2); }
+.dc-title { flex: 1; min-width: 0; font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srcs { display: flex; flex-direction: column; gap: 2px; }
+.src { display: flex; align-items: center; gap: var(--s-2); padding: 5px var(--s-2); border-radius: var(--r-s); }
+.src:hover { background: var(--c-button); }
+.src-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-t b { font-weight: var(--f-medium); }
+.tag { font-size: var(--f-xs); color: var(--c-covered); }
+.pct { font-family: var(--f-mono); font-size: var(--f-s); color: var(--c-textDim); }
+
+/* Saves: one row each, inside the card they belong to */
+.jobs { display: flex; flex-direction: column; gap: var(--s-2); }
+.jobs:empty { display: none; }
+.job { display: flex; flex-direction: column; gap: 5px; padding: var(--s-2) var(--s-3); border-radius: var(--r-s); background: var(--c-surface); border: 1px solid var(--c-line); }
+.job-top { display: flex; align-items: center; gap: var(--s-2); }
+.job-what { flex: 1; min-width: 0; font-size: var(--f-s); color: var(--c-textDim); }
+.job-what b { font-weight: var(--f-medium); color: var(--c-text); }
+.jbar { position: relative; height: 4px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.jbar i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--c-focus); border-radius: var(--r-pill); }
+.job.stuck { border-color: var(--c-stallLine); }
+.job.stuck .jbar i { background: var(--c-stall); }
+.job.done .job-what, .job.done .job-what b { color: var(--c-covered); }
+.job.failed .job-what { color: var(--c-danger); }
+.warn { font-size: var(--f-s); color: var(--c-stall); line-height: 1.45; }
+
+/* ------------------------------------------------------------ lists */
+
+.block { display: flex; flex-direction: column; gap: var(--s-2); }
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.list li {
+  display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2);
+  border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-surfaceRaised);
+}
+.list .meta { flex: 1; min-width: 0; }
+.list .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list .thumb { width: 48px; height: 27px; }
+.list li:has(.cmenu:not([hidden])) { flex-wrap: wrap; }
+
+/* "continue where you left off": every way back to the video, one per row */
+.cmenu {
+  flex-basis: 100%; display: flex; flex-direction: column; gap: 2px; padding: var(--s-1);
+  border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-surface);
+}
+.cmenu-t { padding: 2px var(--s-2); }
+.cmenu-l { display: flex; flex-direction: column; gap: 2px; }
+.mi {
+  display: grid; grid-template-columns: 128px 1fr; gap: var(--s-2); align-items: baseline;
+  border: 0; background: transparent; border-radius: 4px; padding: 5px var(--s-2);
+  text-align: left; cursor: pointer; min-width: 0;
+}
+.mi:hover { background: var(--c-button); }
+.mi b { font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ------------------------------------------------------------ retracted tab */
+
+.tab {
+  margin-top: 0; width: 60px; height: 92px; border: 1px solid var(--c-line); border-right: 0;
+  border-radius: var(--r-m) 0 0 var(--r-m); background: var(--c-surface); box-shadow: var(--shadow);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-1); cursor: pointer;
+}
+.tab-state { font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: 0.04em; }
+.tab-pct { font-size: var(--f-s); color: var(--c-textDim); font-family: var(--f-mono); }
+.tab-open { color: var(--c-textDim); font-size: var(--f-l); line-height: 1; }
+
+/* ------------------------------------------------------------ motion */
+
+@media (prefers-reduced-motion: no-preference) {
+  .pill.rec::before { animation: blink var(--m-blink) ease-in-out infinite; }
+  .jbar.busy i { width: 30% !important; animation: slide var(--m-slide) ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jbar.busy i { width: 100% !important; opacity: 0.4; }
+}
+@keyframes blink { 50% { opacity: 0.35; } }
+@keyframes slide { from { left: -30%; } to { left: 100%; } }
+
+/* ------------------------------------------------ mock page only */
+html, body { background: #0b0c0f; }
+body { min-height: 100vh; }
+.mbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: #101216; border-bottom: 1px solid var(--c-line); }
+.mbar b { margin-right: 4px; }
+.mbar button { font: inherit; color: var(--c-text); background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: 4px 10px; cursor: pointer; }
+.mbar button.on { background: var(--c-primary); color: var(--c-onPrimary); }
+.mbar .sep { width: 1px; height: 20px; background: var(--c-line); margin: 0 4px; }
+.stage { display: flex; gap: 40px; padding: 24px; align-items: flex-start; flex-wrap: wrap; }
+.frame { display: flex; flex-direction: column; gap: 8px; }
+.frame > h2 { margin: 0; font-size: 13px; color: var(--c-textDim); font-weight: 600; }
+.frame > p { margin: 0; max-width: 340px; color: var(--c-textDim); font-size: 11.5px; }
+.root { padding: 0; justify-content: flex-start; }
+.caption { margin: 0 24px 32px; max-width: 760px; color: var(--c-textDim); line-height: 1.55; }
+.caption h3 { color: var(--c-text); font-size: 13px; margin: 18px 0 6px; }
+.caption li { margin: 3px 0; }
+/* New parts: amber outline so they can't be confused with the direct-copy box's own dashed border */
+body.marks .new { outline: 1.5px dashed var(--c-stall); outline-offset: 3px; border-radius: 4px; }
+/* The proposed name box (new component: text field) */
+.namerow { display: contents; }
+.namerow[data-where="top"] { display: grid; grid-template-columns: 52px 1fr; gap: var(--s-2); align-items: center; }
+body.pos-grid .namerow[data-where="top"], body.pos-top .namerow.ingrid { display: none; }
+body.pos-grid .namerow.ingrid { display: contents; }
+body.pos-grid.marks .namerow.ingrid .field { outline: 1.5px dashed var(--c-stall); outline-offset: 3px; }
+body.pos-grid.marks .namerow.ingrid { outline: none; }
+.field { position: relative; display: flex; align-items: center; }
+.nm {
+  width: 100%; min-width: 0; height: 28px; padding: 0 28px 0 var(--s-2); font: inherit; color: var(--c-text);
+  background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); outline: none;
+  transition: border-color var(--m-fast), box-shadow var(--m-fast);
+}
+.nm:hover { border-color: var(--c-buttonHover); }
+.nm:focus { border-color: var(--c-focus); box-shadow: 0 0 0 3px var(--c-focusSoft); }
+.undo { position: absolute; right: 3px; width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--c-textDim); cursor: pointer; font-size: 13px; }
+.undo:hover { background: var(--c-buttonHover); color: var(--c-text); }
+.detected { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saveas { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saveas b { color: var(--c-text); font-weight: var(--f-medium); }
+.card-name.flash { animation: nameflash .6s ease-out; }
+@keyframes nameflash { from { color: var(--c-focus); } to { color: inherit; } }
+@media (prefers-reduced-motion: reduce) { .card-name.flash { animation: none; } }
+</style>
+</head>
+<body class="marks pos-grid">
+<div class="mbar" data-part="P0 Mock controls">
+  <b>Mock</b>
+  <button id="better" type="button" title="What the page reveals over time: a generic label, then the post's caption">Page finds a better name</button>
+  <button id="reset" type="button">Reset demo</button>
+  <span class="sep"></span>
+  <b>Name row</b>
+  <button data-pos="grid" class="on" type="button">In the settings grid</button>
+  <button data-pos="top" type="button">Top of the card</button>
+  <span class="sep"></span>
+  <button id="marks" class="on" type="button">Outline new parts</button>
+</div>
+<div class="stage">
+  <div class="frame"><h2>Built now (v1.1)</h2><p>Drawn from the shipped dock's own CSS. Three videos on one page: the names come out as player chrome and a repeated page title.</p>
+<div class="root">
+<section class="panel">
+  <header class="head" data-part="P1 Header"><span class="logo"></span><span class="title">RedDot</span><button class="icon" type="button">&#8250;</button><button class="icon" type="button">&#10005;</button></header>
+  <div class="scroll">
+    <section class="playbacks">
+      <div class="sec"><span class="sec-t">Playbacks on this page · 3</span><button class="link" type="button">record all playing (3)</button></div>
+      <div class="cards">
+        
+<div class="card open" data-part="P2 Open card" data-card="a0">
+  <button class="card-head" type="button"><span class="thumbwrap"><span class="thumb" style="background:linear-gradient(135deg,#c2410c,#facc15)"></span><span class="dur">0:14</span></span><span class="card-text"><span class="card-name" data-name="a0">Playback settings</span><span class="card-meta"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub">576x1024</span></span></span><span class="chev">&#9654;</span></button>
+  <div class="mini"></div>
+  <div class="card-body">
+    
+    <div class="status"><span class="dot"></span><span class="status-text">Ready</span></div>
+    <div class="grid">
+      
+      <span class="label">Speed</span>
+      <div class="seg"><button class="on" type="button">1x</button><button type="button">1.5x</button><button type="button">2x</button></div>
+      <label class="label">Output</label>
+      <div class="stack">
+        <select class="select"><option selected>Auto (1080p+)</option><option>2160p</option><option>1440p</option><option>1080p</option><option>720p</option><option>480p</option><option>Same as source</option></select>
+        <span class="sub">MP4</span>
+      </div>
+    </div>
+    <div class="actions"><button class="btn rec" type="button">Record</button></div>
+    <div class="dc">
+      <div class="dc-head"><span class="pill fast">DIRECT</span><span class="dc-title">Video file · 0:14</span><button class="btn small" type="button">Download instantly</button></div>
+      <div class="sub">Copies the stream the page already loads, without playing it. Faster than recording, and the quality is the source's. v16-webapp.tiktok.com</div>
+      
+    </div>
+  </div>
+</div>
+        
+<div class="card" data-part="P3 Folded card" data-card="b0">
+  <button class="card-head" type="button"><span class="thumbwrap"><span class="thumb" style="background:linear-gradient(135deg,#1e3a8a,#22d3ee)"></span><span class="dur">0:21</span></span><span class="card-text"><span class="card-name" data-name="b0">Home feed</span><span class="card-meta"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub">720x1280</span></span></span><span class="chev">&#9654;</span></button>
+  <div class="mini"></div>
+</div>
+        
+<div class="card" data-part="P4 Folded card" data-card="c0">
+  <button class="card-head" type="button"><span class="thumbwrap"><span class="thumb" style="background:linear-gradient(135deg,#14532d,#86efac)"></span><span class="dur">0:47</span></span><span class="card-text"><span class="card-name" data-name="c0">Home feed</span><span class="card-meta"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub">1080x1920</span></span></span><span class="chev">&#9654;</span></button>
+  <div class="mini"></div>
+</div>
+      </div>
+    </section>
+  </div>
+  <footer class="foot"><span>v1.1.0</span><button class="link" type="button">reload extension</button></footer>
+</section>
+</div></div>
+  <div class="frame"><h2>Round A: name box</h2><p>Only the amber-outlined parts are new. Type in the box: the header and the file name follow. Reload the page: your name stays (kept per video).</p>
+<div class="root">
+<section class="panel">
+  <header class="head" data-part="P5 Header"><span class="logo"></span><span class="title">RedDot</span><button class="icon" type="button">&#8250;</button><button class="icon" type="button">&#10005;</button></header>
+  <div class="scroll">
+    <section class="playbacks">
+      <div class="sec"><span class="sec-t">Playbacks on this page · 3</span><button class="link" type="button">record all playing (3)</button></div>
+      <div class="cards">
+        
+<div class="card open" data-part="P6 Open card" data-card="a">
+  <button class="card-head" type="button"><span class="thumbwrap"><span class="thumb" style="background:linear-gradient(135deg,#c2410c,#facc15)"></span><span class="dur">0:14</span></span><span class="card-text"><span class="card-name" data-name="a"></span><span class="card-meta"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub">576x1024</span></span></span><span class="chev">&#9654;</span></button>
+  <div class="mini"></div>
+  <div class="card-body">
+    
+  <div class="namerow new" data-part="P9 Name box" data-where="top">
+    <label class="label" for="nm-top">Name</label>
+    <div class="stack">
+      <div class="field"><input id="nm-top" class="nm" spellcheck="false" autocomplete="off"><button class="undo" type="button" title="Use the detected name again" hidden>&#8634;</button></div>
+      <span class="sub detected" hidden></span>
+    </div>
+  </div>
+    <div class="status"><span class="dot"></span><span class="status-text">Ready</span></div>
+    <div class="grid">
+      
+  <div class="namerow new ingrid" data-part="P9 Name box" data-where="grid">
+    <label class="label" for="nm-grid">Name</label>
+    <div class="stack">
+      <div class="field"><input id="nm-grid" class="nm" spellcheck="false" autocomplete="off"><button class="undo" type="button" title="Use the detected name again" hidden>&#8634;</button></div>
+      <span class="sub detected" hidden></span>
+    </div>
+  </div>
+      <span class="label">Speed</span>
+      <div class="seg"><button class="on" type="button">1x</button><button type="button">1.5x</button><button type="button">2x</button></div>
+      <label class="label">Output</label>
+      <div class="stack">
+        <select class="select new" data-part="P10 Output default"><option selected>Same as source (576x1024)</option><option>Auto (1080p+)</option><option>2160p</option><option>1440p</option><option>1080p</option><option>720p</option><option>480p</option></select>
+        <span class="sub">MP4</span>
+      </div>
+    </div>
+    <div class="actions"><button class="btn rec" type="button">Record</button></div>
+    <div class="dc">
+      <div class="dc-head"><span class="pill fast">DIRECT</span><span class="dc-title">Video file · 0:14</span><button class="btn small" type="button">Download instantly</button></div>
+      <div class="sub">Copies the stream the page already loads, without playing it. Faster than recording, and the quality is the source's. v16-webapp.tiktok.com</div>
+      <div class="sub saveas new" data-part="P11 Saves as">Saves as <b class="fname"></b></div>
+    </div>
+  </div>
+</div>
+        
+<div class="card" data-part="P7 Folded card" data-card="b">
+  <button class="card-head" type="button"><span class="thumbwrap"><span class="thumb" style="background:linear-gradient(135deg,#1e3a8a,#22d3ee)"></span><span class="dur">0:21</span></span><span class="card-text"><span class="card-name" data-name="b">@bo.films · 0:21</span><span class="card-meta"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub">720x1280</span></span></span><span class="chev">&#9654;</span></button>
+  <div class="mini"></div>
+</div>
+        
+<div class="card" data-part="P8 Folded card" data-card="c">
+  <button class="card-head" type="button"><span class="thumbwrap"><span class="thumb" style="background:linear-gradient(135deg,#14532d,#86efac)"></span><span class="dur">0:47</span></span><span class="card-text"><span class="card-name" data-name="c">Home feed · 0:47</span><span class="card-meta"><span class="pill ready">READY</span><span class="pill fast">DIRECT</span><span class="sub">1080x1920</span></span></span><span class="chev">&#9654;</span></button>
+  <div class="mini"></div>
+</div>
+      </div>
+    </section>
+  </div>
+  <footer class="foot"><span>v1.1.0</span><button class="link" type="button">reload extension</button></footer>
+</section>
+</div></div>
+</div>
+<div class="caption" data-part="P12 Notes">
+  <h3>What's new (amber outline)</h3>
+  <ul>
+    <li><b>Name box</b>, one per video, in the open card. It's filled with the best name found and keeps following it until you type. Once you type, your name wins; &#8634; goes back to the detected one, and the dim line under the box shows what that is.</li>
+    <li>Your name names <b>both</b> the recording and the direct copy (the "Saves as" line). No separate save button for the name: type it, then press Record or Download instantly as usual.</li>
+    <li><b>Output</b> defaults to <b>Same as source</b>, with its size shown. Auto (1080p+) is still in the list.</li>
+    <li><b>Names never repeat on a page.</b> When two videos would share a name, the handle, post id or length is added (the folded cards). A label made of player words ("Playback settings") is never used; the direct copy's file name is tried when it reads like a title.</li>
+  </ul>
+  <h3>What stays exactly as built</h3>
+  <ul>
+    <li>Header, list title, record all, every card's thumbnail, length, pills, size, chevron and coverage line, status, Speed, Output's other sizes, MP4 note, Record, the direct-copy box and its text, saves, footer. Hidden-in-this-state rows (coverage, notes, errors, saves) are unchanged.</li>
+  </ul>
+  <h3>Round log</h3>
+  <ul><li>Round 2 (2026-12-14): approved. Name row goes <b>in the settings grid</b> (his pick); the top-of-card option stays in the toggle for reference only.</li><li>Round 1 (2026-12-14): first draft. Name row offered in two places (toggle above).</li></ul>
+</div>
+<script>
+const DETECTED = ['Video', '@ana_cooks · pasta in 30 seconds'];
+let step = 0;
+const KEY = 'reddot-mock-name-a';
+const field = () => document.querySelectorAll('.nm');
+function detected() { return DETECTED[Math.min(step, DETECTED.length - 1)]; }
+function current() { return localStorage.getItem(KEY) || detected(); }
+function paint(flash) {
+  const typed = localStorage.getItem(KEY);
+  const name = current();
+  for (const f of field()) {
+    if (document.activeElement !== f) f.value = name;
+    f.parentElement.querySelector('.undo').hidden = !typed;
+    const d = f.closest('.stack').querySelector('.detected');
+    d.hidden = !typed;
+    d.textContent = 'detected: ' + detected();
+  }
+  const head = document.querySelector('[data-name="a"]');
+  head.textContent = name;
+  if (flash) { head.classList.remove('flash'); void head.offsetWidth; head.classList.add('flash'); }
+  document.querySelector('.fname').textContent = (name.trim() || detected()) + '.mp4';
+}
+for (const f of field()) {
+  f.addEventListener('input', () => {
+    const v = f.value;
+    if (v.trim() && v !== detected()) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY);
+    for (const g of field()) if (g !== f) g.value = v;
+    paint();
+  });
+  f.parentElement.querySelector('.undo').addEventListener('click', () => { localStorage.removeItem(KEY); paint(true); });
+}
+document.getElementById('better').onclick = () => { step = Math.min(step + 1, DETECTED.length - 1); paint(!localStorage.getItem(KEY)); };
+document.getElementById('reset').onclick = () => { step = 0; localStorage.removeItem(KEY); paint(true); };
+for (const b of document.querySelectorAll('[data-pos]')) b.onclick = () => {
+  document.body.classList.remove('pos-grid', 'pos-top');
+  document.body.classList.add('pos-' + b.dataset.pos);
+  for (const x of document.querySelectorAll('[data-pos]')) x.classList.toggle('on', x === b);
+};
+document.getElementById('marks').onclick = (e) => { document.body.classList.toggle('marks'); e.target.classList.toggle('on'); };
+for (const h of document.querySelectorAll('.card-head')) h.onclick = () => h.parentElement.classList.contains('open') || null;
+paint();
+</script>
+</body>
+</html>
