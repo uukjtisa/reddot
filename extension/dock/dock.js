@@ -18,6 +18,7 @@ import { clock, sameVideo, streamKey, titleFromUrl, safeTitle, copyExt, partSuff
 import { classify, listed } from '../kit/shapes.js';
 import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
+import { coarse, coarsePoints } from '../kit/ranges.js';
 import { createWindow } from './window.js';
 
 const tabId = Number(new URL(location.href).searchParams.get('tab'));
@@ -947,9 +948,9 @@ function renderCoverage(c) {
   if (segs.dataset.sig !== sig) {
     segs.dataset.sig = sig;
     const parts = [];
-    for (const [s, e] of sum.covered) parts.push(el('div', { className: 'seg-covered', style: `left:${(s / scale) * 100}%;width:${((e - s) / scale) * 100}%` }));
-    for (const [s, e] of sum.rough || []) parts.push(el('div', { className: 'seg-rough', title: `rough ${clock(s)} - ${clock(e)}`, style: `left:${(s / scale) * 100}%;width:${Math.max(0.6, ((e - s) / scale) * 100)}%` }));
-    for (const t of sum.stalls) parts.push(el('div', { className: 'seg-stall', style: `left:${(t / scale) * 100}%` }));
+    for (const [s, e] of coarse(sum.covered, scale)) parts.push(el('div', { className: 'seg-covered', style: `left:${(s / scale) * 100}%;width:${((e - s) / scale) * 100}%` }));
+    for (const [s, e] of coarse(sum.rough, scale)) parts.push(el('div', { className: 'seg-rough', title: `rough ${clock(s)} - ${clock(e)}`, style: `left:${(s / scale) * 100}%;width:${Math.max(0.6, ((e - s) / scale) * 100)}%` }));
+    for (const t of coarsePoints(sum.stalls, scale)) parts.push(el('div', { className: 'seg-stall', style: `left:${(t / scale) * 100}%` }));
     segs.replaceChildren(...parts);
   }
   void bar;
@@ -1909,10 +1910,11 @@ function wire() {
     });
   }
   for (const b of document.querySelectorAll('.tnow')) {
-    b.onclick = () => {
+    b.onclick = async () => {
       const c = openCard();
       if (!c) return;
-      const now = c.st?.at ?? c.v?.time;
+      const live = await toFrame(c.frameId, { type: 'now', videoId: c.v?.id, sessionId: c.st?.sessionId });
+      const now = Number.isFinite(live?.t) ? live.t : (c.st?.at ?? c.v?.time);
       if (now == null) return;
       setTrim(c, b.dataset.h, now);
       saveTrims();

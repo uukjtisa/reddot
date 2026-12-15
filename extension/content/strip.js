@@ -5,6 +5,7 @@
 // reachable.
 
 import { tokens } from '../kit/tokens.js';
+import { coarse, coarsePoints } from '../kit/ranges.js';
 
 export class Strip {
   constructor(video) {
@@ -54,8 +55,8 @@ export class Strip {
       d.style.cssText = `position: absolute; top: 0; bottom: 0; left: ${left}%; width: max(${minPx}px, ${width}%); background: ${color};`;
       frag.append(d);
     };
-    for (const [s, e] of summary.covered) seg(s, e, tokens.color.covered);
-    for (const t of summary.stalls) seg(t, t, tokens.color.stall, 2);
+    for (const [s, e] of coarse(summary.covered, scale)) seg(s, e, tokens.color.covered);
+    for (const t of coarsePoints(summary.stalls, scale)) seg(t, t, tokens.color.stall, 2);
     this.bar.replaceChildren(frag);
   }
 

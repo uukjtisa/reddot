@@ -373,7 +373,7 @@ function paintUnf() {
       const site = s.key?.host || hostOf(s.link);
       const nLinks = (s.links || []).length;
       const info = s.finished
-        ? `Saved · ${s.rough.length} rough part${s.rough.length > 1 ? 's' : ''} (${esc(s.rough.map((r) => `${clock(r.from)}–${clock(r.to)}`).join(', '))}) · re-pass is optional`
+        ? `Saved · ${s.rough.length} rough part${s.rough.length > 1 ? 's' : ''} (${esc(s.rough.slice(0, 3).map((r) => `${clock(r.from)}–${clock(r.to)}`).join(', '))}${s.rough.length > 3 ? ` +${s.rough.length - 3} more` : ''}) · re-pass is optional`
         : `${esc(clock(s.recorded))}${s.duration ? ` of ${esc(clock(s.duration))}` : ''} · tab closed ${esc(ago(closed))}${site ? ` · ${esc(site)}` : ''}${nLinks > 1 ? ` · ${nLinks} pages found` : ''}`;
       const cont = s.finished ? 'Re-pass on…' : nLinks > 1 ? 'Continue ▾' : `Continue${s.links?.[0] ? ` on ${hostOf(s.links[0].url) || 'the page'}` : ''}`;
       const acts = s.finished

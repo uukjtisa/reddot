@@ -692,7 +692,14 @@ const scenarios = {
     const chips = await waitText(dock, '#parts', /0:03 → 0:08/);
     const still = await dock.evaluate(() => [document.getElementById('tinS').value, document.getElementById('tinE').value].join('-'));
     expect(still === '0:03-0:08', 'the selection stays for the next part', { still });
-    return { asked, duration: a.duration, chips };
+    // Set to now reads where the video is when pressed (it once took the
+    // end of the recording, making start and end equal).
+    await vid(page, () => { document.querySelector('video').currentTime = 5.2; });
+    await sleep(300);
+    await pressLoc(dock, dock.locator('#tinS ~ .tnow, .trow:has(#tinS) .tnow').first(), 'Start: Set to now');
+    const nowS = await until(() => dock.evaluate(() => document.getElementById('tinS').value !== '0:03' && document.getElementById('tinS').value), { what: 'start set to now' });
+    expect(nowS === '0:05', 'Set to now took the video time', { nowS });
+    return { asked, duration: a.duration, chips, nowS };
   },
 
   // Hover mode (round B): a playing preview under the pointer is caught into

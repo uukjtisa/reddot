@@ -19,6 +19,10 @@ export const DEFAULT_FRAME = 1 / 30;
 const EPS = 0.004;          // frames this close to a held one are the same frame
 const JOIN = 0.05;          // runs closer than this read as one covered span
 export const MIN_GAP = 0.25; // holes shorter than this are not reported
+// Holes with less than this much recorded between them are one gap: one row
+// and one Go fill (it records only what is missing as it plays through),
+// not hundreds of one-second rows.
+const GAP_JOIN = 2;
 // Rough stretches this close read as one: a stutter spread over a minute is
 // one part to re-pass, not dozens of one-second holes to go fill.
 const ROUGH_JOIN = 8;
@@ -218,7 +222,7 @@ export class Timeline {
       cursor = Math.max(cursor, e);
     }
     if (finite && duration - cursor >= MIN_GAP) out.push([cursor, duration]);
-    return out;
+    return mergeRanges(out, GAP_JOIN);
   }
 
   summary(duration) {

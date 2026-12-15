@@ -447,6 +447,14 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     case 'thumbs':
       respond(thumbsFor(msg.ids || []));
       return false;
+    // Trim's "Set to now": the live time of the video the card stands for,
+    // read when pressed (a status can be a moment old, or from an element
+    // the site has since swapped out).
+    case 'now': {
+      const v = (msg.videoId != null && findVideo(msg.videoId)) || bySession(msg.sessionId)?.v || null;
+      respond({ t: v && Number.isFinite(v.currentTime) ? v.currentTime : null });
+      return false;
+    }
     case 'resume-watch':
       for (const s of msg.sessions || []) {
         const sessionId = s.sessionId || s.id;
