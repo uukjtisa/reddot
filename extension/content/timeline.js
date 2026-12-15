@@ -19,7 +19,9 @@ export const DEFAULT_FRAME = 1 / 30;
 const EPS = 0.004;          // frames this close to a held one are the same frame
 const JOIN = 0.05;          // runs closer than this read as one covered span
 export const MIN_GAP = 0.25; // holes shorter than this are not reported
-const ROUGH_JOIN = 0.6;     // rough stretches this close read as one
+// Rough stretches this close read as one: a stutter spread over a minute is
+// one part to re-pass, not dozens of one-second holes to go fill.
+const ROUGH_JOIN = 8;
 
 const mergeRanges = (list, join = 0) => {
   const sorted = list.filter((r) => r[1] > r[0]).sort((a, b) => a[0] - b[0]);

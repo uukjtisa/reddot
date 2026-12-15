@@ -30,6 +30,7 @@ import {
   keepEnded,
   releaseKeepAlive,
   unmuteIfOurs,
+  handMute,
   tabActivated,
   tabClosed,
   focusTab,
@@ -462,6 +463,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       }
       case 'focus-tab':
         return { ok: await focusTab(msg.tabId) };
+      case 'hand-mute':
+        return handMute(msg.tabId, msg.muted);
       case 'keep-state':
         return keepState(msg.tabId);
       case 'candidates':

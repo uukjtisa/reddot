@@ -80,6 +80,7 @@ export async function releaseKeepAlive(tabId) {
   await chrome.storage.session.remove([KEEP(tabId), NEED(tabId)]);
   if (held) chrome.runtime.sendMessage({ to: 'sink', op: 'release', tabId }).catch(() => {});
   await unmuteIfOurs(tabId);
+  await handMuteEnded(tabId);
   broadcast({ type: 'keep', tabId });
 }
 
@@ -139,6 +140,27 @@ export async function tabActivated({ tabId, windowId }) {
   if (mute === 'off') return;
   if (prev == null || prev === tabId || !liveTabs().has(prev)) return;
   await muteByUs(prev);
+}
+
+// The dock's mute button. A tab muted with it stays muted after its
+// recording ends unless Settings, Recording says otherwise (rec.handMute:
+// keep | unmute); unmuting with it also clears a mute RedDot set by itself.
+export async function handMute(tabId, muted) {
+  await chrome.tabs.update(tabId, { muted: !!muted }).catch(() => {});
+  const hand = (await sessionValue('mutedByHand', [])).filter((t) => t !== tabId);
+  await chrome.storage.session.set({ mutedByHand: muted ? [...hand, tabId] : hand });
+  if (!muted) {
+    const mutedByUs = await sessionValue('mutedByUs', []);
+    if (mutedByUs.includes(tabId)) await chrome.storage.session.set({ mutedByUs: mutedByUs.filter((t) => t !== tabId) });
+  }
+  return { ok: true };
+}
+
+async function handMuteEnded(tabId) {
+  const hand = await sessionValue('mutedByHand', []);
+  if (!hand.includes(tabId)) return;
+  await chrome.storage.session.set({ mutedByHand: hand.filter((t) => t !== tabId) });
+  if ((await getSettings()).rec.handMute === 'unmute') await chrome.tabs.update(tabId, { muted: false }).catch(() => {});
 }
 
 export async function unmuteIfOurs(tabId) {

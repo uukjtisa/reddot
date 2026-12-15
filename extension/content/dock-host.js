@@ -105,20 +105,28 @@ export class DockHost {
     );
   }
 
-  // Position springs; size never does. The spring overshoots by ~45%, so a
-  // window shrinking into the pill passed through zero height: Chrome stops
-  // laying out a zero-area cross-site frame, and the dock came back laid out
-  // 3 px tall (the pill clipped to a strip, too thin to grab or click).
+  // The frame takes its new place and size at once; only transform and
+  // opacity animate (on the compositor). Animating width/height resized the
+  // cross-site frame every frame, which stalled the page's own painting: the
+  // video jerked and a recording came out rough on every minimise/restore.
+  // A move slides from where it was; a new size (window <-> pill) grows in.
   placeAt(d) {
     const s = this.host.style;
     const ms = d.ms || 320;
-    s.transition = d.anim ? `left ${ms}ms ${tokens.ease.spring}, top ${ms}ms ${tokens.ease.spring}, width ${ms}ms ${tokens.ease.out}, height ${ms}ms ${tokens.ease.out}` : 'none';
+    const was = d.anim ? this.host.getBoundingClientRect() : null;
+    s.transition = 'none';
     s.right = 'auto';
     s.left = `${d.x}px`;
     s.top = `${d.y}px`;
     s.width = `${d.w}px`;
     s.height = `${d.h}px`;
     if (d.radius != null) s.borderRadius = d.radius;
+    if (!was || !was.width) return;
+    const moved = Math.abs(was.width - d.w) < 1 && Math.abs(was.height - d.h) < 1;
+    this.host.animate(
+      moved ? [{ transform: `translate(${was.left - d.x}px, ${was.top - d.y}px)` }, { transform: 'none' }] : [{ transform: 'scale(.92)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+      { duration: moved ? ms : 200, easing: moved ? tokens.ease.spring : tokens.ease.out },
+    );
   }
 
   // Background, blur, corners and shadow of the window or pill.

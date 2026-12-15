@@ -119,6 +119,7 @@ export function createWindow({ tabId, root, win, pill, probe, onScale }) {
 
   function place(anim = false) {
     if (!W.rect) return;
+    if (root.classList.contains('motion-off') || root.classList.contains('motion-reduced')) anim = false;
     const z = W.z;
     if (W.min) {
       const p = W.mini || pillDefault();

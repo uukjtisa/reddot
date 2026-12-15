@@ -20,6 +20,7 @@ export const DEFAULTS = {
     sound: true,
     background: true, // keep recording in background tabs (PC)
     mute: 'bg', // off | bg (in the background) | all (always)
+    handMute: 'keep', // a tab muted with the dock's button after its recording: keep | unmute
   },
   dock: {
     autoOpen: false,

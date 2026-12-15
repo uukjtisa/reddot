@@ -23,7 +23,10 @@ async function keep(tabId, streamId) {
   release(tabId);
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: 64, maxHeight: 64, maxFrameRate: 1 } },
+    video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: 64, maxHeight: 64, maxFrameRate: 60 } },
+    // A hidden tab only draws as often as its capture asks: at 1 frame a
+    // second its video was drawn unevenly and every second came out rough.
+    // 60 covers 60 fps video; 64x64 frames cost next to nothing.
   });
   keeps.set(tabId, stream);
   for (const track of stream.getTracks()) {

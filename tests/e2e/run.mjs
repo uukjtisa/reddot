@@ -571,7 +571,7 @@ const scenarios = {
     const width = () => page.evaluate(() => document.querySelector('reddot-dock').getBoundingClientRect().width);
     const open = await width();
     const presses = [];
-    presses.push(await pressUntil(dock, '#minBtn', async () => (await width()) < open / 2, 'minimised dock'));
+    presses.push(await pressUntil(dock, '#minBtn', async () => (await width()) < open * 0.75 && (await dock.evaluate(() => document.documentElement.classList.contains('minimised'))), 'minimised dock'));
     const tab = await waitText(dock, '#pWhat', /REC/);
     presses.push(await pressUntil(dock, '#pillOpen', async () => (await width()) >= open - 1, 'restored dock'));
 
@@ -839,7 +839,7 @@ const scenarios = {
 
     const width = () => page.evaluate(() => document.querySelector('reddot-dock').getBoundingClientRect().width);
     const open = await width();
-    await pressUntil(dock, '#minBtn', async () => (await width()) < open / 2, 'minimised dock');
+    await pressUntil(dock, '#minBtn', async () => (await width()) < open * 0.75 && (await dock.evaluate(() => document.documentElement.classList.contains('minimised'))), 'minimised dock');
     const tab = await waitText(dock, '#pWhat', /REC 2/);
     await pressUntil(dock, '#pillOpen', async () => (await width()) >= open - 1, 'restored dock');
     await vid(page, () => ['#a', '#b'].forEach((s) => document.querySelector(s).pause()));

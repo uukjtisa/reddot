@@ -137,6 +137,8 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .mpill .ring { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(var(--c-covered) calc(var(--p, 0) * 1%), var(--c-missing) 0); display: grid; place-items: center; }
 .mpill .ring::after { content: ''; width: 18px; height: 18px; border-radius: 50%; background: var(--c-surface); }
 .mpill .icon { width: 26px; height: 26px; }
+.mute .off, .mute.on .snd { display: none; }
+.mute.on .off { display: block; }
 
 /* ------------------------------------------------------------ hover-mode strip */
 

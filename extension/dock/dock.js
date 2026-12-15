@@ -1673,12 +1673,13 @@ function renderPill() {
   const one = recs.length === 1 ? recs[0].st.summary : null;
   const time = one ? clock(one.recorded) : '';
   const pct = one?.duration ? Math.min(100, (one.recorded / one.duration) * 100) : null;
-  const sig = `${what}|${time}|${pct != null}`;
+  const sig = `${what}|${time}|${pct != null}|${canMute && recs.length > 0}`;
   setText($('pWhat'), what);
   setText($('pTime'), time);
   show($('pRing'), pct != null);
   if (pct != null) $('pRing').style.setProperty('--p', pct.toFixed(1));
   $('pLogo').classList.toggle('live', rolling.length > 0);
+  show($('pMute'), canMute && recs.length > 0);
   if ($('pill').dataset.sig !== sig) {
     $('pill').dataset.sig = sig;
     win?.pillChanged();
@@ -1803,8 +1804,31 @@ function arrive() {
   w.classList.add('arrive');
 }
 
+// Mute (computer only): the tab goes quiet on this computer, the recording
+// keeps its sound (it is taken before the tab's mute). A phone pauses any
+// tab that is not in front, so there is nothing to mute for there.
+const canMute = platform().kind !== 'phone';
+async function paintMute(muted) {
+  if (muted == null) muted = !!(await chrome.tabs.get(tabId).catch(() => null))?.mutedInfo?.muted;
+  S.muted = muted;
+  for (const id of ['muteBtn', 'pMute']) {
+    $(id).classList.toggle('on', muted);
+    $(id).title = muted ? 'Unmute this tab. The recording keeps its sound either way.' : 'Mute this tab on your computer. The recording keeps its sound.';
+  }
+}
+
 function wire() {
   win.wire({ bar: $('wbar'), edges: [...document.querySelectorAll('.rz')] });
+  show($('muteBtn'), canMute);
+  if (canMute) {
+    const flip = () => toSw({ op: 'hand-mute', tabId, muted: !S.muted }).then(() => paintMute()).catch(() => {});
+    $('muteBtn').onclick = flip;
+    $('pMute').onclick = flip;
+    chrome.tabs.onUpdated.addListener((id, ch) => {
+      if (id === tabId && ch.mutedInfo) paintMute(ch.mutedInfo.muted);
+    });
+    paintMute();
+  }
   $('close').onclick = () => parent.postMessage({ reddot: 'close' }, '*');
   $('minBtn').onclick = () => win.minimise();
   $('pillOpen').onclick = () => {
