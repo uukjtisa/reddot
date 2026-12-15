@@ -1,6 +1,6 @@
 {
   "name": "reddot",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "private": true,
   "type": "module",
   "description": "Browser extension that records the videos a page plays, from inside the page, on each video's own timeline.",
