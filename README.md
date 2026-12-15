@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/screenshots/banner.png" width="100%" alt="RedDot's dock minimised to its pill (the red dot, RedDot, the recorded time and how much of the video is recorded) floating over a playing video">
+<img src="docs/screenshots/banner.png" width="420" alt="RedDot's dock minimised to its pill: the red dot and RedDot">
 
 [![Licence](https://img.shields.io/badge/Licence-GPL--3.0-4E7382?style=for-the-badge)](LICENSE)
 [![Chromium](https://img.shields.io/badge/Chromium-120%2B-4E7382?style=for-the-badge&logo=googlechrome&logoColor=white)](#installing-it)

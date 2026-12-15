@@ -84,19 +84,33 @@ async function recordWatch(b) {
 }
 
 const SHOTS = {
-  // The dock minimised to its pill over a playing video, three times its
-  // size. No extension needed: a plain browser at 2x.
+  // The banner is the real pill: RedDot's dock minimised, taken from the
+  // extension itself at 6x on a transparent page, solid surface.
   async banner() {
-    const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+    const userDataDir = mkdtempSync(join(tmpdir(), 'reddot-shoot-use-'));
+    const ctx = await chromium.launchPersistentContext(userDataDir, {
+      executablePath: CHROME,
+      headless: !process.env.HEADED,
+      viewport: { width: 600, height: 300 },
+      deviceScaleFactor: 6,
+      // The flag, not deviceScaleFactor: the dock is its own frame, and only
+      // the flag makes that frame render at 6x (otherwise it is upscaled).
+      args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--force-device-scale-factor=6'],
+    });
     try {
-      const page = await (await browser.newContext({ viewport: { width: 1280, height: 400 }, deviceScaleFactor: 2 })).newPage();
-      page.on('pageerror', (e) => errors.push(`banner: ${e.message}`));
-      await page.goto(`${base}/banner.html`);
-      await until(() => page.evaluate(() => document.documentElement.dataset.ready === '1'), { what: 'banner drawn' });
-      await page.evaluate(() => document.fonts.ready);
-      await shot(page, 'banner');
+      const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 20000 }));
+      await sw.evaluate(async () => {
+        const { settings = {} } = await chrome.storage.local.get('settings');
+        await chrome.storage.local.set({ settings: { ...settings, dock: { ...(settings.dock || {}), surf: 'solid', startMin: true } } });
+      });
+      const page = await open({ ctx, sw }, '/blank.html');
+      const dock = await activate({ ctx, sw }, page);
+      await waitText(dock, '#pWhat', /RedDot/);
+      await sleep(1200);
+      await page.locator('reddot-dock').screenshot({ path: join(OUT, 'banner.png'), omitBackground: true });
     } finally {
-      await browser.close();
+      await ctx.close().catch(() => {});
+      rmSync(userDataDir, { recursive: true, force: true });
     }
   },
 
