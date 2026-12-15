@@ -110,15 +110,44 @@ function genericName(v) {
   if (v === mainVideo || window !== window.top) {
     // The page's title names the page, not this video: weak, and the dock
     // prefers a direct copy's file name over it when one reads like a title.
+    // A title that is only the site's name ("YouTube" on its home page)
+    // names nothing.
     const title = stripSite(document.title);
-    if (named(title)) return { name: title, from: 'page' };
-    const og = stripSite(document.querySelector('meta[property="og:title"]')?.content);
-    return { name: named(og) ? og : title, from: 'page' };
+    if (named(title) && !SITE_ONLY.test(title)) return { name: title, from: 'page' };
+    const og = ogTitle();
+    return { name: named(og) ? og : SITE_ONLY.test(title) ? '' : title, from: 'page' };
   }
   return { name: '', from: '' };
 }
 
-const links = new WeakMap(); // video -> { at, link }
+const SITE_ONLY = /^(youtube|tiktok|x|twitter|facebook|instagram|reddit|vimeo|twitch|dailymotion|bilibili|home|watch|explore|for you|following)$/i;
+
+// og:title is written once, when the page first loads: a single-page site
+// keeps the first page's after moving on. Only trusted while og:url (when
+// there is one) still names this address.
+function ogTitle() {
+  const og = document.querySelector('meta[property="og:title"]')?.content;
+  if (!og) return '';
+  const url = document.querySelector('meta[property="og:url"]')?.content;
+  if (url) {
+    try {
+      const u = new URL(url, location.href);
+      if (u.pathname !== location.pathname || (u.search && u.search !== location.search)) return '';
+    } catch {
+      return '';
+    }
+  }
+  return stripSite(og);
+}
+
+let links = new WeakMap(); // video -> { at, link }
+
+// The page moved on in place (a single-page site): nothing cached about the
+// old page's videos may name the new one's.
+export function forgetNames() {
+  links = new WeakMap();
+  thumbs.clear();
+}
 
 // The clip's own address: the page itself when its address names one clip
 // and this is the main video, else the nearest link that names one.
@@ -191,8 +220,11 @@ export function keyOf(v, { reel = shape === 'reel' || shape === 'feed' } = {}) {
 const thumbs = new Map(); // id -> { sig, url, kind }
 let thumbCanvas = null;
 
+// The address is part of it: YouTube plays every preview (and every Short)
+// in one reused player, so the same element shows another clip after the
+// page moves on.
 function thumbSig(v) {
-  return `${v.currentSrc || ''}|${Number.isFinite(v.duration) ? Math.round(v.duration) : 'x'}|${v.videoWidth}x${v.videoHeight}`;
+  return `${location.pathname}${location.search}|${v.currentSrc || ''}|${Number.isFinite(v.duration) ? Math.round(v.duration) : 'x'}|${v.videoWidth}x${v.videoHeight}`;
 }
 
 // One small picture per clip, taken once it shows a real frame. Videos from

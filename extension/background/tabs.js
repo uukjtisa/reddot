@@ -12,6 +12,7 @@ import { caps } from './caps.js';
 import { linkList, noteLinks } from '../kit/links.js';
 import * as store from './store.js';
 import { attached, broadcast, ensureSink, liveTabs, sessionValue } from './state.js';
+import { getSettings } from '../kit/settings.js';
 
 const KEEP = (tabId) => `keep:${tabId}`;
 const NEED = (tabId) => `need:${tabId}`;
@@ -30,6 +31,23 @@ const acquiring = new Map();
 export function ensureKeepAlive(tabId) {
   if (!acquiring.has(tabId)) acquiring.set(tabId, acquire(tabId).finally(() => acquiring.delete(tabId)));
   return acquiring.get(tabId);
+}
+
+// Settings, Recording: "Keep recording in background tabs" off means no
+// keep-alive capture (the browser pauses a background tab as it likes);
+// "Mute while recording: Always" mutes the tab as soon as it records.
+export async function recordingStarted(tabId) {
+  const set = await getSettings();
+  if (set.rec.background !== false) ensureKeepAlive(tabId);
+  if (set.rec.mute === 'all') await muteByUs(tabId);
+}
+
+async function muteByUs(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.mutedInfo?.muted) return;
+  await chrome.tabs.update(tabId, { muted: true }).catch(() => {});
+  const mutedByUs = await sessionValue('mutedByUs', []);
+  if (!mutedByUs.includes(tabId)) await chrome.storage.session.set({ mutedByUs: [...mutedByUs, tabId] });
 }
 
 async function acquire(tabId) {
@@ -108,17 +126,18 @@ chrome.alarms?.onAlarm?.addListener((a) => {
 // Switching away from a tab that is recording mutes it, so two recordings
 // do not play over each other. The recording is not affected: the captured
 // audio is taken before the tab's mute. Only tabs muted here are unmuted.
+// Settings, Recording, Mute while recording: off never mutes, "in the
+// background" (the default) is this, "always" mutes from the start.
 export async function tabActivated({ tabId, windowId }) {
   const key = `active:${windowId}`;
   const prev = await sessionValue(key);
   await chrome.storage.session.set({ [key]: tabId });
+  const { mute } = (await getSettings()).rec;
+  if (mute === 'all' && liveTabs().has(tabId)) return; // stays muted while it records
   await unmuteIfOurs(tabId);
+  if (mute === 'off') return;
   if (prev == null || prev === tabId || !liveTabs().has(prev)) return;
-  const tab = await chrome.tabs.get(prev).catch(() => null);
-  if (!tab || tab.mutedInfo?.muted) return;
-  await chrome.tabs.update(prev, { muted: true }).catch(() => {});
-  const mutedByUs = await sessionValue('mutedByUs', []);
-  if (!mutedByUs.includes(prev)) await chrome.storage.session.set({ mutedByUs: [...mutedByUs, prev] });
+  await muteByUs(prev);
 }
 
 export async function unmuteIfOurs(tabId) {

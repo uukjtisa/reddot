@@ -12,9 +12,11 @@
 import { Recorder, RecError } from './recorder.js';
 import { Strip } from './strip.js';
 import { DockHost } from './dock-host.js';
-import { Outline } from './outline.js';
-import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, thumbNow, thumbsFor, fingerprint } from './describe.js';
+import { Sight } from './sight.js';
+import { HoverTool } from './hover.js';
+import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, thumbNow, thumbsFor, fingerprint, forgetNames } from './describe.js';
 import { sameVideo, hamming } from '../kit/names.js';
+import { getSettings, onSettings, withDefaults } from '../kit/settings.js';
 
 const IS_TOP = window === window.top;
 const MANIFEST = /\.(m3u8|mpd)(\?|#|$)/i;
@@ -33,7 +35,7 @@ const FP_DIFFERENT = 24;
 // which covers agents too old to listen.
 const REPLACED = 'reddot-agent-replaced';
 document.dispatchEvent(new CustomEvent(REPLACED));
-for (const tag of ['reddot-dock', 'reddot-strip', 'reddot-outline']) document.querySelectorAll(tag).forEach((n) => n.remove());
+for (const tag of ['reddot-dock', 'reddot-guides', 'reddot-strip', 'reddot-outline']) document.querySelectorAll(tag).forEach((n) => n.remove());
 
 // False once this copy of the agent belongs to an extension that was
 // reloaded or removed; it then retires instead of throwing every second.
@@ -52,7 +54,9 @@ function retire() {
     h.strip?.destroy();
   }
   recs.clear();
-  outline.hide();
+  sight.destroy();
+  hover.destroy();
+  offSettings?.();
   dock?.destroy();
   dock = null;
 }
@@ -63,7 +67,36 @@ const starting = new Set(); // videos a recorder is being started on
 let wants = []; // [{ sessionId, key, name, link, fp }]
 let watching = []; // [{ sessionId, key, fp, seek }] offered after a navigation
 let dock = null;
-const outline = new Outline();
+let settings = withDefaults(null);
+const sight = new Sight({ onPick: (v) => send({ type: 'picked', videoId: idOf(v), frameUrl: location.href }) });
+const hover = new HoverTool({
+  sight,
+  idOf,
+  nameOf,
+  settings,
+  send: (msg) => send({ ...msg, frameUrl: location.href }),
+  record: (v) => {
+    if (!recOf(v)) startRecording(v, { size: settings.rec.size || 'source' });
+  },
+});
+let offSettings = null;
+getSettings().then((s) => {
+  settings = s;
+  sight.apply(s);
+  hover.apply(s);
+});
+offSettings = onSettings((s) => {
+  settings = s;
+  sight.apply(s);
+  hover.apply(s);
+});
+// Hover mode is per tab and kept by the worker: a frame loaded later (or a
+// reload) picks it up.
+try {
+  chrome.runtime.sendMessage({ to: 'sw', op: 'hover-state' }).then((r) => hover.setMode(!!r?.on), () => {});
+} catch {
+  /* orphaned */
+}
 
 const recOf = (v) => [...recs.values()].find((h) => h.v === v && !h.rec.closed) || null;
 const sessionOf = (v) => recOf(v)?.rec.session?.id || null;
@@ -238,6 +271,21 @@ function tick() {
   }
 }
 const ticker = setInterval(tick, 1000);
+
+// A single-page site changes its address without loading a page (YouTube's
+// home after a video, a swipe to the next reel): names and links are worked
+// out afresh and reported at once, never carried over.
+let lastHref = location.href;
+const navCheck = setInterval(() => {
+  if (retired) {
+    clearInterval(navCheck);
+    return;
+  }
+  if (location.href === lastHref) return;
+  lastHref = location.href;
+  forgetNames();
+  report();
+}, 400);
 // A clip swapped into an element is acted on at once, not at the next tick:
 // a reel lets go of the old clip and a returning clip is picked back up
 // before more of it plays unrecorded.
@@ -264,13 +312,31 @@ function toggleDock(tabId, forceOpen = false) {
     return;
   }
   dock = new DockHost(tabId);
+  hover.dockOpen = true;
   dock.onClose = () => {
     dock = null;
-    outline.hide();
+    hover.dockOpen = false;
+    sight.hide(true);
   };
 }
 
 const bySession = (id) => recs.get(id)?.rec || null;
+
+function reveal(v) {
+  const r = v.getBoundingClientRect();
+  const box = IS_TOP && dock ? dock.rect() : null;
+  let dy = 0;
+  if (box) {
+    const dockAtTop = box.top + box.height / 2 < innerHeight / 2;
+    const freeTop = dockAtTop ? box.bottom + 8 : 8;
+    const freeBottom = dockAtTop ? innerHeight - 8 : box.top - 8;
+    if (r.top < freeTop || r.bottom > freeBottom) dy = r.top - freeTop;
+  } else if (r.top < 0 || r.bottom > innerHeight) {
+    dy = r.top - (innerHeight - r.height) / 2;
+  }
+  if (Math.abs(dy) > 2) window.scrollBy({ top: dy, behavior: 'smooth' });
+  setTimeout(() => sight.show(v, { name: nameOf(v), ms: 2600 }), Math.abs(dy) > 2 ? 280 : 0);
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg || !msg.type) return false;
@@ -300,9 +366,42 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     }
     case 'save': {
       const rec = bySession(msg.sessionId);
-      // A complete recording saved by hand is finished like the auto-save.
-      if (rec) rec.save({ finish: !!rec.summary()?.complete });
-      else send({ to: 'sw', op: 'save', sessionId: msg.sessionId });
+      const range = msg.range || null;
+      // A complete recording saved by hand is finished like the auto-save
+      // (a part from Trim never finishes it).
+      if (rec) rec.save({ finish: !range && !!rec.summary()?.complete, range });
+      else send({ to: 'sw', op: 'save', sessionId: msg.sessionId, range });
+      break;
+    }
+    // Trim is open in the dock: auto-save at 100% waits for it.
+    case 'trim-mode': {
+      const rec = bySession(msg.sessionId);
+      if (rec) {
+        rec.holdAuto = !!msg.on;
+        rec.emitStatus();
+      }
+      break;
+    }
+    // Trim's handles: show that moment in the page's own player.
+    case 'peek': {
+      const rec = bySession(msg.sessionId);
+      if (rec) rec.peek(Number(msg.t) || 0);
+      else {
+        const v = msg.videoId != null ? findVideo(msg.videoId) : null;
+        if (v) v.currentTime = Math.max(0, Number(msg.t) || 0);
+      }
+      break;
+    }
+    // Re-pass the rough parts (optional). A finished recording comes back
+    // onto its video first.
+    case 'repass': {
+      const rec = bySession(msg.sessionId);
+      if (rec) {
+        rec.repass();
+        break;
+      }
+      const v = msg.videoId != null ? findVideo(msg.videoId) : null;
+      if (v) startRecording(v, { sessionId: msg.sessionId, repass: true }).then((r) => r?.repass());
       break;
     }
     case 'speed':
@@ -313,10 +412,37 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       break;
     case 'highlight': {
       const v = msg.videoId != null ? findVideo(msg.videoId) : null;
-      if (v) outline.show(v);
-      else outline.hide();
+      if (v) sight.show(v, { name: msg.name || nameOf(v), ms: msg.ms || 4000 });
+      else sight.hide();
       break;
     }
+    // Phone: an entry held in the dock. Bring its video into view, clear of
+    // the dock, and show the sight on it.
+    case 'reveal': {
+      const v = msg.videoId != null ? findVideo(msg.videoId) : null;
+      if (!v) {
+        respond({ ok: false });
+        return false;
+      }
+      reveal(v);
+      respond({ ok: true });
+      return false;
+    }
+    case 'hover-mode':
+      hover.setMode(!!msg.on);
+      break;
+    case 'grab':
+      hover.grab();
+      break;
+    case 'release-caught': {
+      const v = msg.videoId != null ? findVideo(msg.videoId) : null;
+      if (v) hover.release(v);
+      else if (msg.all) hover.clear();
+      break;
+    }
+    case 'dock-state':
+      hover.dockOpen = !!msg.open;
+      break;
     case 'thumbs':
       respond(thumbsFor(msg.ids || []));
       return false;

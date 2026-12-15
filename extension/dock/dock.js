@@ -2,17 +2,22 @@
 // tab's top frame, talks to the page agents with tabs.sendMessage and to the
 // service worker with runtime messages, and never holds recording data.
 //
+// A floating window (dock/window.js keeps its place and size) or its pill.
 // One card per playback on the page, one open at a time; the open card holds
-// the controls (#body), including that video's direct copies and every save
-// of it. The page is re-read every second. Cards, rows and buttons are keyed
-// and updated in place, never rebuilt wholesale, so a click cannot land on a
-// button that was replaced between press and release.
+// the controls (#body), including that video's direct copies, Trim, the
+// optional re-pass and every save of it. Previews caught in hover mode get a
+// section of their own. The page is re-read every second. Cards, rows and
+// buttons are keyed and updated in place, never rebuilt wholesale, so a
+// click cannot land on a button that was replaced between press and release.
 
 import { applyTokens, tokens } from '../kit/tokens.js';
-import { clock, sameVideo, streamKey, titleFromUrl, safeTitle, copyExt } from '../kit/names.js';
+import { applyTheme, watchSystem } from '../kit/theme.js';
+import { getSettings, onSettings, setSetting, withDefaults } from '../kit/settings.js';
+import { clock, sameVideo, streamKey, titleFromUrl, safeTitle, copyExt, partSuffix } from '../kit/names.js';
 import { classify, listed } from '../kit/shapes.js';
 import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
+import { createWindow } from './window.js';
 
 const tabId = Number(new URL(location.href).searchParams.get('tab'));
 const SCAN_MS = 1000;
@@ -21,6 +26,9 @@ const STATUS_STALE_MS = 3000;
 const JOB_SHOW_MS = 60000;
 const SHOT_GAP_MS = 1500;
 const SAME_LENGTH = 1.5;
+const FORGET_NAME_MS = 4000; // a playback gone this long takes its typed name with it
+const GRAB_WAIT_MS = 1500; // a grab waits this long for a direct copy before it records
+const TRIMS_KEY = 'trims';
 const ENDED = new Set(['saved', 'error', 'cancelled', 'skipped']);
 
 const $ = (id) => document.getElementById(id);
@@ -36,9 +44,14 @@ const show = (node, on) => {
   if (node.hidden === !on) return;
   node.hidden = !on;
 };
+const svg = (html) => {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstChild;
+};
+const RESUME = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 6a4 4 0 1 1-1.2-2.85"/><path d="M9.6 1.4v2.4H7.2"/></svg>';
 
 const S = {
-  expanded: true,
   frames: new Map(), // frameId -> { videos, waiting, manifests, shape, frameUrl, at }
   status: new Map(), // sessionId -> { ...status, frameId, at }
   open: null, // key of the open card
@@ -54,15 +67,25 @@ const S = {
   moved: new Map(), // jobId -> { pct, at }: when its progress last changed
   snooze: new Map(), // jobId -> time until which "stuck" is not shown
   confirmDiscard: null,
-  contMenu: null, // session whose "continue" list is open
   discarding: new Set(),
   keep: { held: false, needClick: false },
   thumbs: new Map(), // `${frameId}:${videoId}` -> { sig, url, pending }
   shotAt: 0,
   tabTitles: new Map(),
   model: null,
-  typed: new Map(), // name key -> the name typed for that video (kept in storage.local)
+  typed: new Map(), // name key -> the name typed for that playback (this page only)
+  kept: new Map(), // the video's link or source -> its typed name (storage.local, survives a reload)
+  typedOwner: new Map(), // card key -> name keys typed on it
+  seen: new Map(), // card key -> last time it was on the page
   renamed: new Map(), // sessionId -> the detected name last sent to it
+  settings: withDefaults(null),
+  hover: false,
+  caught: new Map(), // card key -> { at, name }
+  lit: new Map(), // card key -> until (Infinity while the pointer is on its video)
+  grab: null, // { key, at }: a grab waiting for its card
+  trims: new Map(), // sessionId -> { on, s, e, parts: [] }
+  update: null,
+  commands: {},
 };
 
 // ------------------------------------------------------------ names
@@ -73,32 +96,26 @@ const S = {
 // label near the player, a direct copy's file name when the only other
 // choice is the page's title, then the page's title. Names never repeat on
 // the page: a handle, the length or a number is added to tell them apart.
+//
+// A typed name stays through saves and downloads (#10). It is kept under the
+// playback AND its recording, so a save that ends the recording leaves it on
+// the playback; it goes only when the playback leaves the page. It is also
+// stored under the video's own link (or source), so a reload, which brings
+// the same video back, keeps it.
 
 const TYPED_KEY = 'typedNames';
 const TYPED_MAX = 300;
 
-// What a typed name is kept under: the video's own link when it has one, else
-// its source, so it survives a reload, and the recording when there is one.
-function nameKey(c) {
-  if (c.sessionId) return `s:${c.sessionId}`;
+function linkNameKey(c) {
   const v = c.v;
-  if (!v) return null;
-  return `v:${v.link || (v.src && streamKey(v.src)) || `${S.frames.get(0)?.frameUrl || ''}#${v.id}`}`;
-}
-
-function typedFor(c) {
-  const s = c.sessionId ? sessionById(c.sessionId) : null;
-  const own = S.typed.get(nameKey(c));
-  if (own) return own;
-  if (s?.typed && s.name) return s.name;
-  const before = c.v ? S.typed.get(nameKey({ v: c.v })) : null;
-  return before || '';
+  const where = v && (v.link || (v.src && streamKey(v.src)));
+  return where ? `l:${where}` : null;
 }
 
 async function loadTyped() {
   try {
     const got = (await chrome.storage.local.get(TYPED_KEY))[TYPED_KEY] || {};
-    for (const [k, x] of Object.entries(got)) S.typed.set(k, x.name);
+    for (const [k, x] of Object.entries(got)) if (k.startsWith('l:') && x?.name) S.kept.set(k, x.name);
   } catch {
     /* none yet */
   }
@@ -110,18 +127,51 @@ function saveTyped() {
   typedSave = setTimeout(writeTyped, 150);
 }
 async function writeTyped() {
-  {
-    const got = (await chrome.storage.local.get(TYPED_KEY).catch(() => ({})))[TYPED_KEY] || {};
-    for (const k of Object.keys(got)) if (!S.typed.has(k)) delete got[k];
-    for (const [k, name] of S.typed) got[k] = { name, at: got[k]?.name === name ? got[k].at : Date.now() };
-    const keep = Object.entries(got).sort((a, b) => b[1].at - a[1].at).slice(0, TYPED_MAX);
-    await chrome.storage.local.set({ [TYPED_KEY]: Object.fromEntries(keep) }).catch(() => {});
-  }
+  typedSave = null;
+  const got = (await chrome.storage.local.get(TYPED_KEY).catch(() => ({})))[TYPED_KEY] || {};
+  const out = {};
+  for (const [k, x] of Object.entries(got)) if (k.startsWith('l:') && S.kept.has(k)) out[k] = x;
+  for (const [k, name] of S.kept) out[k] = { name, at: out[k]?.name === name ? out[k].at : Date.now() };
+  const keep = Object.entries(out).sort((a, b) => b[1].at - a[1].at).slice(0, TYPED_MAX);
+  await chrome.storage.local.set({ [TYPED_KEY]: Object.fromEntries(keep) }).catch(() => {});
 }
 // The page going away takes the dock with it: write what is pending first.
 addEventListener('pagehide', () => {
   if (typedSave) writeTyped();
 });
+
+function videoNameKey(c) {
+  const v = c.v;
+  if (!v) return null;
+  return `v:${c.key}|${v.link || (v.src && streamKey(v.src)) || ''}`;
+}
+const sessionNameKey = (c) => (c.sessionId ? `s:${c.sessionId}` : null);
+
+function typedFor(c) {
+  const sk = sessionNameKey(c);
+  if (sk && S.typed.has(sk)) return S.typed.get(sk);
+  const s = c.sessionId ? sessionById(c.sessionId) : null;
+  if (s?.typed && s.name) return s.name;
+  const vk = videoNameKey(c);
+  if (vk && S.typed.has(vk)) return S.typed.get(vk);
+  const lk = linkNameKey(c);
+  return (lk && S.kept.get(lk)) || '';
+}
+
+function forgetGoneNames(list) {
+  const now = Date.now();
+  for (const c of list) S.seen.set(c.key, now);
+  for (const [key, at] of S.seen) {
+    if (now - at < FORGET_NAME_MS) continue;
+    S.seen.delete(key);
+    for (const k of S.typedOwner.get(key) || []) {
+      S.typed.delete(k);
+      if (S.kept.delete(k)) saveTyped();
+    }
+    S.typedOwner.delete(key);
+    S.caught.delete(key);
+  }
+}
 
 // The best detected name, before it is made unique.
 function detectedName(c) {
@@ -209,6 +259,54 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     case 'keep':
       if (msg.tabId === tabId) refreshKeep();
       return;
+    case 'hover-mode':
+      if (msg.tabId !== tabId) return;
+      S.hover = !!msg.on;
+      break;
+    // Settings, Dock, Window position, "Put it back" (the hub).
+    case 'dock-reset':
+      win?.reset();
+      return;
+    // Hover mode caught a preview (or Alt+Shift+D grabbed one).
+    case 'caught': {
+      if (!fromTab) return;
+      const key = `v:${sender.frameId}:${msg.videoId}`;
+      const fresh = !S.caught.has(key);
+      S.caught.set(key, { at: S.caught.get(key)?.at || Date.now(), name: msg.name || '' });
+      if (msg.grab) {
+        S.grab = { key, at: Date.now() };
+        S.open = key;
+        S.openByUser = true;
+        if (win?.min) win.restore();
+        toast(`Grabbed · ${msg.name || 'video'}`);
+      } else if (fresh && !msg.quiet) {
+        toast(`Caught · ${msg.name || 'preview'}${msg.auto ? ' · recording' : ''}`);
+      }
+      break;
+    }
+    // The pointer is on a video: its card lights up.
+    case 'hover-video': {
+      if (!fromTab) return;
+      const key = `v:${sender.frameId}:${msg.videoId}`;
+      if (msg.on) S.lit.set(key, msg.flash ? Date.now() + 1500 : Infinity);
+      else S.lit.delete(key);
+      if (msg.flash) scrollToCard(key);
+      break;
+    }
+    // A click inside the sight picked a video.
+    case 'picked': {
+      if (!fromTab) return;
+      const key = `v:${sender.frameId}:${msg.videoId}`;
+      if (win?.min) win.restore();
+      S.open = key;
+      S.openByUser = true;
+      S.lit.set(key, Date.now() + 1200);
+      render();
+      scrollToCard(key);
+      const c = S.model?.list.find((x) => x.key === key);
+      toast(`Picked · ${c ? cardName(c) : 'video'}`);
+      return;
+    }
     default:
       return;
   }
@@ -305,19 +403,20 @@ async function fetchThumbs(frameId, vids) {
     const got = await chrome.tabs.sendMessage(tabId, { type: 'thumbs', ids: want.map((v) => v.id) }, { frameId }).catch(() => null);
     for (const v of want) {
       const key = `${frameId}:${v.id}`;
-      S.thumbs.set(key, { sig: v.thumb.sig, url: got?.[v.id] || S.thumbs.get(key)?.url || null, pending: false });
+      S.thumbs.set(key, { sig: v.thumb.sig, url: got?.[v.id] || null, pending: false });
     }
     render();
   }
   if (frameId !== 0 || document.visibilityState !== 'visible') return;
-  const shot = vids.find((v) => v.thumb?.kind === 'none' && v.width > 0 && v.vis >= 0.6 && !S.thumbs.get(`0:${v.id}`));
+  const shot = vids.find((v) => v.thumb?.kind === 'none' && v.width > 0 && v.vis >= 0.6 && S.thumbs.get(`0:${v.id}`)?.sig !== `shot|${v.thumb?.sig || ''}`);
   if (shot && Date.now() - S.shotAt > SHOT_GAP_MS) shotThumb(shot);
 }
 
 async function shotThumb(v) {
   S.shotAt = Date.now();
   const key = `0:${v.id}`;
-  S.thumbs.set(key, { sig: 'shot', url: null, pending: true });
+  const sig = `shot|${v.thumb?.sig || ''}`;
+  S.thumbs.set(key, { sig, url: null, pending: true });
   try {
     const tab = await chrome.tabs.get(tabId);
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 70 });
@@ -336,9 +435,9 @@ async function shotThumb(v) {
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(bmp, sx, sy, sw, sh, (w - sw * s) / 2, (h - sh * s) / 2, sw * s, sh * s);
     const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.72 });
-    S.thumbs.set(key, { sig: 'shot', url: URL.createObjectURL(blob), pending: false });
+    S.thumbs.set(key, { sig, url: URL.createObjectURL(blob), pending: false });
   } catch {
-    S.thumbs.set(key, { sig: 'shot', url: null, pending: false });
+    S.thumbs.set(key, { sig, url: null, pending: false });
   }
   render();
 }
@@ -362,6 +461,9 @@ function buildModel() {
   const all = videos();
   const shape = classify(all, S.frames.get(0)?.frameUrl || '');
   const { cards, more } = listed(all, shape);
+  // A caught preview always has a card, wherever it is on the page.
+  const shownIds = new Set(cards.map((v) => `v:${v.frameId}:${v.id}`));
+  for (const v of all) if (S.caught.has(`v:${v.frameId}:${v.id}`) && !shownIds.has(`v:${v.frameId}:${v.id}`)) cards.push(v);
   const list = cards.map((v) => ({ key: `v:${v.frameId}:${v.id}`, v, frameId: v.frameId, sessionId: v.sessionId || null }));
   const shown = new Set(list.map((c) => c.sessionId).filter(Boolean));
   for (const [frameId, f] of S.frames) {
@@ -374,13 +476,15 @@ function buildModel() {
   list.forEach((c, i) => {
     c.index = i + 1;
     c.st = c.sessionId ? liveStatus(c.sessionId) : null;
+    c.caught = S.caught.has(c.key);
     if (c.sessionId) S.sessCard.set(c.sessionId, c.key);
     c.cands = [];
   });
   assignCandidates(list);
   nameCards(list);
   followNames(list);
-  return { list, shape, more, total: all.length };
+  forgetGoneNames(list);
+  return { list, shape, more: Math.max(0, more), total: all.length };
 }
 
 // Which playback a direct copy belongs to: a plain file by its address; a
@@ -433,15 +537,22 @@ function pickOpen(m) {
 
 const openCard = () => S.model?.list.find((c) => c.key === S.open) || null;
 
+// An unfinished recording of this video (not one finished and kept for a re-pass).
 function matchingSession(v) {
   if (!v) return null;
-  return S.sessions.find((s) => !s.attached && !S.discarding.has(s.id) && sameVideo(s.key, v.key)) || null;
+  return S.sessions.find((s) => !s.attached && !s.finished && !S.discarding.has(s.id) && sameVideo(s.key, v.key)) || null;
+}
+
+// A finished recording of this video, kept because parts of it came out rough.
+function finishedFor(v) {
+  if (!v) return null;
+  return S.sessions.find((s) => !s.attached && s.finished && s.rough?.length && !S.discarding.has(s.id) && sameVideo(s.key, v.key)) || null;
 }
 
 function cardSummary(c) {
   if (c.st?.summary) return c.st.summary;
   const s = c.sessionId ? sessionById(c.sessionId) : null;
-  return s ? { recorded: s.recorded, duration: s.duration, gaps: [], covered: [], stalls: [], scale: s.duration || s.recorded, partialOnly: true } : null;
+  return s ? { recorded: s.recorded, duration: s.duration, gaps: [], covered: [], stalls: [], rough: s.rough || [], scale: s.duration || s.recorded, partialOnly: true } : null;
 }
 
 function cardName(c) {
@@ -462,14 +573,22 @@ function followNames(list) {
 
 const renameTimers = new Map();
 function setTyped(c, name) {
-  const key = nameKey(c);
   const clean = name.replace(/\s+/g, ' ').trim();
   const typed = clean && clean !== c.detected ? clean : '';
-  if (typed) S.typed.set(key, typed);
-  else S.typed.delete(key);
-  // A name typed before recording started follows the video into it.
-  if (c.sessionId && c.v) S.typed.delete(nameKey({ v: c.v }));
-  saveTyped();
+  const keys = [videoNameKey(c), sessionNameKey(c)].filter(Boolean);
+  for (const k of keys) {
+    if (typed) S.typed.set(k, typed);
+    else S.typed.delete(k);
+  }
+  const lk = linkNameKey(c);
+  if (lk) {
+    if (typed) S.kept.set(lk, typed);
+    else S.kept.delete(lk);
+    keys.push(lk);
+    saveTyped();
+  }
+  if (!S.typedOwner.has(c.key)) S.typedOwner.set(c.key, new Set());
+  for (const k of keys) S.typedOwner.get(c.key).add(k);
   if (c.sessionId) {
     const sid = c.sessionId;
     S.renamed.delete(sid);
@@ -478,17 +597,20 @@ function setTyped(c, name) {
   }
 }
 
-// The pills on a card header: its state, then DIRECT when a copy exists.
+// The pills on a card header: its state, then CAUGHT, ROUGH and DIRECT.
 function cardPills(c) {
   const sum = cardSummary(c);
   const pills = [];
+  if (c.caught) pills.push(['caught', 'CAUGHT']);
   if (c.st && !c.st.reason) pills.push(['rec', 'REC']);
   else if (c.st && sum?.complete) pills.push(['done', 'COMPLETE']);
   else if (c.st) pills.push(['pause', 'PAUSED']);
   else if (c.w) pills.push(['pause', 'WAITING']);
   else if (c.v?.drm) pills.push(['', 'DRM']);
   else if (c.v && !c.v.width) pills.push(['', 'LOADING']);
-  else pills.push(['ready', 'READY']);
+  else if (!c.caught) pills.push(['ready', 'READY']);
+  if (c.caught && S.hover && S.settings.hover.hold && c.v && !c.v.paused && !S.lit.has(c.key)) pills.push(['held', 'HELD']);
+  if (sum?.rough?.length || (!c.st && finishedFor(c.v))) pills.push(['rough', 'ROUGH']);
   if (c.cands.some((x) => x.ok)) pills.push(['fast', 'DIRECT']);
   return pills;
 }
@@ -561,10 +683,12 @@ const mb = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math
 // ------------------------------------------------------------ cards
 
 const cardEls = new Map(); // key -> elements
+let cardsMade = 0;
 
 function makeCard(key) {
   const e = { key };
   e.root = el('div', { className: 'card' });
+  e.root.style.setProperty('--i', String(Math.min(cardsMade++, 6)));
   e.head = el('button', { className: 'card-head' });
   e.img = el('img', { className: 'thumb', alt: '' });
   e.ph = el('span', { className: 'thumb' });
@@ -574,26 +698,69 @@ function makeCard(key) {
   e.sub = el('span', { className: 'sub' });
   e.chev = el('span', { className: 'chev', textContent: '▶' });
   e.mini = el('div', { className: 'mini' });
+  e.slot = el('div');
   e.head.append(el('span', { className: 'thumbwrap' }, e.img, e.ph, e.dur), el('span', { className: 'card-text' }, e.name, e.pills), e.chev);
-  e.root.append(e.head, e.mini);
+  e.root.append(e.head, e.mini, el('div', { className: 'cb' }, e.slot));
   e.head.onclick = () => {
+    // A held entry (phone) does not also open or close.
+    if (S.heldCard === key) {
+      S.heldCard = null;
+      return;
+    }
     S.open = S.open === key ? null : key;
     S.openByUser = true;
     render();
   };
   e.head.onmouseenter = () => {
-    if (e.model?.v) toFrame(e.model.frameId, { type: 'highlight', videoId: e.model.v.id });
+    if (e.model?.v && !touch()) toFrame(e.model.frameId, { type: 'highlight', videoId: e.model.v.id, name: cardName(e.model) });
   };
   e.head.onmouseleave = () => {
-    if (e.model?.v) toFrame(e.model.frameId, { type: 'highlight', videoId: null });
+    if (e.model?.v && !touch()) toFrame(e.model.frameId, { type: 'highlight', videoId: null });
   };
+  // Phone: press and hold an entry to see which video it is.
+  e.head.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType !== 'touch' || ev.button !== 0) return;
+    S.heldCard = null;
+    const t = setTimeout(() => {
+      S.heldCard = key;
+      S.lit.set(key, Date.now() + 1500);
+      render();
+      const c = e.model;
+      if (!c?.v) {
+        toast('That video is not on this page any more');
+        return;
+      }
+      chrome.tabs.sendMessage(tabId, { type: 'reveal', videoId: c.v.id }, { frameId: c.frameId }).then(
+        (r) => {
+          if (!r?.ok) toast('That video is not on this page any more');
+        },
+        () => toast('That video is not on this page any more'),
+      );
+    }, tokens.entryHoldMs);
+    const end = () => {
+      clearTimeout(t);
+      e.head.removeEventListener('pointerup', end);
+      e.head.removeEventListener('pointerleave', end);
+      e.head.removeEventListener('pointercancel', end);
+    };
+    e.head.addEventListener('pointerup', end);
+    e.head.addEventListener('pointerleave', end);
+    e.head.addEventListener('pointercancel', end);
+  });
+  e.head.addEventListener('contextmenu', (ev) => {
+    if (touch()) ev.preventDefault();
+  });
   return e;
 }
 
 function updateCard(e, c) {
   e.model = c;
   e.root.classList.toggle('open', S.open === c.key);
+  if (S.open !== c.key) e.root.classList.remove('trim');
   e.root.classList.toggle('rec', !!c.st && !c.st.reason);
+  const until = S.lit.get(c.key);
+  if (until != null && until < Date.now()) S.lit.delete(c.key);
+  e.root.classList.toggle('lit', S.lit.has(c.key));
   const name = cardName(c);
   // A name that changes by itself (detection found a better one, or ↺) is
   // pointed out; one being typed is not.
@@ -636,17 +803,9 @@ function parkBody() {
   body.hidden = true;
 }
 
-function renderCards(m) {
-  const box = $('cards');
-  const keys = new Set(m.list.map((c) => c.key));
-  for (const [k, e] of cardEls) {
-    if (keys.has(k)) continue;
-    if (e.root.contains($('body'))) parkBody();
-    e.root.remove();
-    cardEls.delete(k);
-  }
+function placeCards(box, list) {
   let prev = null;
-  for (const c of m.list) {
+  for (const c of list) {
     let e = cardEls.get(c.key);
     if (!e) {
       e = makeCard(c.key);
@@ -657,30 +816,55 @@ function renderCards(m) {
     updateCard(e, c);
     prev = e;
   }
+}
+
+function renderCards(m) {
+  const keys = new Set(m.list.map((c) => c.key));
+  for (const [k, e] of cardEls) {
+    if (keys.has(k)) continue;
+    if (e.root.contains($('body'))) parkBody();
+    e.root.remove();
+    cardEls.delete(k);
+  }
+  const caught = m.list.filter((c) => c.caught).sort((a, b) => (S.caught.get(b.key)?.at || 0) - (S.caught.get(a.key)?.at || 0));
+  const rest = m.list.filter((c) => !c.caught);
+  placeCards($('caught'), caught);
+  placeCards($('cards'), rest);
+  show($('caughtSec'), caught.length > 0);
+  setText($('ccount'), String(caught.length));
   const open = cardEls.get(S.open);
   if (open) {
-    if ($('body').parentNode !== open.root) open.root.append($('body'));
+    if ($('body').parentNode !== open.slot) open.slot.append($('body'));
     $('body').hidden = false;
   } else {
     parkBody();
   }
 
-  const n = m.list.length;
+  const n = rest.length;
   setText($('listTitle'), m.shape === 'feed' ? `Playing on screen · ${n}` : `Playbacks on this page · ${n}`);
   show($('more'), !!m.more);
   setText($('more'), m.more ? `+${m.more} more on this page: scroll to them to see them here.` : '');
-  show($('empty'), n === 0);
-  if (!n) setText($('empty'), S.frames.size ? 'No video found on this page yet. Start playing it; it appears here by itself.' : 'Looking for videos…');
+  show($('empty'), m.list.length === 0);
+  if (!m.list.length) setText($('empty'), S.frames.size ? 'No video found on this page yet. Start playing it; it appears here by itself.' : 'Looking for videos…');
   const all = eligibleForAll(m);
   show($('recordAll'), all.length >= 2);
-  if (all.length >= 2) setText($('recordAll'), `record all playing (${all.length})`);
+  if (all.length >= 2) {
+    setText($('recordAllT'), touch() ? `Record all (${all.length})` : `Record all playing (${all.length})`);
+  }
   const recording = m.list.filter((c) => c.st).length;
-  show($('count'), recording > 0);
-  setText($('count'), `${recording} recording${recording === 1 ? '' : 's'}`);
+  const count = $('count');
+  show(count, true);
+  setText(count, recording ? `${recording} recording${recording === 1 ? '' : 's'}` : `${m.list.length} playback${m.list.length === 1 ? '' : 's'}`);
+  count.classList.toggle('live', recording > 0);
+  $('logo').classList.toggle('live', m.list.some((c) => c.st && !c.st.reason));
 }
 
 function eligibleForAll(m) {
   return m.list.filter((c) => c.v && !c.st && !c.v.paused && c.v.vis >= 0.3 && c.v.width > 0 && !c.v.drm && !c.v.live);
+}
+
+function scrollToCard(key) {
+  requestAnimationFrame(() => cardEls.get(key)?.root.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 }
 
 // ------------------------------------------------------------ open card body
@@ -718,6 +902,7 @@ function renderStatus(c) {
     if (rec.resumed && rec.summary?.recorded > 0) notes.push('Continuing your earlier recording.');
     if (rec.audio === 'off') notes.push('No audio track: recording video only.');
     if (rec.skippedRatio > 0.1 && rec.rate > 1) notes.push('Frames are dropping at this speed; a lower speed gives a cleaner copy.');
+    if (rec.holdAuto && sum?.complete) notes.push('Auto-save waits while Trim is on.');
     sub = notes.join(' ');
   } else if (c.w && !v) {
     text = 'Waiting for this clip to come back';
@@ -745,18 +930,19 @@ function renderCoverage(c) {
   if (!sum) return;
   const scale = sum.scale || 1;
   const bar = $('bar');
-  show(bar, !sum.partialOnly);
+  show($('trimwrap'), !sum.partialOnly);
   show($('scale'), !sum.partialOnly);
-  const sig = JSON.stringify([scale, sum.covered, sum.stalls]);
-  if (bar.dataset.sig !== sig) {
-    bar.dataset.sig = sig;
+  const sig = JSON.stringify([scale, sum.covered, sum.stalls, sum.rough || []]);
+  const segs = $('barSegs');
+  if (segs.dataset.sig !== sig) {
+    segs.dataset.sig = sig;
     const parts = [];
-    for (const [s, e] of sum.covered) {
-      parts.push(el('div', { className: 'seg-covered', style: `left:${(s / scale) * 100}%;width:${((e - s) / scale) * 100}%` }));
-    }
+    for (const [s, e] of sum.covered) parts.push(el('div', { className: 'seg-covered', style: `left:${(s / scale) * 100}%;width:${((e - s) / scale) * 100}%` }));
+    for (const [s, e] of sum.rough || []) parts.push(el('div', { className: 'seg-rough', title: `rough ${clock(s)} - ${clock(e)}`, style: `left:${(s / scale) * 100}%;width:${Math.max(0.6, ((e - s) / scale) * 100)}%` }));
     for (const t of sum.stalls) parts.push(el('div', { className: 'seg-stall', style: `left:${(t / scale) * 100}%` }));
-    bar.replaceChildren(...parts);
+    segs.replaceChildren(...parts);
   }
+  void bar;
   setText($('scaleEnd'), sum.duration ? clock(sum.duration) : `${clock(scale)} (live)`);
   const gaps = sum.gaps;
   setText(
@@ -770,7 +956,7 @@ function renderCoverage(c) {
   if (list.dataset.sig !== gsig) {
     list.dataset.sig = gsig;
     const rows = gaps.slice(0, 4).map(([s, e]) => {
-      const go = el('button', { className: 'btn small', textContent: 'go fill' });
+      const go = el('button', { className: 'btn small', textContent: 'Go fill' });
       go.onclick = () => toFrame(c.frameId, { type: 'seek', sessionId: c.sessionId, t: s });
       return el('li', {}, el('span', { className: 'when', textContent: `gap ${clock(s)} - ${clock(e)}` }), go);
     });
@@ -778,6 +964,144 @@ function renderCoverage(c) {
     list.replaceChildren(...rows);
   }
 }
+
+// ---- Trim (recordings only)
+
+function trimScale(c) {
+  const sum = cardSummary(c);
+  return Math.max(1, sum?.duration || sum?.scale || 1);
+}
+
+function canTrim(c) {
+  const sum = cardSummary(c);
+  return !!c.sessionId && !!sum && !sum.partialOnly && sum.recorded > 0.5;
+}
+
+// The part starts as everything recorded so far. Until a handle or a box is
+// used (`set`), that default follows the recording: it is taken again when
+// Trim opens, or it froze at the first half second (Trim showed 0:00 → 0:01).
+function trimDefault(c, t) {
+  const sum = cardSummary(c);
+  const cov = sum?.covered || [];
+  const s = cov.length ? cov[0][0] : 0;
+  const e = cov.length ? cov[cov.length - 1][1] : trimScale(c);
+  t.s = Math.floor(s);
+  t.e = Math.max(t.s + 1, Math.ceil(e));
+  return t;
+}
+
+function trimOf(c) {
+  let t = S.trims.get(c.sessionId);
+  if (!t) {
+    t = trimDefault(c, { on: false, s: 0, e: 1, set: false, parts: [] });
+    S.trims.set(c.sessionId, t);
+  }
+  return t;
+}
+
+let trimsSave = null;
+function saveTrims() {
+  clearTimeout(trimsSave);
+  trimsSave = setTimeout(() => {
+    const keep = {};
+    for (const [id, t] of S.trims) if (S.sessions.some((s) => s.id === id) || S.status.has(id)) keep[id] = t;
+    chrome.storage.local.set({ [TRIMS_KEY]: keep }).catch(() => {});
+  }, 300);
+}
+
+function setTrim(c, k, v) {
+  const t = trimOf(c);
+  const max = trimScale(c);
+  v = Math.round(Math.max(0, Math.min(max, v)));
+  if (k === 's') t.s = Math.min(v, t.e - 1);
+  else t.e = Math.max(v, t.s + 1);
+  t.set = true;
+  renderTrim(c);
+}
+
+let peekAt = 0;
+let peekT = null;
+function peek(c, t) {
+  const send = () => {
+    peekAt = Date.now();
+    toFrame(c.frameId, { type: 'peek', sessionId: c.sessionId, videoId: c.v?.id ?? null, t });
+  };
+  clearTimeout(peekT);
+  if (Date.now() - peekAt > 110) send();
+  else peekT = setTimeout(send, 110);
+}
+
+// The part of [s, e] not recorded yet.
+function missingIn(sum, s, e) {
+  let got = 0;
+  for (const [a, b] of sum?.covered || []) got += Math.max(0, Math.min(b, e) - Math.max(a, s));
+  return Math.max(0, e - s - got);
+}
+
+function renderTrim(c) {
+  const can = canTrim(c);
+  const btn = $('trimBtn');
+  show(btn, can);
+  const card = cardEls.get(c.key);
+  if (!can) {
+    card?.root.classList.remove('trim');
+    show($('trimctl'), false);
+    return;
+  }
+  const t = trimOf(c);
+  btn.classList.toggle('on', t.on);
+  card?.root.classList.toggle('trim', t.on);
+  show($('trimctl'), t.on);
+  if (!t.on) return;
+  const max = trimScale(c);
+  const sp = (t.s / max) * 100;
+  const ep = (t.e / max) * 100;
+  $('tsel').style.cssText = `left:${sp}%;width:${ep - sp}%`;
+  $('toutL').style.width = `${sp}%`;
+  $('toutR').style.width = `${100 - ep}%`;
+  $('hS').style.left = `${sp}%`;
+  $('hE').style.left = `${ep}%`;
+  setText($('hS').querySelector('.tip'), clock(t.s));
+  setText($('hE').querySelector('.tip'), clock(t.e));
+  for (const i of [$('tinS'), $('tinE')]) if (document.activeElement !== i) i.value = clock(t[i.dataset.h]);
+  const missing = missingIn(cardSummary(c), t.s, t.e);
+  setText($('tsum'), `Part is ${clock(t.e - t.s)} long · ${missing > 0.5 ? `${clock(missing)} of it not recorded yet` : 'all of it recorded'}`);
+  setText($('tsave').querySelector('b'), `${safeTitle(cardName(c))}${partSuffix({ from: t.s, to: t.e })}.mp4`);
+  const html = t.parts.join('|');
+  if ($('parts').dataset.h !== html) {
+    $('parts').dataset.h = html;
+    $('parts').replaceChildren(...t.parts.map((x) => el('span', { className: 'part', textContent: x })));
+  }
+}
+
+function toggleTrim(c) {
+  const t = trimOf(c);
+  t.on = !t.on;
+  if (t.on && !t.set) trimDefault(c, t);
+  toFrame(c.frameId, { type: 'trim-mode', sessionId: c.sessionId, on: t.on });
+  saveTrims();
+  render();
+}
+
+function saveTrimPart(c) {
+  const t = trimOf(c);
+  const range = { from: t.s, to: t.e };
+  toFrame(c.frameId, { type: 'save', sessionId: c.sessionId, range });
+  const label = `${clock(t.s)} → ${clock(t.e)}`;
+  if (!t.parts.includes(label)) t.parts.push(label);
+  saveTrims();
+  toast(`Saving part ${label}`);
+  render();
+}
+
+function parseTime(text) {
+  const m = String(text).trim().match(/^(?:(\d+):)?(?:(\d{1,2}):)?(\d{1,2}(?:\.\d+)?)$/);
+  if (!m) return null;
+  const parts = [m[1], m[2], m[3]].filter((x) => x != null).map(Number);
+  return parts.reduce((a, b) => a * 60 + b, 0);
+}
+
+// ---- name, controls, actions
 
 function renderName(c) {
   const box = $('name');
@@ -805,7 +1129,7 @@ function renderControls(c) {
   const src = $('size').querySelector('option[value="source"]');
   setText(src, c.v?.width ? `Same as source (${c.v.width}x${c.v.height})` : 'Same as source');
   let note = 'MP4';
-  if (rec?.out) note = `${rec.out.w}x${rec.out.h} · ${rec.codec?.startsWith('avc') ? 'H.264' : rec.codec || ''} · MP4`;
+  if (rec?.out) note = `${rec.out.w}x${rec.out.h} · ${rec.codec?.startsWith('avc') ? 'H.264' : rec.codec || ''}${rec.hw ? ' · hardware' : ''} · MP4`;
   else if (cont) note = 'Continuing keeps the earlier recording’s size · MP4';
   setText($('sizeNote'), note);
 }
@@ -817,12 +1141,17 @@ function renderActions(c) {
   const cont = !rec && !c.w ? matchingSession(v) : null;
   const saving = !!rec?.saving || jobsFor(c).some((j) => activeJob(j) && !j.direct);
   const live = rec || c.w;
-  const sig = JSON.stringify([c.key, !!live, saving, !!v, v?.width > 0, v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0]);
+  const trimming = !!live && canTrim(c) && trimOf(c).on;
+  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, v?.width > 0, v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0]);
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     if (live) {
-      const save = el('button', { className: 'btn primary', textContent: saving ? 'Saving…' : 'Save now', disabled: saving });
-      save.onclick = () => toFrame(c.frameId, { type: 'save', sessionId: c.sessionId });
+      const save = el('button', { className: 'btn primary', textContent: trimming ? 'Save part' : saving ? 'Saving…' : 'Save now', disabled: saving && !trimming });
+      save.onclick = () => {
+        const cur = S.model?.list.find((x) => x.key === c.key) || c;
+        if (trimming) saveTrimPart(cur);
+        else toFrame(cur.frameId, { type: 'save', sessionId: cur.sessionId });
+      };
       const stop = el('button', { className: 'btn', textContent: 'Stop' });
       stop.onclick = () => toFrame(c.frameId, { type: 'stop', sessionId: c.sessionId });
       box.replaceChildren(save, stop);
@@ -854,6 +1183,43 @@ function renderActions(c) {
   }
 }
 
+// ---- re-pass (optional)
+
+const rangesText = (rs) =>
+  rs
+    .slice(0, 3)
+    .map(([s, e]) => `${clock(s)}–${clock(e)}`)
+    .join(', ') + (rs.length > 3 ? ` +${rs.length - 3}` : '');
+
+function renderRough(c) {
+  const box = $('rough');
+  const live = c.st?.summary?.rough?.length ? c.st : null;
+  const fin = !c.st && !c.w ? finishedFor(c.v) : null;
+  const rs = live ? live.summary.rough : fin ? fin.rough : [];
+  show(box, rs.length > 0);
+  if (!rs.length) return;
+  const n = rs.length;
+  setText($('roughT'), `${fin ? 'Saved · ' : ''}${n} rough part${n > 1 ? 's' : ''} · ${rangesText(rs)}`);
+  setText(
+    $('roughSub'),
+    fin
+      ? 'The file is saved. Some parts came out choppy or without sound (the page was buffering, or the computer was busy). A re-pass is optional: RedDot plays just those parts again, records them over and saves a new file.'
+      : 'Some parts came out choppy or without sound (the page was buffering, or the computer was busy). A re-pass is optional: RedDot plays just those parts again and records them over.',
+  );
+  show($('keepAsIs'), !!fin);
+  $('repass').onclick = () => {
+    if (fin) toFrame(c.frameId, { type: 'repass', sessionId: fin.id, videoId: c.v.id });
+    else toFrame(c.frameId, { type: 'repass', sessionId: c.sessionId });
+    toast(`Re-passing ${n} part${n > 1 ? 's' : ''}`);
+  };
+  $('keepAsIs').onclick = () => {
+    if (!fin) return;
+    S.discarding.add(fin.id);
+    toSw({ op: 'keep-as-is', sessionId: fin.id }).catch(() => {});
+    render();
+  };
+}
+
 function renderNotes(c) {
   const keep = $('keepNote');
   show(keep, !!c.st && (S.keep.needClick || S.keep.unsupported));
@@ -862,7 +1228,7 @@ function renderNotes(c) {
       keep,
       S.keep.unsupported
         ? 'This browser pauses a tab in the background, so keep this tab in front while it records.'
-        : 'Switching tabs would pause this recording. Click the RedDot icon once (or press Alt+Shift+R) to keep it recording in the background.',
+        : `Switching tabs would pause this recording. Click the RedDot icon once (or press ${S.commands._execute_action || 'Alt+Shift+R'}) to keep it recording in the background.`,
     );
   const skipped = skippedFor(c);
   const auto = $('autoNote');
@@ -973,7 +1339,7 @@ function makeJobRow() {
   node.what = el('span', { className: 'job-what' });
   node.pct = el('span', { className: 'pct' });
   node.cancel = el('button', { className: 'btn small', textContent: 'Cancel' });
-  node.link = el('button', { className: 'link' });
+  node.link = el('button', { className: 'gbtn' });
   node.top.append(node.what, node.pct, node.cancel, node.link);
   node.bar = el('div', { className: 'jbar' }, el('i'));
   node.warn = el('div', { className: 'warn' });
@@ -995,7 +1361,7 @@ function makeJobRow() {
 
 function updateJobRow(node, j, c) {
   node.job = j;
-  const what = j.direct ? 'Direct copy' : 'Recording';
+  const what = j.direct ? 'Direct copy' : j.kind === 'part' ? 'Part' : 'Recording';
   const label = j.direct && c.cands.filter((x) => x.ok).length > 1 && j.label ? ` · ${j.label}` : '';
   const isStuck = stuck(j);
   const active = activeJob(j);
@@ -1011,11 +1377,12 @@ function updateJobRow(node, j, c) {
   if (isStuck) phase = `not moving for ${Math.round((Date.now() - S.moved.get(j.jobId).at) / 1000)} s`;
   node.className = `job${isStuck ? ' stuck' : ''}${j.phase === 'saved' ? ' done' : ''}${j.phase === 'error' ? ' failed' : ''}`;
   let html;
-  if (j.phase === 'saved') html = [el('b', { textContent: '✓ Saved' }), ` · ${(j.path || '').split(/[\\/]/).pop()}${j.bytes ? ` · ${mb(j.bytes)}` : ''}`];
+  const where = j.folder ? '' : j.fellBackFolder ? ` · Downloads › ${j.fellBackFolder} (the folder needs allowing again in Settings)` : '';
+  if (j.phase === 'saved') html = [el('b', { textContent: '✓ Saved' }), ` · ${(j.path || '').split(/[\\/]/).pop()}${j.bytes ? ` · ${mb(j.bytes)}` : ''}${where}`];
   else if (j.phase === 'cancelled') html = [el('b', { textContent: what }), j.by === 'browser' ? ' · cancelled in the browser' : ' · cancelled'];
   else if (j.phase === 'error') html = [el('b', { textContent: what }), ` · failed: ${j.message || 'unknown error'}`];
   else html = [el('b', { textContent: what }), `${label} · ${phase}`];
-  const sig = JSON.stringify([j.phase, phase, label, j.path, j.bytes, j.message, j.by]);
+  const sig = JSON.stringify([j.phase, phase, label, j.path, j.bytes, j.message, j.by, where]);
   if (node.what.dataset.sig !== sig) {
     node.what.dataset.sig = sig;
     node.what.replaceChildren(...html);
@@ -1039,15 +1406,15 @@ function updateJobRow(node, j, c) {
   let link = '';
   node.action = null;
   if (j.phase === 'saved' && j.downloadId != null) {
-    link = 'show';
+    link = 'Show';
     node.action = () => chrome.downloads.show(j.downloadId);
   } else if ((j.phase === 'cancelled' || j.phase === 'error') && !j.direct && c.sessionId) {
-    link = 'save again';
+    link = 'Save again';
     node.action = () => toFrame(c.frameId, { type: 'save', sessionId: c.sessionId });
   } else if ((j.phase === 'cancelled' || j.phase === 'error') && j.direct) {
     const cand = c.cands.find((x) => x.key === j.candKey);
     if (cand) {
-      link = 'copy again';
+      link = 'Copy again';
       node.action = () => startCopy(c, cand);
     }
   }
@@ -1067,11 +1434,33 @@ function renderBody() {
   if (!c) return;
   renderStatus(c);
   renderCoverage(c);
+  renderTrim(c);
+  renderRough(c);
   renderControls(c);
   renderActions(c);
   renderNotes(c);
   renderDirect(c);
   renderJobs(c);
+}
+
+// A grab: the direct copy when there is one, else a recording.
+function runGrab() {
+  const g = S.grab;
+  if (!g) return;
+  const c = S.model?.list.find((x) => x.key === g.key);
+  if (!c?.v) {
+    if (Date.now() - g.at > GRAB_WAIT_MS * 3) S.grab = null;
+    return;
+  }
+  const ok = c.cands.find((x) => x.ok);
+  if (ok) {
+    S.grab = null;
+    if (!runningCopy(ok.key)) startCopy(c, ok);
+    return;
+  }
+  if (Date.now() - g.at < GRAB_WAIT_MS) return;
+  S.grab = null;
+  if (!c.st && c.v.width && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: S.settings.rec.size || 'source', name: cardName(c) });
 }
 
 // ------------------------------------------------------------ other blocks
@@ -1103,8 +1492,8 @@ function renderOthers() {
     $('othersList'),
     rows,
     () => {
-      const go = el('button', { className: 'btn small', textContent: 'go' });
-      const li = el('li', {}, el('span', { className: 'pill rec', textContent: 'REC' }), el('div', { className: 'meta' }, el('div', { className: 'name' }), el('div', { className: 'sub' })), go);
+      const go = el('button', { className: 'btn small', textContent: 'Go to tab' });
+      const li = el('li', {}, el('span', { className: 'dot rec' }), el('div', { className: 'meta' }, el('div', { className: 'name' }), el('div', { className: 'sub' })), go);
       go.onclick = () => toSw({ op: 'focus-tab', tabId: li.tabId });
       return li;
     },
@@ -1114,15 +1503,70 @@ function renderOthers() {
       setText(li.querySelector('.name'), name);
       li.querySelector('.name').title = name;
       const where = S.tabTitles.get(s.attached.tabId);
-      setText(li.querySelector('.sub'), [amountOf(s), where && where !== name ? where : ''].filter(Boolean).join(' · '));
+      setText(li.querySelector('.sub'), [s.key?.host || '', `${amountOf(s)} recorded`, where && where !== name ? where : ''].filter(Boolean).join(' · '));
     },
+  );
+}
+
+const hostOfLink = (u) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+function continueTo(id, anchor) {
+  const links = sessionById(id)?.links || [];
+  if (links.length <= 1) {
+    toSw({ op: 'continue', sessionId: id });
+    return;
+  }
+  openPop(
+    anchor,
+    [
+      el('div', { className: 'pop-h', textContent: `Continue on which page? · ${links.length} found` }),
+      ...links.map((x) => {
+        const b = el(
+          'button',
+          { className: 'opt' },
+          el('span', { className: 'fav', textContent: (hostOfLink(x.url)[0] || '?').toUpperCase() }),
+          el('span', { className: 'ot' }, el('b', { textContent: x.label }), el('span', { textContent: shortUrl(x.url) })),
+        );
+        b.title = x.url;
+        b.onclick = () => {
+          closePop();
+          toSw({ op: 'continue', sessionId: id, url: x.url });
+        };
+        return b;
+      }),
+      el('div', { className: 'pop-sep' }),
+      (() => {
+        const input = el('input', { placeholder: 'Or paste a link', spellcheck: false });
+        const go = el('button', { className: 'btn small acc', textContent: 'Go' });
+        const run = () => {
+          const u = input.value.trim();
+          if (!/^https?:\/\//i.test(u)) {
+            input.focus();
+            return;
+          }
+          closePop();
+          toSw({ op: 'continue', sessionId: id, url: u });
+        };
+        go.onclick = run;
+        input.onkeydown = (e) => {
+          if (e.key === 'Enter') run();
+        };
+        return el('div', { className: 'paste' }, input, go);
+      })(),
+    ],
   );
 }
 
 function renderUnfinished() {
   const onPage = new Set((S.model?.list || []).map((c) => c.sessionId).filter(Boolean));
   const rows = S.sessions
-    .filter((s) => !s.attached && !S.discarding.has(s.id) && !onPage.has(s.id) && (s.unsaved || s.state === 'stopped'))
+    .filter((s) => !s.attached && !S.discarding.has(s.id) && !onPage.has(s.id) && (s.finished ? s.rough?.length : s.unsaved || s.state === 'stopped'))
     .map((s) => ({ key: s.id, s }));
   show($('unfinished'), rows.length > 0);
   keyedChildren(
@@ -1130,7 +1574,7 @@ function renderUnfinished() {
     rows,
     (r) => {
       const id = r.s.id;
-      const save = el('button', { className: 'btn small', textContent: 'Save' });
+      const save = el('button', { className: 'btn small save', textContent: 'Save' });
       save.onclick = async () => {
         const s = sessionById(id);
         const res = await toSw({ op: 'save', sessionId: id, finish: s?.state === 'stopped' });
@@ -1142,6 +1586,12 @@ function renderUnfinished() {
       };
       const drop = el('button', { className: 'btn small drop', textContent: 'Discard' });
       drop.onclick = () => {
+        if (sessionById(id)?.finished) {
+          S.discarding.add(id);
+          toSw({ op: 'keep-as-is', sessionId: id }).catch(() => {});
+          render();
+          return;
+        }
         if (S.confirmDiscard !== id) {
           S.confirmDiscard = id;
           setTimeout(() => {
@@ -1158,22 +1608,17 @@ function renderUnfinished() {
         render();
         toSw({ op: 'discard', sessionId: id }).catch(() => {});
       };
-      // One saved link opens at once; several open a list to pick from
+      // One saved page continues at once; several open a menu to pick from
       // (kit/links.js keeps at most one of each kind per recording).
-      const cont = el('button', { className: 'link cont' });
-      cont.onclick = () => {
-        const links = sessionById(id)?.links || [];
-        if (links.length <= 1) {
-          S.contMenu = null;
-          toSw({ op: 'continue', sessionId: id });
-        } else {
-          S.contMenu = S.contMenu === id ? null : id;
-        }
-        render();
-      };
-      const menu = el('div', { className: 'cmenu' }, el('div', { className: 'sub cmenu-t' }), el('div', { className: 'cmenu-l' }));
+      const cont = el('button', { className: 'btn small acc cont' });
+      cont.onclick = () => continueTo(id, cont);
       const img = el('img', { className: 'thumb', alt: '' });
-      return el('li', {}, img, el('div', { className: 'meta' }, el('div', { className: 'name' }), el('div', { className: 'sub info' }), cont), save, drop, menu);
+      return el(
+        'li',
+        { className: 'ur' },
+        el('div', { className: 'ur-top' }, img, el('div', { className: 'meta' }, el('div', { className: 'name' }), el('div', { className: 'sub info' }))),
+        el('div', { className: 'ur-acts' }, cont, el('span', { className: 'sp' }), save, drop),
+      );
     },
     (li, { s }) => {
       const name = s.name || s.title || 'video';
@@ -1185,92 +1630,155 @@ function renderUnfinished() {
       const left = s.leftAt != null && s.state === 'recording' ? `left off at ${clock(s.leftAt)}` : '';
       const why = s.closedAt ? 'tab closed' : '';
       const j = [...S.jobs.values()].filter((x) => x.sessionId === s.id && (activeJob(x) || Date.now() - (x.seenAt || 0) < JOB_SHOW_MS)).pop();
-      const info = j ? jobText(j) : [amountOf(s), why, left, s.key?.host || ''].filter(Boolean).join(' · ');
+      const info = j
+        ? jobText(j)
+        : s.finished
+          ? `Saved · ${s.rough.length} rough part${s.rough.length > 1 ? 's' : ''} · a re-pass is optional`
+          : [amountOf(s), why, left, s.key?.host || ''].filter(Boolean).join(' · ');
       setText(li.querySelector('.info'), info);
       const links = s.links || [];
       const cont = li.querySelector('.cont');
       show(cont, links.length > 0);
-      setText(cont, links.length > 1 ? 'continue where you left off ▾' : 'continue where you left off');
-      const menu = li.querySelector('.cmenu');
-      const open = S.contMenu === s.id && links.length > 1;
-      show(menu, open);
-      if (open) {
-        setText(menu.querySelector('.cmenu-t'), s.leftAt != null ? `reopen at ${clock(s.leftAt)} from` : 'reopen from');
-        keyedChildren(
-          menu.querySelector('.cmenu-l'),
-          links.map((x) => ({ key: x.kind, x })),
-          () => {
-            const b = el('button', { className: 'mi' }, el('b', {}), el('span', { className: 'sub ell' }));
-            b.onclick = () => {
-              S.contMenu = null;
-              toSw({ op: 'continue', sessionId: s.id, url: b.url });
-              render();
-            };
-            return b;
-          },
-          (b, { x }) => {
-            b.url = x.url;
-            b.title = x.url;
-            setText(b.querySelector('b'), x.label);
-            setText(b.querySelector('span'), shortUrl(x.url));
-          },
-        );
+      const csig = `${links.length}|${links[0]?.url || ''}|${!!s.finished}`;
+      if (cont.dataset.sig !== csig) {
+        cont.dataset.sig = csig;
+        cont.replaceChildren(svg(RESUME));
+        const verb = s.finished ? 'Re-pass on' : 'Continue on';
+        if (links.length > 1) cont.append(s.finished ? 'Re-pass ' : 'Continue ', el('span', { className: 'caret', textContent: '▾' }));
+        else cont.append(`${verb} ${hostOfLink(links[0]?.url) || 'its page'}`);
+        cont.title = links.length > 1 ? `${links.length} pages found: pick one` : links[0]?.url || '';
       }
-      setText(li.querySelector('.drop'), S.confirmDiscard === s.id ? 'Sure?' : 'Discard');
+      show(li.querySelector('.save'), !s.finished);
+      setText(li.querySelector('.drop'), s.finished ? 'Keep as is' : S.confirmDiscard === s.id ? 'Sure?' : 'Discard');
     },
   );
 }
 
-function renderTab() {
+// ------------------------------------------------------------ pill, footer, hover bar
+
+function renderPill() {
   const recs = (S.model?.list || []).filter((c) => c.st);
   const rolling = recs.filter((c) => !c.st.reason);
-  const dot = $('tabDot');
-  dot.className = 'dot';
-  if (rolling.length) {
-    dot.classList.add('rec');
-    setText($('tabState'), rolling.length > 1 ? `REC ${rolling.length}` : 'REC');
-  } else if (recs.length) {
-    dot.classList.add('pause');
-    setText($('tabState'), 'PAUSE');
-  } else {
-    setText($('tabState'), 'IDLE');
-  }
+  const what = rolling.length ? (rolling.length > 1 ? `REC ${rolling.length}` : 'REC') : recs.length ? 'PAUSED' : 'RedDot';
   const one = recs.length === 1 ? recs[0].st.summary : null;
-  setText($('tabPct'), one?.duration ? `${Math.floor((one.recorded / one.duration) * 100)}%` : one ? clock(one.recorded) : '');
+  const time = one ? clock(one.recorded) : '';
+  const pct = one?.duration ? Math.min(100, (one.recorded / one.duration) * 100) : null;
+  const sig = `${what}|${time}|${pct != null}`;
+  setText($('pWhat'), what);
+  setText($('pTime'), time);
+  show($('pRing'), pct != null);
+  if (pct != null) $('pRing').style.setProperty('--p', pct.toFixed(1));
+  $('pLogo').classList.toggle('live', rolling.length > 0);
+  if ($('pill').dataset.sig !== sig) {
+    $('pill').dataset.sig = sig;
+    win?.pillChanged();
+  }
+}
+
+function renderFoot() {
+  const u = S.update;
+  const has = !!u?.available;
+  document.documentElement.classList.toggle('has-upd', has);
+  setText($('upd'), has ? `v${u.latest} is out` : '');
+  $('version').title = has ? `RedDot v${u.latest} is out: open About to update` : 'About RedDot';
+}
+
+function renderHoverBar() {
+  show($('hoverbar'), S.hover);
+  $('hovBtn').classList.toggle('on', S.hover);
+  $('chipHold').classList.toggle('on', !!S.settings.hover.hold);
+  $('chipAuto').classList.toggle('on', !!S.settings.hover.auto);
 }
 
 function render() {
   S.model = buildModel();
   globalThis.__reddotDock = S; // read by the e2e tests
   pickOpen(S.model);
-  $('panel').hidden = !S.expanded;
-  $('tab').hidden = S.expanded;
-  if (S.expanded) {
-    renderCards(S.model);
-    renderBody();
-    renderOthers();
-    renderUnfinished();
-  } else {
-    renderTab();
+  runGrab();
+  renderCards(S.model);
+  renderBody();
+  renderOthers();
+  renderUnfinished();
+  renderHoverBar();
+  renderPill();
+  renderFoot();
+}
+
+// ------------------------------------------------------------ toast + menu
+
+let toastT = null;
+function toast(msg) {
+  const t = $('toast');
+  setText(t.querySelector('span'), msg);
+  t.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('on'), 2400);
+}
+
+let popEl = null;
+let popAnchor = null;
+function closePop() {
+  if (!popEl) return;
+  popEl.remove();
+  popEl = null;
+  popAnchor?.classList.remove('open-pop');
+  popAnchor = null;
+}
+
+// A menu inside the window, under (or above) its button. Sizes are taken
+// relative to the 100px probe, so the browser's way of reporting zoomed
+// sizes does not matter.
+function openPop(anchor, kids) {
+  if (popAnchor === anchor) {
+    closePop();
+    return;
   }
-  reportSize();
+  closePop();
+  const p = el('div', { className: 'pop' }, ...kids);
+  $('popLayer').append(p);
+  const k = 100 / ($('probe').getBoundingClientRect().width || 100);
+  const B = $('win').getBoundingClientRect();
+  const a = anchor.getBoundingClientRect();
+  const W = B.width * k;
+  const H = B.height * k;
+  p.style.maxWidth = `${W - 16}px`;
+  const w = p.offsetWidth;
+  const h = p.offsetHeight;
+  let x = (a.left - B.left) * k;
+  let y = (a.bottom - B.top) * k + 6;
+  let ox = 'left';
+  let oy = 'top';
+  if (x + w > W - 8) {
+    x = Math.max(8, (a.right - B.left) * k - w);
+    ox = 'right';
+  }
+  if (y + h > H - 8) {
+    y = Math.max(8, (a.top - B.top) * k - h - 6);
+    oy = 'bottom';
+  }
+  Object.assign(p.style, { left: `${Math.max(8, x)}px`, top: `${Math.max(8, y)}px` });
+  p.style.setProperty('--ox', ox);
+  p.style.setProperty('--oy', oy);
+  popEl = p;
+  popAnchor = anchor;
+  anchor.classList.add('open-pop');
+  p.querySelector('input')?.focus({ preventScroll: true });
 }
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (popEl && !e.target.closest('.pop') && !popAnchor?.contains(e.target)) closePop();
+  },
+  true,
+);
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closePop();
+});
 
-// ------------------------------------------------------------ size + wiring
+// ------------------------------------------------------------ wiring
 
-let lastSize = '';
-function reportSize() {
-  // Widths come from the design, not the current layout: while retracted the
-  // frame is tab-sized, so the root cannot tell how wide the panel wants to be.
-  // The height is the panel's natural height (header + all content + footer);
-  // the host caps it at the window and the content then scrolls.
-  const w = (S.expanded ? tokens.dock.width : tokens.dock.tabWidth) + 8;
-  const h = S.expanded ? $('head').offsetHeight + $('scroll').scrollHeight + $('foot').offsetHeight + 2 + 8 : $('root').offsetHeight + 2;
-  const sig = `${w}x${h}`;
-  if (sig === lastSize) return;
-  lastSize = sig;
-  parent.postMessage({ reddot: 'size', w, h }, '*');
-}
+const touch = () => document.documentElement.classList.contains('touch');
+let win = null;
 
 function prune() {
   const now = Date.now();
@@ -1278,17 +1786,104 @@ function prune() {
   for (const [id, st] of S.status) if (now - st.at > STATUS_STALE_MS * 4) S.status.delete(id);
 }
 
+function arrive() {
+  const w = $('win');
+  w.classList.remove('arrive');
+  void w.offsetWidth;
+  w.classList.add('arrive');
+}
+
 function wire() {
-  $('retract').onclick = () => {
-    S.expanded = false;
-    render();
-  };
-  $('tab').onclick = () => {
-    S.expanded = true;
-    render();
-  };
+  win.wire({ bar: $('wbar'), edges: [...document.querySelectorAll('.rz')] });
   $('close').onclick = () => parent.postMessage({ reddot: 'close' }, '*');
-  const openCard = () => S.model?.list.find((c) => c.key === S.open) || null;
+  $('minBtn').onclick = () => win.minimise();
+  $('pillOpen').onclick = () => {
+    win.restore();
+    arrive();
+  };
+  $('pill').addEventListener('click', () => {
+    if (!win.min) arrive();
+  });
+  $('hubBtn').onclick = () => toSw({ op: 'open-hub', hash: 'now' }).catch(() => {});
+  $('openHub').onclick = () => toSw({ op: 'open-hub', hash: touch() ? 'unf' : 'now' }).catch(() => {});
+  $('version').onclick = () => toSw({ op: 'open-hub', hash: 'set/g-about' }).catch(() => {});
+  $('hovBtn').onclick = () => {
+    S.hover = !S.hover;
+    render();
+    toSw({ op: 'hover-set', tabId, on: S.hover }).catch(() => {});
+  };
+  $('chipHold').onclick = () => setSetting('hover.hold', !S.settings.hover.hold);
+  $('chipAuto').onclick = () => setSetting('hover.auto', !S.settings.hover.auto);
+  $('clearCaught').onclick = () => {
+    S.caught.clear();
+    toTab({ type: 'release-caught', all: true });
+    render();
+  };
+  $('trimBtn').onclick = () => {
+    const c = openCard();
+    if (c) toggleTrim(c);
+  };
+  for (const h of [$('hS'), $('hE')]) {
+    h.addEventListener('pointerdown', (e) => {
+      const c = openCard();
+      if (!c || !canTrim(c) || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        h.setPointerCapture(e.pointerId);
+      } catch {
+        /* fine */
+      }
+      h.classList.add('dragging');
+      const k = h.dataset.h;
+      const t0 = trimOf(c)[k];
+      const sx = e.screenX;
+      // Screen px per second of the bar: the window's scale, whatever the page's zoom.
+      const perSec = ($('bar').offsetWidth * (win.scale || 1)) / trimScale(c);
+      const mv = (ev) => {
+        setTrim(c, k, t0 + (ev.screenX - sx) / Math.max(0.001, perSec));
+        peek(c, trimOf(c)[k]);
+      };
+      const up = () => {
+        h.classList.remove('dragging');
+        h.removeEventListener('pointermove', mv);
+        h.removeEventListener('pointerup', up);
+        h.removeEventListener('pointercancel', up);
+        saveTrims();
+      };
+      h.addEventListener('pointermove', mv);
+      h.addEventListener('pointerup', up);
+      h.addEventListener('pointercancel', up);
+      peek(c, t0);
+    });
+  }
+  for (const i of [$('tinS'), $('tinE')]) {
+    i.addEventListener('change', () => {
+      const c = openCard();
+      if (!c) return;
+      const v = parseTime(i.value);
+      if (v == null) {
+        renderTrim(c);
+        return;
+      }
+      setTrim(c, i.dataset.h, v);
+      peek(c, trimOf(c)[i.dataset.h]);
+      saveTrims();
+    });
+    i.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') i.blur();
+    });
+  }
+  for (const b of document.querySelectorAll('.tnow')) {
+    b.onclick = () => {
+      const c = openCard();
+      if (!c) return;
+      const now = c.st?.at ?? c.v?.time;
+      if (now == null) return;
+      setTrim(c, b.dataset.h, now);
+      saveTrims();
+    };
+  }
   $('name').oninput = () => {
     const c = openCard();
     if (!c) return;
@@ -1322,8 +1917,6 @@ function wire() {
   $('recordAll').onclick = () => {
     for (const c of eligibleForAll(S.model)) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: $('size').value, name: cardName(c) });
   };
-  new ResizeObserver(reportSize).observe($('root'));
-  new ResizeObserver(reportSize).observe($('cards'));
   const now = () => {
     scan();
     refreshSessions();
@@ -1332,16 +1925,85 @@ function wire() {
     if (document.visibilityState === 'visible') now();
   });
   window.addEventListener('focus', now);
+  // Trim left on when the dock goes: auto-save must not wait for a dock that is gone.
+  addEventListener('pagehide', () => {
+    for (const c of S.model?.list || []) {
+      if (c.sessionId && S.trims.get(c.sessionId)?.on) toFrame(c.frameId, { type: 'trim-mode', sessionId: c.sessionId, on: false });
+    }
+  });
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === 'local' && ch.update) {
+      S.update = ch.update.newValue || null;
+      renderFoot();
+    }
+  });
+}
+
+async function readCommands() {
+  try {
+    for (const c of await chrome.commands.getAll()) S.commands[c.name] = c.shortcut || '';
+  } catch {
+    /* no commands API */
+  }
+  setText($('grabKey'), S.commands.grab || 'no key set');
+  $('hovBtn').title = `Hover mode: catch previews${S.commands['hover-mode'] ? ` (${S.commands['hover-mode']})` : ''}`;
+}
+
+// The page's viewport, from the host (asked for once, answered on resize).
+function viewportOnce(ms = 400) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), ms);
+    const on = (e) => {
+      if (e.source !== parent || e.data?.reddot !== 'viewport') return;
+      clearTimeout(t);
+      removeEventListener('message', on);
+      resolve(e.data);
+    };
+    addEventListener('message', on);
+    parent.postMessage({ reddot: 'want-viewport' }, '*');
+  });
 }
 
 async function init() {
   applyTokens();
-  loadTyped().then(render);
-  // The footer says which kind of device the dock tailored itself to.
-  $('version').textContent = `v${chrome.runtime.getManifest().version}${platform().mobile ? ' · phone' : ''}`;
+  S.settings = await getSettings().catch(() => withDefaults(null));
+  applyTheme(document.documentElement, S.settings);
+  await loadTyped();
+  try {
+    const got = await chrome.storage.local.get([TRIMS_KEY, 'update']);
+    for (const [id, t] of Object.entries(got[TRIMS_KEY] || {})) S.trims.set(id, { ...t, on: false });
+    S.update = got.update || null;
+  } catch {
+    /* none yet */
+  }
+  win = createWindow({ tabId, root: document.documentElement, win: $('win'), pill: $('pill'), probe: $('probe') });
+  const vp = await viewportOnce();
+  if (vp) win.viewport(vp);
+  await win.init(S.settings);
+  addEventListener('message', (e) => {
+    if (e.source === parent && e.data?.reddot === 'viewport') win.viewport(e.data);
+  });
+  onSettings((s) => {
+    S.settings = s;
+    applyTheme(document.documentElement, s);
+    win.settings(s);
+    render();
+  });
+  watchSystem(() => {
+    applyTheme(document.documentElement, S.settings);
+    win.settings(S.settings);
+  });
+  $('vt').textContent = `v${chrome.runtime.getManifest().version}`;
+  document.documentElement.classList.toggle('phone', platform().mobile);
   wire();
+  readCommands();
+  try {
+    S.hover = !!(await toSw({ op: 'hover-state', tabId }))?.on;
+  } catch {
+    /* worker starting */
+  }
   render();
-  reportSize();
+  if (!win.min) arrive();
   requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage({ reddot: 'ready' }, '*')));
   // The top frame already has the agent (it made this dock); other frames
   // join as they get it, and the scan after that picks up their videos.

@@ -37,7 +37,7 @@ export class AudioPlacer {
       const gap = t0 - this.cursor;
       if (gap > SLOP) {
         const fill = Math.round(Math.min(gap, MAX_FILL) * OUT_RATE);
-        out.push({ t: this.cursor, planes: [new Float32Array(fill), new Float32Array(fill)] });
+        out.push({ t: this.cursor, planes: [new Float32Array(fill), new Float32Array(fill)], fill: true });
         this.cursor += fill / OUT_RATE;
         this.reset();
       } else if (gap < -SLOP) {

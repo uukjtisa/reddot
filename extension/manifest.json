@@ -5,24 +5,77 @@
   "description": "Records the videos playing on a page onto their own timelines, in several tabs at once; survives redirects, ads and closed tabs, and saves an MP4 whenever you want.",
   "minimum_chrome_version": "120",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsXQdp2UUm4BKwK9hC/WoFHUVwbhaMxqEeBnlyFi0ZFwvytvO/PONQnPg4W3ccjwLzcwoMa65mKqkpI6ey8XbbGZHAhY354JVcr0h2YcQJ6mgXJ3g6ohRmzxwKADqNlwVK8HYt2Gjl5ZnL4MZVziNFr21Je9CQvR3tTeuquXotUuoIFonCHDAn4pS4V5+iddA7v6uJyT73T/8XiKG4/o6HTjHEDXCHyTPpfImSxbMjZK3qJOFgq35QmzWOVL/HcMuJ4HrGBmZ+f/aYdyTeylvRP8dUjm029xqrplrmmkU4xxsy6YW9Fg7kfLvqFchKHVyRZG721FYFn5/jA76FsmIcwIDAQAB",
-  "permissions": ["scripting", "downloads", "webRequest", "webNavigation", "storage", "offscreen", "tabCapture", "alarms", "declarativeNetRequestWithHostAccess"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background/service-worker.js", "type": "module" },
+  "permissions": [
+    "scripting",
+    "downloads",
+    "downloads.open",
+    "webRequest",
+    "webNavigation",
+    "storage",
+    "offscreen",
+    "tabCapture",
+    "alarms",
+    "declarativeNetRequestWithHostAccess",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "incognito": "split",
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
   "action": {
     "default_title": "RedDot (Alt+Shift+R)",
-    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
   },
-  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "options_ui": {
+    "page": "hub/hub.html",
+    "open_in_tab": true
+  },
   "commands": {
     "_execute_action": {
-      "suggested_key": { "default": "Alt+Shift+R" },
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
       "description": "Show or hide the recorder dock"
+    },
+    "grab": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Grab the video under the pointer (direct copy, or record it)"
+    },
+    "hover-mode": {
+      "suggested_key": {
+        "default": "Alt+Shift+H"
+      },
+      "description": "Turn hover mode on or off (catch previews)"
     }
   },
   "web_accessible_resources": [
     {
-      "resources": ["content/*", "kit/*", "dock/*", "vendor/*"],
-      "matches": ["<all_urls>"]
+      "resources": [
+        "content/*",
+        "kit/*",
+        "dock/*",
+        "vendor/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ]
 }

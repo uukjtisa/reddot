@@ -19,8 +19,38 @@ export function copyExt(candidate) {
   return (/\.(mp4|webm|m4v|mov|mkv)(\?|#|$)/i.exec(candidate.url || '')?.[1] || 'mp4').toLowerCase();
 }
 
-export function outputName(title, { partial = false, ext = 'mp4' } = {}) {
-  return `${FOLDER}/${safeTitle(title)}${partial ? ' (partial)' : ''}.${ext}`;
+// A folder name typed on a phone (Settings, Save to): one folder inside
+// Downloads, nothing the file system refuses.
+export function safeFolder(name) {
+  const t = String(name || '').replace(ILLEGAL, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/g, '');
+  return !t || RESERVED.test(t) ? FOLDER : t.slice(0, 60);
+}
+
+// Media seconds as they appear in a file name: dots, never ':' (not allowed
+// in Windows file names). 72 -> "1.12", 3725 -> "1.02.05".
+export function fileClock(s) {
+  s = Math.max(0, Math.round(Number(s) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  const r = String(s % 60).padStart(2, '0');
+  return h ? `${h}.${String(m).padStart(2, '0')}.${r}` : `${m}.${r}`;
+}
+
+// Trim's Save part: "name (0.12 → 0.40)".
+export const partSuffix = (range) => (range ? ` (${fileClock(range.from)} → ${fileClock(range.to)})` : '');
+
+// The saved file's path inside Downloads.
+//   format: 'n' name, 's' name + site, 'd' name + date (Settings, File name)
+//   folder: the folder inside Downloads ('' for none)
+export function outputName(title, { partial = false, ext = 'mp4', suffix = '', format = 'n', site = '', date = null, folder = FOLDER } = {}) {
+  let base = safeTitle(title);
+  if (format === 's' && site) base = `${base} · ${safeTitle(site, '')}`.trim();
+  if (format === 'd') {
+    const d = date ? new Date(date) : new Date();
+    base = `${base} · ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  const file = `${base}${suffix}${partial ? ' (partial)' : ''}.${ext}`;
+  return folder ? `${safeFolder(folder)}/${file}` : file;
 }
 
 // A direct copy's file name, when it reads like a title a person gave it

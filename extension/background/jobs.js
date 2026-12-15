@@ -8,6 +8,7 @@ import { caps } from './caps.js';
 import * as store from './store.js';
 import { Timeline } from '../content/timeline.js';
 import { outputName, copyExt } from '../kit/names.js';
+import { getSettings } from '../kit/settings.js';
 import { attached, broadcast, settle, ensureSink, sessionValue } from './state.js';
 import { sendReferrer, dropRules } from './net.js';
 
@@ -74,7 +75,7 @@ export async function listJobs() {
 // auto: the recorder's own save when the bar fills. It is skipped when a
 // direct copy of the same video (same tab, same length) is already running
 // or done: that is the duplicate the user would otherwise cancel by hand.
-export async function startSave(sessionId, { finish = false, auto = false } = {}) {
+export async function startSave(sessionId, { finish = false, auto = false, range = null } = {}) {
   await settle(sessionId, 5000);
   const jobId = crypto.randomUUID();
   if (auto) {
@@ -90,8 +91,8 @@ export async function startSave(sessionId, { finish = false, auto = false } = {}
     }
   }
   await ensureSink();
-  await setJob(jobId, { sessionId, phase: 'start', pct: 0, kind: 'recording' });
-  broadcast({ to: 'sink', op: 'save', jobId, sessionId, finish });
+  await setJob(jobId, { sessionId, phase: 'start', pct: 0, kind: range ? 'part' : 'recording', range: range || null });
+  broadcast({ to: 'sink', op: 'save', jobId, sessionId, finish: range ? false : finish, range: range || null });
   return jobId;
 }
 
@@ -105,16 +106,22 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
   if (running) return running.jobId;
   const jobId = crypto.randomUUID();
   const rule = await sendReferrer(candidate.url, referrer).catch(() => null);
-  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', rule };
-  if (candidate.kind === 'file') {
+  const site = hostOf(referrer || candidate.url);
+  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', rule, site };
+  const set = await getSettings();
+  // A plain file goes to the browser's downloads as it is, unless a folder
+  // was chosen (Save to): then it is fetched here and written there.
+  const toFolder = !!set.save.folder && !set.save.ask;
+  if (candidate.kind === 'file' && !toFolder) {
     const ext = copyExt({ ...candidate, kind: 'file' });
     await setJob(jobId, { ...base, phase: 'downloading', pct: 0 });
-    await download({ jobId, sessionId: null, direct: true, title, url: candidate.url, filename: outputName(title, { ext }), external: true });
+    const filename = outputName(title, { ext, format: set.save.fileName, site, folder: set.save.phFolder || 'RedDot' });
+    await download({ jobId, sessionId: null, direct: true, title, url: candidate.url, filename, ext, site, external: true });
     return jobId;
   }
   await ensureSink();
   await setJob(jobId, { ...base, phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: candidate.url, title });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: candidate.url, title, ext: copyExt(candidate), site });
   return jobId;
 }
 
@@ -125,7 +132,22 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
 async function fetchInstead(job) {
   await ensureSink();
   await setJob(job.jobId, { phase: 'downloading', pct: 0, downloadId: null, fellBack: true });
-  broadcast({ to: 'sink', op: 'fastpath', jobId: job.jobId, kind: 'file', url: job.url, filename: job.filename, title: job.title });
+  broadcast({ to: 'sink', op: 'fastpath', jobId: job.jobId, kind: 'file', url: job.url, title: job.title, ext: job.ext || 'mp4', site: job.site || '' });
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+// The sink wrote the file into the folder picked in Settings itself.
+export async function savedDirect(msg) {
+  const known = (await sessionValue('jobs', {}))[msg.jobId] || {};
+  if (known.phase === 'cancelled') return;
+  await afterSaved({ ...msg, direct: !!known.direct, title: known.title || '', folder: true }, msg.path, msg.bytes || 0);
 }
 
 // Cancel a save wherever it is: building or copying in the sink, or being
@@ -152,15 +174,18 @@ export async function handOff(msg) {
     broadcast({ to: 'sink', op: 'revoke', url: msg.url });
     return;
   }
-  await setJob(msg.jobId, { phase: 'writing', pct: 1 });
+  await setJob(msg.jobId, { phase: 'writing', pct: 1, fellBackFolder: !!msg.fellBackFolder });
   await download({ ...msg, direct: !!known.direct, title: known.title || '' });
 }
 
 async function download(job) {
   if (!caps.downloads) return downloadByLink(job);
   let id;
+  const set = await getSettings();
+  // Ask where to save each file (Settings): the browser's Save as dialog.
+  const saveAs = !!set.save.ask && !caps.mobile;
   try {
-    id = await chrome.downloads.download({ url: job.url, filename: job.filename, conflictAction: 'uniquify', saveAs: false });
+    id = await chrome.downloads.download({ url: job.url, filename: job.filename, conflictAction: 'uniquify', saveAs });
   } catch (e) {
     if (!job.external) broadcast({ to: 'sink', op: 'revoke', url: job.url });
     await setJob(job.jobId, { phase: 'error', message: String(e?.message || e) });
@@ -191,7 +216,7 @@ async function settleDownload(id) {
   claimed.add(id);
   await chrome.storage.session.remove(DL(id));
   if (!job.external) broadcast({ to: 'sink', op: 'revoke', url: job.url });
-  if (item.state === 'complete') await afterSaved(job, item.filename || '', item.fileSize || item.totalBytes || 0);
+  if (item.state === 'complete') await afterSaved({ ...job, downloadId: id }, item.filename || '', item.fileSize || item.totalBytes || 0);
   else if (item.error === 'USER_CANCELED') {
     // Cancelled in the browser's own download UI: not a failure, and a
     // recording's data is untouched.
@@ -258,10 +283,17 @@ async function afterSaved(job, path, bytes) {
           /* gone */
         }
       };
-      if (job.finish || (s.state === 'stopped' && everything)) {
+      if (job.part) {
+        // Trim's Save part: the recording itself goes on as it was.
+        tell({ op: 'save-ended' });
+      } else if (job.finish || (s.state === 'stopped' && everything)) {
         tell({ op: 'finished', path });
         attached.delete(job.sessionId);
-        await store.deleteSession(job.sessionId);
+        // Finished with rough stretches: kept (not deleted) so they can be
+        // re-passed later, which is optional. It goes once a re-pass saves it
+        // clean, when it is kept as it is, or after the unfinished period.
+        if (sum.rough?.length) await store.patchSession(job.sessionId, { state: 'finished', finishedAt: Date.now(), savedRecorded: job.recorded, savedPath: path });
+        else await store.deleteSession(job.sessionId);
       } else {
         await store.patchSession(job.sessionId, { savedRecorded: job.recorded });
         tell({ op: 'saved', recorded: job.recorded, path });
@@ -273,8 +305,11 @@ async function afterSaved(job, path, bytes) {
   await setJob(job.jobId, { phase: 'saved', path, bytes, partial: !!job.partial, pct: 1 });
 }
 
-// History for the extension's hub page: one entry per saved file.
+// History for the extension's hub page: one entry per saved file (unless
+// Settings, Storage & history turns it off).
 async function remember(job, s, path, bytes) {
+  const set = await getSettings();
+  if (!set.store.history) return;
   const { history = [] } = await chrome.storage.local.get('history');
   history.unshift({
     id: job.jobId,
@@ -286,9 +321,13 @@ async function remember(job, s, path, bytes) {
     recorded: job.recorded ?? null,
     duration: s?.key?.duration ?? null,
     partial: !!job.partial,
+    part: !!job.part,
     direct: !!job.direct,
-    link: s?.link || s?.key?.url || null,
-    host: s?.key?.host || null,
+    folder: !!job.folder,
+    downloadId: job.downloadId ?? null,
+    sessionId: s && !job.part && s.state !== 'recording' ? s.id : null,
+    link: s?.link || s?.key?.url || job.referrer || null,
+    host: s?.key?.host || job.site || null,
     thumb: s?.thumb || null,
   });
   await chrome.storage.local.set({ history: history.slice(0, HISTORY_MAX) });

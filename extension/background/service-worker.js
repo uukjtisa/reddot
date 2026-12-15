@@ -17,7 +17,9 @@ import { fromB64 } from '../kit/b64.js';
 import { sameVideo } from '../kit/names.js';
 import { Timeline } from '../content/timeline.js';
 import { attached, enqueue, broadcast, settle, liveTabs, sessionValue } from './state.js';
-import { startSave, startFastpath, cancelJob, handOff, listJobs, noteSinkJob } from './jobs.js';
+import { startSave, startFastpath, cancelJob, handOff, listJobs, noteSinkJob, savedDirect } from './jobs.js';
+import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup } from './extras.js';
+import { checkUpdate } from './updates.js';
 import { allowReading, dropTabRules } from './net.js';
 import { candidates, forgetTab } from './manifests.js';
 import {
@@ -33,6 +35,7 @@ import {
   continueSession,
   continueFor,
   continueDone,
+  recordingStarted,
 } from './tabs.js';
 
 const RESUME_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -148,7 +151,10 @@ async function openSession(msg, port, tabId) {
   } else {
     // Record pressed: continue an unfinished recording of the same clip,
     // unless one is being recorded right now (by another player or tab).
-    const matches = all.filter((x) => sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated);
+    // A finished recording kept for a re-pass is not continued by Record:
+    // it is complete, and would only save the same file again.
+    const matches = all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated);
+    if (msg.fresh) for (const m of all.filter((x) => x.state === 'finished' && sameVideo(x.key, msg.key))) await discard(m.id);
     if (msg.fresh) for (const m of matches) await discard(m.id);
     else s = matches[0] || null;
   }
@@ -255,6 +261,10 @@ async function summaries() {
         duration: sum.duration,
         gaps: sum.gaps.length,
         complete: sum.complete,
+        rough: sum.rough,
+        finished: s.state === 'finished',
+        finishedAt: s.finishedAt || null,
+        savedPath: s.savedPath || null,
         unsaved: sum.recorded - (s.savedRecorded || 0) > 0.5,
       };
     });
@@ -283,7 +293,7 @@ chrome.runtime.onConnect.addListener((port) => {
           sessionId = res.session.id;
           attached.set(sessionId, { port, tabId, frameId });
           continueDone(tabId, sessionId);
-          ensureKeepAlive(tabId);
+          recordingStarted(tabId);
         }
         reply(msg.rid, res);
         break;
@@ -325,7 +335,7 @@ chrome.runtime.onConnect.addListener((port) => {
         break;
       }
       case 'save':
-        startSave(msg.session, { finish: !!msg.finish, auto: !!msg.auto });
+        startSave(msg.session, { finish: !!msg.finish, auto: !!msg.auto, range: msg.range || null });
         break;
       case 'stop': {
         const id = msg.session;
@@ -407,7 +417,31 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'jobs':
         return listJobs();
       case 'save':
-        return { jobId: await startSave(msg.sessionId, { finish: !!msg.finish }) };
+        return { jobId: await startSave(msg.sessionId, { finish: !!msg.finish, range: msg.range || null }) };
+      case 'saved-direct':
+        await savedDirect(msg);
+        return { ok: true };
+      // Keep a finished recording as it is: its rough parts are not re-passed.
+      case 'keep-as-is': {
+        const s = await store.getSession(msg.sessionId);
+        if (s?.state === 'finished') await store.deleteSession(msg.sessionId);
+        broadcast({ type: 'sessions-changed' });
+        return { ok: true };
+      }
+      case 'open-hub':
+        return openHub(msg.hash || '');
+      case 'hover-state':
+        return { on: await hoverState(msg.tabId ?? sender.tab?.id) };
+      case 'hover-set':
+        return setHover(msg.tabId ?? sender.tab?.id, !!msg.on, { inject, openDock });
+      case 'auto-open':
+        return autoOpen(sender.tab?.id, msg.url || sender.tab?.url || '', { inject, openDock });
+      case 'update-check':
+        return checkUpdate().catch((e) => ({ error: String(e?.message || e) }));
+      case 'cleanup':
+        return { removed: await cleanup() };
+      case 'zoom':
+        return { zoom: await chrome.tabs.getZoom(msg.tabId ?? sender.tab?.id).catch(() => 1) };
       case 'discard':
         await discard(msg.sessionId);
         return { ok: true };
@@ -505,5 +539,7 @@ chrome.storage.local.get('reopenDock').then(({ reopenDock }) => {
   if (Date.now() - reopenDock.at < 60000) reviveTabs(reopenDock.tabId);
 });
 
+installExtras({ inject, openDock });
+
 // Test hook for the end-to-end suite (harmless in normal use).
-globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs };
+globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }) };

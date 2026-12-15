@@ -109,9 +109,18 @@ async function press(frame, sel) {
   return pressLoc(frame, frame.locator(sel).first(), sel);
 }
 
+// Round B animates (cards open, the pill grows in): a target is pressed once
+// its box holds still across two reads, or the click lands where it was.
 async function pressLoc(frame, loc, what = 'element') {
   await settle(frame);
-  const box = await until(() => loc.boundingBox(), { what: `${what} on screen` });
+  let prev = null;
+  const box = await until(async () => {
+    const b = await loc.boundingBox();
+    const still = b && prev && ['x', 'y', 'width', 'height'].every((k) => Math.abs(b[k] - prev[k]) < 0.5);
+    prev = b;
+    if (!still) await sleep(80);
+    return still && b;
+  }, { what: `${what} on screen` });
   await frame.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
@@ -412,7 +421,7 @@ const scenarios = {
     await sleep(800);
     const fit = await page.evaluate(() => ({ dock: document.querySelector('reddot-dock').getBoundingClientRect().width, screen: innerWidth }));
     expect(fit.dock <= fit.screen, 'the dock fits a phone-wide screen', fit);
-    const panel = await dock.evaluate(() => ({ panel: document.querySelector('.panel').getBoundingClientRect().width, frame: innerWidth }));
+    const panel = await dock.evaluate(() => ({ panel: document.querySelector('.win').getBoundingClientRect().width, frame: innerWidth }));
     expect(panel.panel <= panel.frame, 'the panel fits its frame', panel);
     // The dock (its own frame) tells a phone from a computer.
     const dcdp = await page.context().newCDPSession(dock);
@@ -521,15 +530,30 @@ const scenarios = {
     checkFile(a, { duration: 20, lossy: true });
     const frames = a.streams.find((s) => s.type === 'video').frames;
     // Finished means deleted: nothing may be left behind in storage, even
-    // chunks that were still in flight when the save completed.
+    // chunks that were still in flight when the save completed. The one
+    // exception (round B): frames 2x dropped make rough parts, and a finished
+    // recording with rough parts is kept for an optional re-pass until Keep
+    // as is lets it go.
     await sleep(2000);
-    const left = await env.sw.evaluate(async () => {
+    const countLeft = () => env.sw.evaluate(async () => {
       const db = await globalThis.__reddot.store.openDb();
       const count = (name) => new Promise((r) => { const q = db.transaction(name).objectStore(name).count(); q.onsuccess = () => r(q.result); });
       return { sessions: await count('sessions'), chunks: await count('chunks') };
     });
-    expect(left.sessions === 0 && left.chunks === 0, 'finished recording left data in storage', left);
-    return { duration: a.duration, sync: a.syncMedian, frames: `${frames}/600`, flashes: `${a.flashes}/20` };
+    let left = await countLeft();
+    let rough = null;
+    if (left.sessions || left.chunks) {
+      const kept = (await sessionsOf(env))[0];
+      rough = kept?.rough?.length ?? 0;
+      expect(left.sessions === 1 && kept?.state === 'finished' && rough > 0, 'finished recording left data in storage', { left, state: kept?.state, rough });
+      await env.sw.evaluate(async (id) => {
+        const s = await globalThis.__reddot.store.getSession(id);
+        if (s?.state === 'finished') await globalThis.__reddot.store.deleteSession(id);
+      }, kept.id);
+      left = await countLeft();
+      expect(left.sessions === 0 && left.chunks === 0, 'Keep as is left data in storage', left);
+    }
+    return { duration: a.duration, sync: a.syncMedian, frames: `${frames}/600`, flashes: `${a.flashes}/20`, keptRough: rough };
   },
 
   // A real buffering stall (Media Source starved mid-play): recording pauses,
@@ -658,8 +682,9 @@ const scenarios = {
     return { coverage: cov, duringAd: during, duration: a.duration, sync: a.syncMedian };
   },
 
-  // The dock's own controls: go-fill jumps to a hole, retract/expand, the
-  // strip on the player, and hiding the dock leaves the recording running.
+  // The dock's own controls: go-fill jumps to a hole, minimise to the pill
+  // and back, the strip on the player, and hiding the dock leaves the
+  // recording running.
   async dock(env) {
     const page = await openPlayer(env, '/play.html?src=sync30.mp4');
     const dock = await activate(env, page);
@@ -671,7 +696,7 @@ const scenarios = {
       document.querySelector('video').currentTime = 10;
     });
     await playTo(page, 13);
-    await waitText(dock, '#gaps', /go fill/);
+    await waitText(dock, '#gaps', /go fill/i);
     const strip = await page.evaluate(() => {
       const s = document.querySelector('reddot-strip');
       return s ? s.getBoundingClientRect().height : 0;
@@ -684,9 +709,9 @@ const scenarios = {
     const width = () => page.evaluate(() => document.querySelector('reddot-dock').getBoundingClientRect().width);
     const open = await width();
     const presses = [];
-    presses.push(await pressUntil(dock, '#retract', async () => (await width()) < open / 2, 'retracted dock'));
-    const tab = await text(dock, '#tabState');
-    presses.push(await pressUntil(dock, '#tab', async () => (await width()) >= open - 1, 'expanded dock'));
+    presses.push(await pressUntil(dock, '#minBtn', async () => (await width()) < open / 2, 'minimised dock'));
+    const tab = await waitText(dock, '#pWhat', /REC/);
+    presses.push(await pressUntil(dock, '#pillOpen', async () => (await width()) >= open - 1, 'restored dock'));
 
     const secs = (s) => {
       const m = /(\d+):(\d+) of/.exec(s);
@@ -701,6 +726,184 @@ const scenarios = {
     const cov = await text(dock2, '#covText');
     expect(secs(cov) >= before + 2, 'recording did not keep going while the dock was hidden', { before, cov });
     return { strip, tab, coverage: `${before}s -> ${cov}`, presses: presses.join('/') };
+  },
+
+  // The floating window (round B): it follows the pointer exactly, at 100%
+  // and under page zoom (his "never too small": the same size on screen at
+  // any zoom), a double click puts it back, the pill moves by exactly the drag.
+  async window(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    const rect = () => page.evaluate(() => { const r = document.querySelector('reddot-dock').getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; });
+    const setZoom = (z) => env.sw.evaluate(async (zz) => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.setZoom(t.id, zz); }, z);
+    const barAt = async () => { await settle(dock); const b = await dock.locator('#wbar .title').boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const drag = async (p, dx, dy) => {
+      await page.mouse.move(p.x, p.y);
+      await page.mouse.down();
+      // About one move per frame, like a hand: back-to-back moves outran the frame.
+      for (let i = 1; i <= 10; i++) {
+        await page.mouse.move(p.x + (dx * i) / 10, p.y + (dy * i) / 10);
+        await sleep(16);
+      }
+      await page.mouse.up();
+      await sleep(600);
+    };
+    const out = {};
+    let w1 = null;
+    for (const zoom of [1, 1.25]) {
+      await setZoom(zoom);
+      await sleep(900);
+      const p = await barAt();
+      await page.mouse.dblclick(p.x, p.y);
+      await sleep(700);
+      const a = await rect();
+      if (w1 == null) w1 = a.w;
+      else expect(Math.abs(a.w * zoom - w1) <= 4, 'the dock keeps its size on screen under page zoom', { w1, w: a.w, zoom });
+      await drag(await barAt(), -200, 0);
+      const b = await rect();
+      expect(Math.abs(b.x - a.x + 200) <= 3 && Math.abs(b.y - a.y) <= 3, `the window follows the pointer at ${zoom * 100}%`, { a, b });
+      const p2 = await barAt();
+      await page.mouse.dblclick(p2.x, p2.y);
+      const back = await until(async () => { const c = await rect(); return Math.abs(c.x - a.x) <= 2 && c; }, { what: 'double click puts it back' });
+      out[zoom] = { a, b, back };
+    }
+    await setZoom(1);
+    await sleep(700);
+    const open = (await rect()).w;
+    await pressUntil(dock, '#minBtn', async () => (await rect()).w < open / 2, 'the pill');
+    // The pill grows in (motion): measure it once it holds still.
+    let prevR = null;
+    const pa = await until(async () => {
+      const r = await rect();
+      const same = prevR && r.h > 0 && JSON.stringify(r) === JSON.stringify(prevR);
+      prevR = r;
+      if (!same) await sleep(150);
+      return same && r;
+    }, { what: 'the pill settled' });
+    await settle(dock);
+    const pb = await dock.locator('#pWhat').boundingBox();
+    await drag({ x: pb.x + pb.width / 2, y: pb.y + pb.height / 2 }, -150, 80);
+    const pc = await rect();
+    const inside = await dock.evaluate(() => {
+      const r = document.getElementById('pill').getBoundingClientRect();
+      const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { pill: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)], view: [innerWidth, innerHeight], at: at && (at.id || at.className) };
+    });
+    expect(Math.abs(pc.x - pa.x + 150) <= 3 && Math.abs(pc.y - pa.y - 80) <= 3, 'the pill moves by exactly the drag', { pa, pc, pb, inside });
+    await pressUntil(dock, '#pillOpen', async () => (await rect()).w >= open - 1, 'restored from the pill');
+    return { widthAt100: w1, at125: out[1.25].a.w, pill: `${pa.x},${pa.y} -> ${pc.x},${pc.y}` };
+  },
+
+  // Trim (round B): a part of a recording saved on its own, named with its
+  // times; the selection stays for the next part.
+  async trim(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 12);
+    await vid(page, () => document.querySelector('video').pause());
+    await press(dock, '#trimBtn');
+    await until(() => dock.evaluate(() => !document.getElementById('trimctl').hidden), { what: 'trim controls' });
+    for (const [sel, v] of [['#tinS', '0:03'], ['#tinE', '0:08']]) {
+      await dock.locator(sel).fill(v);
+      await dock.locator(sel).press('Enter');
+    }
+    await waitText(dock, '#tsave', /\(0\.03 → 0\.08\)/).catch(async (e) => {
+      const vals = await dock.evaluate(() => ['tinS', 'tinE'].map((id) => document.getElementById(id).value).join(' / '));
+      throw new Error(`${e.message}; boxes read ${vals}`);
+    });
+    const since = Date.now();
+    // While Trim is open the primary action is Save part (#tsave is its caption).
+    await waitText(dock, '#actions .btn.primary', /Save part/);
+    await press(dock, '#actions .btn.primary');
+    const { file } = await newDownload(env, since).catch(async (e) => {
+      const jobs = await env.sw.evaluate(() => globalThis.__reddot.listJobs()).catch((x) => x.message);
+      throw new Error(`${e.message}; dock jobs: "${await text(dock, '#jobs').catch(() => '?')}"; worker jobs: ${JSON.stringify(jobs).slice(0, 600)}`);
+    });
+    const asked = await askedName(env);
+    expect(/\(0\.03 → 0\.08\)\.mp4$/.test(asked || ''), 'the part is named with its times', { asked });
+    const a = analyze(file);
+    expect(a.duration >= 4.5 && a.duration <= 7.4, `part length ${a.duration} (5 s, opening up to 2 s early on a key frame)`, a);
+    const chips = await waitText(dock, '#parts', /0:03 → 0:08/);
+    const still = await dock.evaluate(() => [document.getElementById('tinS').value, document.getElementById('tinE').value].join('-'));
+    expect(still === '0:03-0:08', 'the selection stays for the next part', { still });
+    return { asked, duration: a.duration, chips };
+  },
+
+  // Hover mode (round B): a playing preview under the pointer is caught into
+  // the dock, the sight locks on it, it records as it plays, and it keeps
+  // playing after the pointer leaves.
+  async hover(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/multi.html`);
+    await until(() => vid(page, () => document.querySelector('#a').readyState >= 2), { what: 'player A loaded' });
+    const dock = await activate(env, page);
+    await waitText(dock, '#listTitle', /Playbacks/);
+    await env.sw.evaluate(async () => {
+      const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      await globalThis.__reddot.setHover(t.id, true);
+    });
+    await until(() => dock.evaluate(() => !document.getElementById('hoverbar').hidden), { what: 'hover bar shown' });
+    await vid(page, () => document.querySelector('#a').play());
+    const a = await page.evaluate(() => { const r = document.querySelector('#a').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, l: Math.round(r.left), w: Math.round(r.width) }; });
+    await page.mouse.move(a.x - 12, a.y);
+    await page.mouse.move(a.x, a.y);
+    await until(async () => (await dock.locator('#caught > *').count()) >= 1, { what: 'the preview caught into the dock' });
+    const box = await until(() => page.evaluate(() => document.querySelector('reddot-outline')?.dataset.box || null), { what: 'the sight on the preview' });
+    const [l, , w] = box.split(',').map(Number);
+    expect(Math.abs(l - a.l) < 6 && Math.abs(w - a.w) < 8, 'the sight is on the caught video', { box, a });
+    const rec = await until(async () => (await sessionsOf(env)).find((s) => s.attached && s.state === 'recording'), { what: 'the caught preview recording' });
+    await page.mouse.move(4, 4);
+    await sleep(1500);
+    const playing = await vid(page, () => !document.querySelector('#a').paused);
+    expect(playing, 'a held preview keeps playing after the pointer leaves', {});
+    return { box, recording: rec.name || rec.title };
+  },
+
+  // The hub page: a save is in History, a recording whose tab closed is in
+  // Unfinished, and the Settings controls write the settings.
+  async hub(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 3);
+    await vid(page, () => document.querySelector('video').pause());
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    await newDownload(env, since);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 6);
+    await vid(page, () => document.querySelector('video').pause());
+    await sleep(1200);
+    await page.close();
+
+    const id = new URL(env.sw.url()).host;
+    const hub = await env.ctx.newPage();
+    const errors = [];
+    hub.on('pageerror', (e) => errors.push(e.message));
+    hub.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    await hub.goto(`chrome-extension://${id}/hub/hub.html#hist`);
+    const items = await until(async () => (await hub.locator('.hitem').count()) >= 1 && (await hub.locator('.hitem .card-name').allTextContents()).join(', '), { what: 'the save in History' });
+    await hub.evaluate(() => (location.hash = 'unf'));
+    const unf = await until(async () => (await hub.locator('#unfList .urow').count()) >= 1 && (await hub.locator('#unfList .urow .sub').first().textContent()), { what: 'the closed tab in Unfinished' });
+    await hub.evaluate(() => (location.hash = 'set'));
+    await hub.click('[data-seg="rec.mute"] [data-v="all"]');
+    await hub.click('[data-set="hl.dash"]');
+    await hub.selectOption('[data-sel="store.keepDays"]', '30');
+    const set = await until(
+      () => env.sw.evaluate(async () => { const s = (await chrome.storage.local.get('settings')).settings || {}; return s.rec?.mute === 'all' && s.hl?.dash === false && s.store?.keepDays === 30 && JSON.stringify(s); }),
+      { what: 'the settings written' },
+    );
+    await hub.evaluate(() => (location.hash = 'set/g-about'));
+    await until(async () => /niccc2007/.test(await hub.locator('#about .sig-name').textContent()), { what: 'the About card' });
+    expect(errors.length === 0, 'no errors on the hub page', { errors });
+    return { items, unf, set };
   },
 
   // Record pressed while the video is already playing, on a machine with no
@@ -751,19 +954,21 @@ const scenarios = {
       () =>
         page.evaluate(() => {
           const o = document.querySelector('reddot-outline');
-          if (!o || o.style.display === 'none') return null;
-          const r = o.getBoundingClientRect();
+          if (!o || !o.dataset.box) return null;
+          const [l, , w] = o.dataset.box.split(',').map(Number);
           const b = document.querySelector('#b').getBoundingClientRect();
-          return Math.abs(r.left - b.left) < 6 && Math.abs(r.width - b.width) < 8 ? `${Math.round(r.left)}+${Math.round(r.width)}` : null;
+          return Math.abs(l - b.left) < 6 && Math.abs(w - b.width) < 8 ? `${l}+${w}` : null;
         }),
-      { what: 'outline around player B' },
+      { what: 'the sight on player B' },
     );
 
     for (const name of ['Lecture A', 'Lecture B']) {
       const card = await openCardNamed(dock, name);
       await dock.selectOption('#size', '720');
       await pressLoc(dock, card.locator('#actions .btn.rec'), 'Record');
-      await until(async () => /Paused|REC/.test(await card.locator('#statusText').textContent()), { what: `${name} armed` });
+      let st = null;
+      await until(async () => { st = await card.locator('#statusText').textContent().catch((e) => `(${e.message.split('\n')[0]})`); return /Paused|REC/.test(st); }, { what: `${name} armed` })
+        .catch(async (e) => { throw new Error(`${e.message}; its status read "${st}"; open cards: ${await dock.locator('.card.open .card-name').allTextContents()}; sessions: ${(await sessionsOf(env)).map((s) => `${s.name}:${s.state}`).join(',')}`); });
     }
     await vid(page, () => Promise.all([document.querySelector('#a').play(), document.querySelector('#b').play()]));
     await until(() => vid(page, () => document.querySelector('#a').currentTime >= 7 && document.querySelector('#b').currentTime >= 7), { timeout: 30000, what: 'both at 7s' });
@@ -772,9 +977,9 @@ const scenarios = {
 
     const width = () => page.evaluate(() => document.querySelector('reddot-dock').getBoundingClientRect().width);
     const open = await width();
-    await pressUntil(dock, '#retract', async () => (await width()) < open / 2, 'retracted dock');
-    const tab = await waitText(dock, '#tabState', /REC 2/);
-    await pressUntil(dock, '#tab', async () => (await width()) >= open - 1, 'expanded dock');
+    await pressUntil(dock, '#minBtn', async () => (await width()) < open / 2, 'minimised dock');
+    const tab = await waitText(dock, '#pWhat', /REC 2/);
+    await pressUntil(dock, '#pillOpen', async () => (await width()) >= open - 1, 'restored dock');
     await vid(page, () => ['#a', '#b'].forEach((s) => document.querySelector(s).pause()));
 
     const files = [];
@@ -852,7 +1057,7 @@ const scenarios = {
     const dock = await activate(env, page);
     const title = await waitText(dock, '#listTitle', /on screen · 2/i);
     const more = await waitText(dock, '#more', /\+4 more/);
-    await waitText(dock, '#recordAll', /record all playing \(2\)/);
+    await waitText(dock, '#recordAll', /record all playing \(2\)/i);
     await press(dock, '#recordAll');
     const first = await until(async () => {
       const s = (await sessionsOf(env)).filter((x) => x.attached);
@@ -958,8 +1163,8 @@ const scenarios = {
     const opened = env.ctx.waitForEvent('page', { timeout: 20000 });
     await press(dock3, '#unfinishedList .cont');
     // Its saved links (the page, the site) are offered as a list; the first is the best guess.
-    const offered = await until(async () => (await dock3.locator('#unfinishedList .cmenu .mi').count()) >= 2 && (await dock3.locator('#unfinishedList .cmenu .mi b').allTextContents()).join(', '), { what: 'the continue list' });
-    await pressLoc(dock3, dock3.locator('#unfinishedList .cmenu .mi').first(), 'first link');
+    const offered = await until(async () => (await dock3.locator('#popLayer .opt').count()) >= 2 && (await dock3.locator('#popLayer .opt b').allTextContents()).join(', '), { what: 'the continue list' });
+    await pressLoc(dock3, dock3.locator('#popLayer .opt').first(), 'first link');
     const page4 = await opened;
     page4.on('dialog', (d) => d.accept().catch(() => {}));
     const dock4 = await dockOf(page4, 20000);
@@ -1001,8 +1206,8 @@ const scenarios = {
     await waitText(dock2, '#unfinishedList li', /Post 0/, 20000);
     await press(dock2, '#unfinishedList .cont');
     const items = await until(async () => {
-      const n = await dock2.locator('#unfinishedList .cmenu .mi').count();
-      return n >= 4 && dock2.locator('#unfinishedList .cmenu .mi').evaluateAll((els) => els.map((e) => [e.querySelector('b').textContent, e.title]));
+      const n = await dock2.locator('#popLayer .opt').count();
+      return n >= 4 && dock2.locator('#popLayer .opt').evaluateAll((els) => els.map((e) => [e.querySelector('b').textContent, e.title]));
     }, { what: 'four saved links' });
     const kinds = items.map(([label, url]) => `${label}: ${url.replace(/^https?:\/\/[^/]+/, '')}`);
     expect(/u0\/status\/1000$/.test(items[0][1]), "first: the video's own post", { kinds });
@@ -1010,7 +1215,7 @@ const scenarios = {
     expect(items.some(([l, u]) => /Where you started/.test(l) && /feed\.html$/.test(u)), 'where he started', { kinds });
     expect(items.some(([l]) => /The site/.test(l)), 'the site', { kinds });
     const opened = env.ctx.waitForEvent('page', { timeout: 20000 });
-    await pressLoc(dock2, dock2.locator('#unfinishedList .cmenu .mi', { hasText: 'Where you started' }), 'Where you started');
+    await pressLoc(dock2, dock2.locator('#popLayer .opt', { hasText: 'Where you started' }), 'Where you started');
     const page3 = await opened;
     await page3.waitForLoadState('domcontentloaded');
     expect(/feed\.html$/.test(page3.url()), 'opens the picked link', { url: page3.url() });
@@ -1088,7 +1293,7 @@ const scenarios = {
     const warn = await waitText(dock, '#jobs', /may be faulty/, 45000);
     await pressLoc(dock, dock.locator('#jobs .job .actions .btn', { hasText: 'Cancel' }).first(), 'Cancel');
     const after = await waitText(dock, '#jobs', /cancelled/);
-    await waitText(dock, '#jobs', /copy again/);
+    await waitText(dock, '#jobs', /copy again/i);
     await sleep(1500);
     const phase = await env.sw.evaluate(() => chrome.storage.session.get('jobs').then((r) => Object.values(r.jobs || {}).find((j) => j.direct)?.phase));
     expect(phase === 'cancelled', 'the copy should stay cancelled', { phase });

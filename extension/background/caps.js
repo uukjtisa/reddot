@@ -13,6 +13,9 @@ export const caps = {
   webRequest: !!globalThis.chrome?.webRequest?.onHeadersReceived,
   webNavigation: !!globalThis.chrome?.webNavigation?.onCompleted,
   alarms: !!globalThis.chrome?.alarms?.create,
+  // A phone browser (Kiwi, Edge or Yandex on Android...): no Save as dialog,
+  // no folder picker, no tab capture to keep background tabs going.
+  mobile: !!globalThis.navigator?.userAgentData?.mobile || /Android|Mobile/i.test(globalThis.navigator?.userAgent || ''),
 };
 
 // The sink runs in an offscreen document where it can; otherwise (no

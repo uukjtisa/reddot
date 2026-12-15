@@ -2,7 +2,9 @@
 //
 // Runs are laid end to end in media order. Inside a run every packet keeps
 // its distance from the run's start, so the output plays the video's own
-// timeline with the unfilled holes cut out.
+// timeline with the unfilled holes cut out. A run cut by a re-pass appears as
+// several pieces, each opening on a key frame (timeline.js). A range (Trim's
+// Save part) keeps only that stretch.
 
 import {
   Output,
@@ -37,10 +39,10 @@ function audioConfig(a) {
   };
 }
 
-export async function muxSession(session, { onProgress, signal } = {}) {
+export async function muxSession(session, { onProgress, signal, range = null } = {}) {
   if (!session.video) throw new Error('Nothing recorded yet');
   const timeline = new Timeline(session);
-  const spans = timeline.spans();
+  const spans = timeline.spans(range);
   const total = spans.reduce((s, x) => s + (x.end - x.start), 0) || 1;
 
   const writer = new BlobWriter();
@@ -90,6 +92,7 @@ export async function muxSession(session, { onProgress, signal } = {}) {
 
     for await (const c of readChunks(session.id, run.id, 'v')) {
       if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      if (c.t < start - 0.002) continue; // an earlier piece of this run
       if (c.t >= end) break; // written after the saved run metadata; next save gets it
       if (prev) {
         await flushAudio(prev.t);
@@ -111,5 +114,6 @@ export async function muxSession(session, { onProgress, signal } = {}) {
   if (firstV) throw new Error('Nothing recorded yet');
   await output.finalize();
   const summary = timeline.summary(session.key?.duration ?? null);
-  return { blob: writer.toBlob(), recorded: summary.recorded, partial: !summary.complete, seconds: offset };
+  // A part is a choice, not a missing stretch: it is never called partial.
+  return { blob: writer.toBlob(), recorded: summary.recorded, partial: range ? false : !summary.complete, seconds: offset };
 }

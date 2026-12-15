@@ -15,6 +15,7 @@ import { AudioPlacer, OUT_RATE, planar } from './audio-place.js';
 import { toB64 } from '../kit/b64.js';
 import { videoKey, sameVideo } from '../kit/names.js';
 import { tokens } from '../kit/tokens.js';
+import { getSettings } from '../kit/settings.js';
 
 const SEND_MS = 250;
 const META_MS = 1000;
@@ -32,6 +33,13 @@ const SAME_FRAME = 0.004;
 // output latency. It is measured per machine (see takeAudio) and stored; this
 // is only the first guess.
 const DEFAULT_LATENCY = 0.06;
+// Rough parts (offered for an optional re-pass): a media second is rough when
+// at least this many of its frames were never captured (and that is at least
+// ROUGH_SHARE of them), or when this much of its sound had to be filled with
+// silence.
+const ROUGH_MISS = 3;
+const ROUGH_SHARE = 0.12;
+const ROUGH_AUDIO = 0.1;
 
 const TAINTED =
   'This video comes from another site that refuses to let its picture be read, even after reloading it with permission (often a one-time address). Use Download instantly if it is offered.';
@@ -67,9 +75,17 @@ function avcLevel(w, h) {
   return '640033';
 }
 
-export async function pickVideoConfig(w, h, prefer) {
+// Hardware first: a software encoder at 1440p and up takes the CPU (and a
+// copy of every frame off the GPU) from the page's own player, which is what
+// made high-quality videos stutter as soon as recording began. Above 1080p
+// the encoder also runs in realtime mode, so it never holds frames back to
+// look ahead. A session keeps the acceleration it started with (`accel`):
+// runs from two different encoders do not belong in one track.
+export async function pickVideoConfig(w, h, prefer, accel = null) {
   const bitrate = Math.round(Math.min(40e6, Math.max(1.5e6, w * h * 30 * 0.12)));
-  const base = { width: w, height: h, bitrate, bitrateMode: 'variable', framerate: 30, latencyMode: 'quality' };
+  const big = w * h > 1920 * 1088;
+  const base = { width: w, height: h, bitrate, bitrateMode: 'variable', framerate: 30, latencyMode: big ? 'realtime' : 'quality' };
+  const accels = accel ? [accel] : ['prefer-hardware', 'no-preference'];
   const options = [
     prefer,
     `avc1.${avcLevel(w, h)}`,
@@ -79,14 +95,18 @@ export async function pickVideoConfig(w, h, prefer) {
     'av01.0.12M.08',
   ].filter(Boolean);
   for (const codec of options) {
-    const cfg = { ...base, codec, ...(codec.startsWith('avc1') ? { avc: { format: 'avc' } } : {}) };
-    try {
-      const { supported } = await VideoEncoder.isConfigSupported(cfg);
-      if (supported) return cfg;
-    } catch {
-      /* try the next */
+    for (const hardwareAcceleration of accels) {
+      const cfg = { ...base, codec, hardwareAcceleration, ...(codec.startsWith('avc1') ? { avc: { format: 'avc' } } : {}) };
+      try {
+        const { supported } = await VideoEncoder.isConfigSupported(cfg);
+        if (supported) return cfg;
+      } catch {
+        /* try the next */
+      }
     }
   }
+  // The acceleration this session started with is not here (another machine).
+  if (accel) return pickVideoConfig(w, h, prefer, null);
   throw new RecError('codec', 'This browser cannot encode video at this size.');
 }
 
@@ -163,6 +183,9 @@ export class Recorder {
     this.error = null;
     this.prevPitch = null;
     this.aflushes = [];
+    this.holdAuto = false; // Trim is open in the dock: auto-save at 100% waits
+    this.autoSaveOn = true;
+    this.jump = 0; // frames presented but never handed to us since the last callback
   }
 
   // ------------------------------------------------------------ port
@@ -233,8 +256,11 @@ export class Recorder {
 
   // ------------------------------------------------------------ lifecycle
 
-  async start({ sessionId = null, fresh = false, size = 'source', name = '', link = '', thumb = null } = {}) {
+  async start({ sessionId = null, fresh = false, size = 'source', name = '', link = '', thumb = null, repass = false } = {}) {
     const v = this.v;
+    // Coming back to re-pass a finished recording: it is complete, so it must
+    // not save itself again before its rough parts are cut (repass()).
+    if (repass) this.autoSaved = true;
     if (v.mediaKeys) throw new RecError('drm', 'This video is DRM-protected. Chrome only lets extensions see black frames for it.');
     if (v.readyState < 1) await waitFor(v, 'loadedmetadata', 15000);
     if (!v.videoWidth) await waitFor(v, 'loadeddata', 15000);
@@ -283,19 +309,18 @@ export class Recorder {
       throw new RecError('tainted', TAINTED);
     }
 
-    this.vcfg = await pickVideoConfig(this.out.w, this.out.h, this.session.video?.codec);
-    this.venc = new VideoEncoder({
-      output: (chunk, meta) => this.onVideoChunk(chunk, meta),
-      error: (e) => this.fail(e),
-    });
-    this.venc.configure(this.vcfg);
-    this.acfg = await pickAudioConfig(this.session.audio?.codec);
+    const settings = await getSettings();
+    this.autoSaveOn = settings.save.auto !== false;
+    this.vcfg = await pickVideoConfig(this.out.w, this.out.h, this.session.video?.codec, this.session.video?.accel || null);
+    this.makeEncoder(this.vcfg);
+    // Record sound off (Settings): the file has no audio track at all.
+    this.acfg = settings.rec.sound === false && !this.session.audio ? null : await pickAudioConfig(this.session.audio?.codec);
     const stored = await chrome.storage.local.get('avLatency').catch(() => ({}));
     if (Number.isFinite(stored.avLatency)) {
       this.latency = stored.avLatency;
       this.latencyKnown = true;
     }
-    this.startAudio();
+    if (this.acfg) this.startAudio();
 
     if (!this.session.out) this.queueMeta({ out: this.out });
     this.bind();
@@ -320,16 +345,23 @@ export class Recorder {
       target.addEventListener(event, fn, opts);
       this.listeners.push(() => target.removeEventListener(event, fn, opts));
     };
+    // A stall does not move the video's clock: playback carries on from the
+    // exact spot it stopped at. So the run stays open across it (one audio
+    // encoder, no re-priming, no hole), frames simply pause, and the first
+    // sound after it is anchored at that spot. Ending the run here, and
+    // anchoring again on the late 'playing' event, is what lost the sound of
+    // the parts a high-quality stream had to buffer.
     on(v, 'waiting', () => {
       this.waiting = true;
       if (this.run) this.timeline.addStall(v.currentTime);
-      this.endRun('buffering');
+      this.resumePos = v.currentTime;
+      this.clock = null;
     });
     on(v, 'playing', () => {
       this.waiting = false;
-      // The first audio rendered after this starts exactly here.
-      this.resumePos = v.currentTime;
-      this.clock = null;
+      // The first audio rendered after this starts exactly here, unless the
+      // sound is already anchored (a frame ended the stall first).
+      if (!this.clock) this.resumePos = v.currentTime;
     });
     on(v, 'canplay', () => {
       this.waiting = false;
@@ -341,6 +373,7 @@ export class Recorder {
     });
     on(v, 'pause', () => {
       this.endRun('paused');
+      this.resumePos = null;
       this.metaDirty = true; // where it left off goes out within a second
     });
     on(v, 'ratechange', () => {
@@ -424,18 +457,44 @@ export class Recorder {
     this.shutdown('stopped');
   }
 
-  save({ finish = false, auto = false } = {}) {
+  // range: Trim's Save part, [from, to] in media seconds. A part never
+  // finishes the recording.
+  save({ finish = false, auto = false, range = null } = {}) {
     if (!this.session || this.saving) return;
     this.saving = { at: Date.now() };
+    if (this.run) this.judge(this.run, false);
     this.flush();
     this.sendMeta(true);
-    this.post({ op: 'save', session: this.session.id, finish, auto });
+    this.post({ op: 'save', session: this.session.id, finish: range ? false : finish, auto, range });
   }
 
   fail(err) {
     this.error = String(err?.message || err);
     console.error('[RedDot]', err);
     this.shutdown('error');
+  }
+
+  // Re-pass (optional): cut the rough stretches out of the recording, back to
+  // the key frames around them, and play the first one again so the holes are
+  // recorded cleanly. Plays at normal speed. Returns the holes, or null.
+  repass() {
+    if (!this.timeline || this.closed) return null;
+    const rough = this.timeline.rough();
+    if (!rough.length) return null;
+    this.endRun('repass');
+    const holes = [];
+    for (const [s, e] of rough) holes.push(...this.timeline.cut(s, e));
+    holes.sort((a, b) => a[0] - b[0]);
+    this.autoSaved = false;
+    this.metaDirty = true;
+    this.sendMeta(true);
+    if (this.v.playbackRate !== 1) this.setRate(1);
+    if (holes.length) {
+      this.v.currentTime = Math.max(0, holes[0][0] - 0.3);
+      this.v.play().catch(() => {});
+    }
+    this.emitStatus();
+    return holes;
   }
 
   // ------------------------------------------------------------ controls
@@ -452,6 +511,40 @@ export class Recorder {
   seek(t) {
     this.v.currentTime = Math.max(0, t + 0.05);
     if (this.v.paused) this.v.play().catch(() => {});
+  }
+
+  // Trim's handles: show that moment in the page's player, playing or not.
+  peek(t) {
+    this.v.currentTime = Math.max(0, Math.min(t, Number.isFinite(this.v.duration) ? this.v.duration : t));
+  }
+
+  // ------------------------------------------------------------ encoder
+
+  // A hardware encoder can still fail when it starts (some drivers). Before
+  // its first frame comes out, that falls back to software instead of ending
+  // the recording.
+  makeEncoder(cfg) {
+    const enc = new VideoEncoder({
+      output: (chunk, meta) => {
+        this.encoded = true;
+        this.onVideoChunk(chunk, meta);
+      },
+      error: (e) => {
+        if (this.venc !== enc) return;
+        if (cfg.hardwareAcceleration === 'prefer-hardware' && !this.encoded && !this.session?.video) {
+          console.warn('[RedDot] hardware encoder failed, using software', e);
+          this.pending.clear();
+          const soft = { ...cfg, hardwareAcceleration: 'no-preference' };
+          this.vcfg = soft;
+          this.makeEncoder(soft);
+          if (this.run) this.run.needKey = true;
+          return;
+        }
+        this.fail(e);
+      },
+    });
+    enc.configure(cfg);
+    this.venc = enc;
   }
 
   // ------------------------------------------------------------ video
@@ -516,22 +609,34 @@ export class Recorder {
     }
   }
 
+  // After a stall the element is playing again as soon as its readyState is
+  // back up; the 'playing' event is queued after that, and under load frame
+  // callbacks run in between. Trusting the event lost the first frame after
+  // every stall. Frames only: a presented frame proves playback moved, but
+  // readyState rises before the sound comes back, so an audio callback that
+  // settled here anchored a block of stall silence at the resume spot and
+  // shifted all later sound by that block (44 ms on the stall e2e).
+  settleWaiting() {
+    if (this.waiting && !this.v.paused && this.v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) this.waiting = false;
+  }
+
   onFrame = (now, md) => {
     if (this.closed) return;
     this.frameHandle = this.v.requestVideoFrameCallback(this.onFrame);
     const st = this.stats;
-    if (st.lastPresented != null && md.presentedFrames > st.lastPresented + 1) st.skipped += md.presentedFrames - st.lastPresented - 1;
+    this.jump = 0;
+    if (st.lastPresented != null && md.presentedFrames > st.lastPresented + 1) {
+      this.jump = md.presentedFrames - st.lastPresented - 1;
+      st.skipped += this.jump;
+    }
     st.lastPresented = md.presentedFrames;
     st.presented += 1;
-    // After a stall the element is playing again as soon as its readyState is
-    // back up; the 'playing' event is queued after that, and under load this
-    // callback can run in between. Trusting the event lost the first frame
-    // after every stall (on the test clip, that frame is a flash).
-    if (this.waiting && !this.v.paused && this.v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) this.waiting = false;
+    this.settleWaiting();
 
     const reason = this.pauseReason();
     if (reason) {
-      this.endRun(reason);
+      // Buffering keeps the run open (see bind): frames just pause.
+      if (reason !== 'buffering') this.endRun(reason);
       return;
     }
     const snap = this.grab(md);
@@ -564,10 +669,15 @@ export class Recorder {
       return;
     }
     if (this.run && (m < this.run.last || m - this.run.last > 0.5)) this.endRun('jump');
-    if (!this.run) this.beginRun(m);
+    const fresh = !this.run;
+    if (fresh) this.beginRun(m);
     const run = this.run;
+    // Frames the page showed that never reached us, inside a run that was
+    // already going: the recording misses them (a rough stretch).
+    if (!fresh && this.jump > 0) this.quality(run, m).miss += this.jump;
     if (!this.venc || this.venc.encodeQueueSize > this.maxQueue) {
       st.backlog += 1;
+      this.quality(run, m).miss += 1;
       return;
     }
     let frame;
@@ -590,12 +700,44 @@ export class Recorder {
     if (key) {
       run.needKey = false;
       run.lastKey = m;
+      this.timeline.addKey(run, m);
     }
     this.pending.set(frame.timestamp, { run, m });
     this.venc.encode(frame, { keyFrame: key });
     frame.close();
     this.timeline.extend(run, m);
+    this.quality(run, m).ok += 1;
     this.metaDirty = true;
+  }
+
+  // ------------------------------------------------------------ rough parts
+
+  quality(run, t) {
+    const sec = Math.floor(t);
+    if (!run.q) run.q = new Map();
+    let b = run.q.get(sec);
+    if (!b) {
+      b = { ok: 0, miss: 0, afill: 0 };
+      run.q.set(sec, b);
+    }
+    return b;
+  }
+
+  // Seconds that are over are judged and the rough ones marked on the
+  // timeline (all of them when the run ends).
+  judge(run, all = false) {
+    if (!run?.q) return;
+    const now = Math.floor(run.last);
+    for (const [sec, b] of run.q) {
+      if (!all && sec >= now) continue;
+      run.q.delete(sec);
+      const video = b.miss >= ROUGH_MISS && b.miss >= ROUGH_SHARE * (b.ok + b.miss);
+      const audio = b.afill >= ROUGH_AUDIO;
+      if (video || audio) {
+        this.timeline.markRough(run, Math.max(sec, run.start), Math.min(sec + 1, run.last + this.timeline.frameDur(run)));
+        this.metaDirty = true;
+      }
+    }
   }
 
   onVideoChunk(chunk, meta) {
@@ -615,6 +757,7 @@ export class Recorder {
       return;
     }
     this.session.video = {
+      accel: this.vcfg?.hardwareAcceleration || 'no-preference',
       codec: cfg.codec,
       mb: mbVideoCodec(cfg.codec),
       codedWidth: cfg.codedWidth || this.out.w,
@@ -656,6 +799,7 @@ export class Recorder {
   endRun(reason) {
     const run = this.run;
     if (!run) return;
+    this.judge(run, true);
     this.run = null;
     this.timeline.close(run);
     this.lastEnd = reason;
@@ -808,6 +952,8 @@ export class Recorder {
     for (const blk of run.placer.push(planes, sampleRate, rate, t0)) {
       const n = blk.planes[0].length;
       if (!n || !run.aenc) continue;
+      // Silence put in for sound that never arrived: a rough stretch.
+      if (blk.fill) this.quality(run, blk.t).afill += n / OUT_RATE;
       const data = new AudioData({
         format: 'f32-planar',
         sampleRate: OUT_RATE,
@@ -881,7 +1027,8 @@ export class Recorder {
     }
     const sum = this.summary();
     const reason = this.closed ? endReason || 'stopped' : this.pauseReason();
-    if (!this.closed && sum?.complete && !this.autoSaved && !this.saving) {
+    if (this.run) this.judge(this.run, false);
+    if (!this.closed && sum?.complete && !this.autoSaved && !this.saving && !this.holdAuto && this.autoSaveOn) {
       this.autoSaved = true;
       this.save({ finish: true, auto: true });
     }
@@ -897,6 +1044,8 @@ export class Recorder {
       rate: this.v.playbackRate,
       out: this.out,
       codec: this.vcfg?.codec || null,
+      hw: this.vcfg?.hardwareAcceleration === 'prefer-hardware',
+      holdAuto: this.holdAuto,
       audio: this.acfg ? (this.atrack ? 'on' : 'waiting') : 'off',
       summary: sum,
       unsaved: sum ? sum.recorded - this.savedRecorded > 0.5 : false,
