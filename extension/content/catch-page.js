@@ -50,7 +50,7 @@
   function sourceOf(ms) {
     let s = sources.get(ms);
     if (!s) {
-      s = { ms, url: '', tracks: [], port: null, last: 0 };
+      s = { ms, url: '', tracks: [], port: null, sent: 0, last: 0 };
       sources.set(ms, s);
       ms.addEventListener('sourceclose', () => quietly(() => close(ms)));
     }
@@ -93,6 +93,7 @@
     const s = t.source;
     s.last = Date.now();
     if (s.port) {
+      if (e.op === 'piece') s.sent += 1;
       s.port.postMessage({ ...e, url: s.url, id: t.id }, e.data ? [e.data] : []);
       return;
     }
@@ -173,6 +174,7 @@
       return;
     }
     s.port = port;
+    s.sent = 0;
     port.postMessage(info(s));
     for (const t of s.tracks) {
       const list = fresh ? [] : t.held;
@@ -182,16 +184,23 @@
       // Pieces are missing before the first one kept: say how to read it.
       if ((fresh || t.lost || !list.length) && t.init) port.postMessage({ op: 'init', url, id: t.id, data: t.init.slice().buffer });
       t.lost = false;
-      for (const e of list) port.postMessage({ ...e, url, id: t.id }, e.data ? [e.data] : []);
+      for (const e of list) {
+        if (e.op === 'piece') s.sent += 1;
+        port.postMessage({ ...e, url, id: t.id }, e.data ? [e.data] : []);
+      }
     }
     port.postMessage({ op: 'caught-up', url });
   }
 
   // The player already holds this stretch but the recording does not: taken
-  // out of the player, it is loaded again as it plays there.
-  function evict({ url, from, to }) {
+  // out of the player, it is loaded again as it plays there. Not while a
+  // piece is still on its way to the recording (`seen` of those sent): that
+  // stretch may be in it, and some players never send one twice.
+  function evict(port, { url, from, to, seen, rid }) {
     const s = byUrl(url);
-    if (!s || s.ms.readyState !== 'open') return;
+    const ok = !!s && s.ms.readyState === 'open' && seen === s.sent;
+    port.postMessage({ op: 'evict', url, rid, ok });
+    if (!ok) return;
     for (const { sb } of s.tracks) {
       const out = () => quietly(() => s.ms.readyState === 'open' && !sb.updating && real.remove.call(sb, from, to));
       if (sb.updating) sb.addEventListener('updateend', out, { once: true });
@@ -249,7 +258,7 @@
         else if (m.op === 'detach') {
           const s = byUrl(m.url);
           if (s?.port === port) s.port = null;
-        } else if (m.op === 'evict') evict(m);
+        } else if (m.op === 'evict') evict(port, m);
         else if (m.op === 'quality') quality(port, m);
         else if (m.op === 'quality-back') qualityBack();
         else if (m.op === 'bye') {

@@ -12,6 +12,7 @@ import { outputName, copyExt } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { attached, broadcast, settle, ensureSink, sessionValue } from './state.js';
 import { sendReferrer, dropRules } from './net.js';
+import { howToFetch } from './manifests.js';
 
 const JOB_KEEP_MS = 10 * 60 * 1000;
 // A direct copy this close in length to a recording counts as the same video.
@@ -125,25 +126,34 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
   const running = Object.values(await jobsNow()).find((j) => j.candKey === candidate.key && !ENDED.has(j.phase));
   if (running) return running.jobId;
   const jobId = crypto.randomUUID();
-  // The picture and the sound can come from two hosts: one rule each.
-  const rules = [];
-  for (const url of [candidate.url, candidate.audioUrl].filter(Boolean)) rules.push(await sendReferrer(url, referrer).catch(() => null));
   const site = hostOf(referrer || candidate.url);
-  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', rules: rules.filter((id) => id != null), site };
-  const set = await getSettings();
-  // A plain file goes to the browser's downloads as it is, unless a folder
-  // was chosen (Save to): then it is fetched here and written there.
-  const toFolder = !!set.save.folder && !set.save.ask;
-  if (candidate.kind === 'file' && !toFolder && !candidate.audioUrl) {
-    const ext = copyExt({ ...candidate, kind: 'file' });
-    await setJob(jobId, { ...base, phase: 'downloading', pct: 0 });
-    const filename = outputName(title, { ext, format: set.save.fileName, site, folder: set.save.phFolder || 'RedDot' });
-    await download({ jobId, sessionId: null, direct: true, title, url: candidate.url, filename, ext, site, external: true });
+  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', site };
+  await setJob(jobId, { ...base, phase: 'downloading', pct: 0 });
+  // RedDot fetches a plain file itself. A browser download can't name the page
+  // it comes from, and what it gets then is the site's error page, saved as a
+  // tiny .htm. (Asking "would the browser get it?" first is no use: while the
+  // dock reads other clips of that site, the question itself names the page.)
+  const single = candidate.kind === 'file' && !candidate.audioUrl;
+  const how = single ? await howToFetch(candidate.url, referrer) : { way: 'named', url: candidate.url, urls: [candidate.url, candidate.audioUrl].filter(Boolean) };
+  if ((await jobsNow())[jobId]?.phase === 'cancelled') return jobId;
+  if (how.way === 'none') {
+    await setJob(jobId, { phase: 'error', message: how.why });
     return jobId;
   }
+  const set = await getSettings();
+  // Only a very big file that needs no page named goes to the browser's
+  // downloads, which can resume one; its size is checked at the end.
+  const toFolder = !!set.save.folder && !set.save.ask;
+  if (single && !toFolder && how.way === 'plain' && how.size > HUGE) {
+    const ext = copyExt({ ...candidate, kind: 'file' });
+    const filename = outputName(title, { ext, format: set.save.fileName, site, folder: set.save.phFolder || 'RedDot' });
+    await download({ jobId, sessionId: null, direct: true, title, url: candidate.url, filename, ext, site, external: true, referrer, size: how.size });
+    return jobId;
+  }
+  const rule = how.way === 'named' ? await sendReferrer(how.urls, referrer).catch(() => null) : null;
   await ensureSink();
-  await setJob(jobId, { ...base, phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), title, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
+  await setJob(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0 });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), title, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
   return jobId;
 }
 
@@ -152,8 +162,9 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
 // instead, which presents the page's address and the user's cookies, then
 // hand the result to the browser to write.
 async function fetchInstead(job) {
+  const rule = await sendReferrer(job.url, job.referrer).catch(() => null);
   await ensureSink();
-  await setJob(job.jobId, { phase: 'downloading', pct: 0, downloadId: null, fellBack: true });
+  await setJob(job.jobId, { phase: 'downloading', pct: 0, downloadId: null, fellBack: true, rules: rule == null ? [] : [rule] });
   broadcast({ to: 'sink', op: 'fastpath', jobId: job.jobId, kind: 'file', url: job.url, title: job.title, ext: job.ext || 'mp4', site: job.site || '' });
 }
 
@@ -220,6 +231,8 @@ async function download(job) {
 }
 
 const claimed = new Set();
+const HUGE = 1024 ** 3;
+const PAGE_TYPE = /^(text\/html|text\/xml|application\/(json|xml|xhtml\+xml))/i;
 
 async function settleDownload(id) {
   const job = await sessionValue(DL(id));
@@ -238,7 +251,12 @@ async function settleDownload(id) {
   claimed.add(id);
   await chrome.storage.session.remove(DL(id));
   if (!job.external) broadcast({ to: 'sink', op: 'revoke', url: job.url });
-  if (item.state === 'complete') await afterSaved({ ...job, downloadId: id }, item.filename || '', item.fileSize || item.totalBytes || 0);
+  if (item.state === 'complete' && job.external && (PAGE_TYPE.test(item.mime || '') || (job.size && item.fileSize !== job.size))) {
+    // Not the file that was looked at: an error page is no copy.
+    await chrome.downloads.removeFile(id).catch(() => {});
+    await chrome.downloads.erase({ id }).catch(() => {});
+    await fetchInstead(job);
+  } else if (item.state === 'complete') await afterSaved({ ...job, downloadId: id }, item.filename || '', item.fileSize || item.totalBytes || 0);
   else if (item.error === 'USER_CANCELED') {
     // Cancelled in the browser's own download UI: not a failure, and a
     // recording's data is untouched.

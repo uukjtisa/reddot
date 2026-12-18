@@ -8,7 +8,10 @@
 //                   with x (a hotlink check)
 // and /hang/<path> serves /media/<path>, except that segments (.ts, .m4s)
 // are never answered (a stream that stalls mid-copy); /slow/<path> answers
-// each segment 1.5 s late (a copy long enough to watch its progress).
+// each segment 1.5 s late (a copy long enough to watch its progress);
+// /go?to=<address> sends the request on to another server (TikTok's way);
+// /soft/<path> answers a request that names no page with a web page and a
+// success code, as some sites refuse.
 
 import { createServer } from 'node:http';
 import { createReadStream, statSync, existsSync } from 'node:fs';
@@ -51,12 +54,23 @@ export function serve(port = 0, { cors = true, referer = null, site = join(ROOT,
       }
       p = `/media/${p.slice(6)}`;
     }
+    if (p === '/go') {
+      res.writeHead(302, { Location: url.searchParams.get('to') }).end();
+      return;
+    }
+    if (p.startsWith('/soft/')) {
+      if (!req.headers.referer) {
+        res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><title>No</title>${'<p>Please watch this on our site.</p>'.repeat(40)}`);
+        return;
+      }
+      p = `/media/${p.slice(6)}`;
+    }
     if (p.startsWith('/slow/')) {
       if (/\.(ts|m4s)$/.test(p)) await new Promise((r) => setTimeout(r, 1500));
       p = `/media/${p.slice(6)}`;
     }
     if (referer && p.startsWith('/media/') && !(req.headers.referer || '').startsWith(referer)) {
-      res.writeHead(403).end('hotlink refused');
+      res.writeHead(403, { 'Content-Type': 'text/html' }).end('<HTML><HEAD><TITLE>Access Denied</TITLE></HEAD></HTML>');
       return;
     }
     const allow = cors ? { 'Access-Control-Allow-Origin': '*' } : {};

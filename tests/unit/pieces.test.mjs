@@ -2,8 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Splitter, withInit } from '../../extension/kit/pieces.js';
+import { isText } from '../../extension/kit/sniff.js';
 import { merge, uncovered } from '../../extension/kit/ranges.js';
 import { Timeline } from '../../extension/content/timeline.js';
+import { Catcher } from '../../extension/content/catcher.js';
 
 const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => (typeof p === 'string' ? [...p].map((c) => c.charCodeAt(0)) : [...p])));
 const box = (type, n, fill = 1) => {
@@ -64,6 +66,11 @@ test('a half-sent part is forgotten on abort, and nonsense is called broken', ()
   assert.equal(withInit(INIT, PARTS[0]).length, INIT.length + PARTS[0].length);
 });
 
+test('text is told from a video, whatever its type header says', () => {
+  for (const t of ['<HTML><HEAD>', '\n  <!DOCTYPE html><title>No</title>', '<?xml version="1.0"?><Error>', '{"code": 403}', '\u00ef\u00bb\u00bf<html>', 'WEBVTT\n\n00:00.000 --> 00:01.000\nhi']) assert.equal(isText(bytes(t)), true, t);
+  for (const b of [INIT, PARTS[0], Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3), bytes('ID3', [3, 0]), bytes([0x47, 0x40, 0]), bytes('RIFF', [1, 0, 0, 0]), bytes('FLV', [1]), new Uint8Array(0)]) assert.equal(isText(b), false);
+});
+
 test('ranges: merge joins what touches, uncovered is what is left', () => {
   assert.deepEqual(merge([[5, 6], [1, 2], [2, 3], [9, 9]]), [[1, 3], [5, 6]]);
   assert.deepEqual(merge([[0, 1], [1.1, 2]], 0.15), [[0, 2]]);
@@ -97,4 +104,31 @@ test('what a better picture took over leaves the run, and survives saving', () =
   const spans = back.spans().map((x) => [x.run.c, x.start]);
   assert.deepEqual(spans, [[0, 0], [1, 4]]);
   assert.deepEqual(back.runs[0].worse, [[4, 1e9]]);
+});
+
+// Frames in the order they are sent: a key frame, then each group's last
+// shown frame before the ones shown ahead of it (B-frames).
+const frames = (from, groups, key = true) => {
+  const out = key ? [{ t: from, key: true }] : [];
+  for (let g = 0; g < groups; g++) for (const k of [3, 1, 2]) out.push({ t: from + g * 0.12 + k * 0.04, key: false });
+  return out.map((p) => ({ ...p, d: 0.04, data: new Uint8Array(1) }));
+};
+const placer = () => Object.assign(Object.create(Catcher.prototype), { timeline: new Timeline(), vcfgs: [{ codec: 'avc1', codedWidth: 1280, codedHeight: 720 }], queue: [], placed: [], firstPart: null });
+
+test('a part sent again and longer goes on after the last frame stored, losing none', () => {
+  const c = placer();
+  const all = [...frames(0, 8), ...frames(1, 8)];
+  c.placeVideo(all.slice(0, 11), 0); // cut mid-group
+  c.placeVideo(all, 0);
+  c.placeVideo(all, 0); // and once more, with nothing new in it
+  assert.deepEqual(c.queue.map((p) => p.t), all.map((p) => p.t));
+  assert.equal(new Set(c.queue.map((p) => p.r)).size, 1);
+});
+
+test('a part sent again from earlier on keeps what came before', () => {
+  const c = placer();
+  c.placeVideo(frames(1, 4), 0);
+  c.placeVideo([...frames(0, 8), ...frames(1, 8)], 0);
+  const got = new Set(c.queue.map((p) => p.t));
+  for (const p of [...frames(0, 8), ...frames(1, 8)]) assert.ok(got.has(p.t), `frame at ${p.t}`);
 });

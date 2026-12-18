@@ -672,6 +672,37 @@ const scenarios = {
     return { duration: a.duration, sync: a.syncMedian };
   },
 
+  async catchbusy(env) {
+    // A busy computer: the player has loaded 24 s, RedDot has read little of
+    // it yet, and Max must not take that for a gap. Emptied for nothing, this
+    // player (it never sends anything twice) would not load the rest either.
+    const page = await openPlayer(env, '/player.html?set=mid&once=1');
+    await playTo(page, 12);
+    const dock = await activate(env, page);
+    const since = Date.now();
+    // Throttling the CPU would slow the player as much; only the reading is held up.
+    await env.sw.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ url: '*://*/player.html*' });
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: async () => {
+          const { Catcher } = await import(chrome.runtime.getURL('content/catcher.js'));
+          const { read } = Catcher.prototype;
+          Catcher.prototype.read = async function (m) {
+            if (m.op === 'piece') await new Promise((r) => setTimeout(r, 60));
+            return read.call(this, m);
+          };
+        },
+      });
+    });
+    await startCatching(dock);
+    await pressMax(dock);
+    const { file } = await newDownload(env, since, 90000);
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    return { duration: a.duration, sync: a.syncMedian };
+  },
+
   async catchrefused(env) {
     // The same with a player that never sends anything twice: the rest is
     // caught, the dock says what to do, and the video does not hang there.
@@ -1492,15 +1523,58 @@ const scenarios = {
     const { bytes } = await newDownload(env, since);
     const source = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
     expect(bytes === source, `downloaded ${bytes} bytes, source is ${source}`, {});
-    const job = await env.sw.evaluate(() => chrome.storage.session.get('jobs').then((r) => Object.values(r.jobs || {}).find((j) => j.direct && j.phase === 'saved')));
     const rules = await env.sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules().then((r) => r.filter((x) => x.action.requestHeaders).length));
     expect(rules === 0, 'the Referer rule should be gone once the copy ended', { rules });
-    return { bytes, path: job?.fellBack ? 'fetched by the extension' : 'browser download' };
+    return { bytes };
   },
 
   // A stream whose segments never answer: the copy runs once (pressing again
   // is not possible), is called stuck after 20 s with the faulty-copy
   // warning, and Cancel ends it as cancelled, not failed.
+  async refused(env) {
+    // TikTok's way: the video's address sends the request on to another
+    // server, and that one refuses whoever does not come from the page. The
+    // browser's own download would save its error page (.htm).
+    const copy = async (src, meanwhile = null) => {
+      const page = await openPlayer(env, `/play.html?src=${encodeURIComponent(src)}`);
+      const dock = await activate(env, page);
+      await waitText(dock, '#dcTitle', /Video file/, 20000);
+      await meanwhile?.();
+      const since = Date.now();
+      await press(dock, '#dcGo');
+      await waitText(dock, '#jobs', /Saved/, 60000);
+      const { bytes } = await newDownload(env, since);
+      const all = await env.sw.evaluate(() => globalThis.__made.splice(0));
+      await page.close();
+      const size = statSync(fileURLToPath(new URL(`./media/${/sync\d+\.mp4/.exec(src)[0]}`, import.meta.url))).size;
+      expect(bytes === size, `saved ${bytes} bytes, the video is ${size}`, { all });
+      expect(all.length > 0 && all.every((u) => u.startsWith('blob:')), 'the browser was never handed the address itself', { all });
+      return bytes;
+    };
+    await env.sw.evaluate(() => {
+      globalThis.__made = [];
+      chrome.downloads.onCreated.addListener((i) => globalThis.__made.push(i.url));
+    });
+    const far = await copy(`${env.base.replace('127.0.0.1', 'localhost')}/go?to=${encodeURIComponent(`${env.other}/media/sync20.mp4`)}`);
+    const soft = await copy(`${env.base}/soft/sync20.mp4`);
+    // On a feed the dock keeps reading the other clips, which names the page
+    // on every request to the site for a while: pressing Download just then
+    // made a "would the browser get it?" check say yes, and it got the page.
+    const naming = (on) =>
+      env.sw.evaluate(
+        ([add, referer]) =>
+          chrome.declarativeNetRequest.updateSessionRules({
+            removeRuleIds: [900],
+            addRules: add ? [{ id: 900, priority: 1, action: { type: 'modifyHeaders', requestHeaders: [{ header: 'Referer', operation: 'set', value: referer }] }, condition: { requestDomains: ['127.0.0.1', 'localhost'], tabIds: [-1] } }] : [],
+          }),
+        [on, `${env.base}/play.html`],
+      );
+    const busy = await copy(`${env.base}/soft/sync25.mp4`, () => naming(true)).finally(() => naming(false));
+    const rules = await env.sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules().then((r) => r.filter((x) => x.action.requestHeaders).length));
+    expect(rules === 0, 'the Referer rules are gone once the copies ended', { rules });
+    return { far, soft, busy };
+  },
+
   async faststall(env) {
     const page = await env.ctx.newPage();
     await page.goto(`${env.base}/stream.html?manifest=/hang/hls/master.m3u8`);

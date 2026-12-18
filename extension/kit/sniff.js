@@ -20,6 +20,14 @@ export function sniff(bytes) {
   return null;
 }
 
+// Text where a video should be: the page or message a site refuses with,
+// sometimes with a success code, or subtitles sent as video/mp4 (TikTok).
+// Every video format has control bytes right at its start; text has none.
+export function isText(bytes) {
+  const b = (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).subarray(0, 64);
+  return b.length > 0 && b.every((x) => x > 31 || (x > 8 && x < 14));
+}
+
 function* boxes(dv, start, end) {
   let at = start;
   while (at + 8 <= end) {

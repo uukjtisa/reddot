@@ -7,6 +7,7 @@
 import { Input, UrlSource, BlobSource, ALL_FORMATS, MP4, WEBM, MATROSKA } from '../vendor/mediabunny/mediabunny.min.mjs';
 import { remuxToMp4 } from '../kit/remux.js';
 import { parseMpd } from '../kit/mpd.js';
+import { isText } from '../kit/sniff.js';
 
 const FETCH = { credentials: 'include' };
 // A request that receives nothing for this long (headers or body) is given
@@ -37,7 +38,8 @@ export async function fetchBody(url, { signal = null, onBytes = null } = {}) {
     try {
       const res = await fetch(url, { ...FETCH, signal: ctl.signal });
       if (!res.ok) {
-        const err = new Error(`HTTP ${res.status}`);
+        const refused = res.status === 401 || res.status === 403;
+        const err = new Error(refused ? `the site refused it (HTTP ${res.status}). Record the video instead.` : `HTTP ${res.status}`);
         if (res.status < 500) err.final = true; // refused, not overloaded
         throw err;
       }
@@ -77,9 +79,19 @@ export async function fetchBody(url, { signal = null, onBytes = null } = {}) {
 }
 
 // A plain video file, fetched by the extension itself (with the user's
-// cookies, and the page's address as Referer while the copy runs). Used
-// when the browser's own download of it was refused.
-export async function downloadFile(url, onProgress, signal) {
+// cookies, and the page's address as Referer while the copy runs).
+// url is where the file was just found; from, the address it was found
+// through, is tried when that one was good for a single use.
+export async function downloadFile(url, onProgress, signal, { from = null } = {}) {
+  try {
+    return await wholeVideo(url, onProgress, signal);
+  } catch (e) {
+    if (signal?.aborted || !from || from === url) throw e;
+    return wholeVideo(from, onProgress, signal);
+  }
+}
+
+async function wholeVideo(url, onProgress, signal) {
   let got = 0;
   const { blob } = await fetchBody(url, {
     signal,
@@ -88,8 +100,9 @@ export async function downloadFile(url, onProgress, signal) {
       if (total) onProgress?.(Math.min(0.99, got / total));
     },
   });
-  if (blob.size < 1024) throw new Error('The site sent no video');
-  return blob;
+  if (blob.size < 1024 || isText(await blob.slice(0, 64).arrayBuffer())) throw new Error('the site sent text instead of a video. Record the video instead.');
+  // The browser names a file after its type; some hosts send a wrong one.
+  return /^(video|audio)\//.test(blob.type) ? blob : blob.slice(0, blob.size, 'video/mp4');
 }
 
 // A copy of a video that has sound must have it too. Failing says what to do

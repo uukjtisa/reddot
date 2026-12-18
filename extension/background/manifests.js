@@ -17,9 +17,9 @@
 import { parseM3u8, qualityLabel } from '../kit/m3u8.js';
 import { parseMpd } from '../kit/mpd.js';
 import { PIECE_URL, copyKey, idTokens, mediaId, mediaInfo, otherClip, wholeFile } from '../kit/media-id.js';
-import { sniff } from '../kit/sniff.js';
+import { sniff, isText } from '../kit/sniff.js';
 import { foldStreams } from '../kit/streams.js';
-import { dropRules, sendReferrer } from './net.js';
+import { dropRules, sendReferrer, siteOf } from './net.js';
 
 const MANIFEST_URL = /\.(m3u8|mpd)(\?|#|$)/i;
 const MANIFEST_TYPE = /mpegurl|dash\+xml/i;
@@ -116,7 +116,7 @@ async function get(c, url, range, rules) {
   const ask = () => fetch(url, { credentials: 'include', headers: range ? { Range: `bytes=${range[0]}-${range[1] - 1}` } : {} });
   let res = await ask();
   if ((res.status === 401 || res.status === 403) && c.page) {
-    const rule = await sendReferrer(url, c.page, 'probe').catch(() => null);
+    const rule = await sendReferrer([url, res.url || url], c.page, 'probe').catch(() => null);
     if (rule != null) {
       rules.add(rule);
       res = await ask();
@@ -172,7 +172,7 @@ const SOUND_CODEC = /mp4a|ac-3|ec-3|opus|flac|vorbis|mp3/i;
 async function probe(c, rules) {
   const { url, kind: hint } = c;
   try {
-    if (hint === 'file') return { url, kind: 'file', ok: true, own: true, label: 'Video file' };
+    if (hint === 'file') return await probeOwn(c, rules);
     if (hint === 'media') {
       const whole = wholeFile(url);
       const t = await readFile(c, whole, rules);
@@ -228,6 +228,56 @@ async function probe(c, rules) {
   } catch (e) {
     return { url, kind: hint || 'unknown', ok: false, why: String(e?.message || e) };
   }
+}
+
+// The address a video plays as its own. Offered unless the site clearly keeps
+// it to itself: refused even with the page's address, or a web page instead.
+async function probeOwn(c, rules) {
+  const own = { url: c.url, kind: 'file', ok: true, own: true, label: 'Video file' };
+  try {
+    if (!isText(await getBytes(c, c.url, 0, 512, rules))) return own;
+    // A refusal dressed as a success: asked once more in the page's name.
+    const rule = await sendReferrer(c.url, c.page, 'probe').catch(() => null);
+    if (rule == null) return { ...own, ok: false, why: 'page' };
+    rules.add(rule);
+    return isText(await getBytes(c, c.url, 0, 512, rules)) ? { ...own, ok: false, why: 'page' } : own;
+  } catch (e) {
+    return /^HTTP 4\d\d$/.test(e?.message) ? { ...own, ok: false, why: e.message } : own;
+  }
+}
+
+// Asked just before a plain file is copied: how is it fetched? 'named': with
+// the page's address as Referer, as the page's own player does. 'plain':
+// without (a site that turns that address away). 'none': not at all.
+// url: where the file was found. urls: every address on the way there.
+export async function howToFetch(url, page) {
+  const look = async () => {
+    const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: { Range: 'bytes=0-511' }, signal: AbortSignal.timeout(15000) });
+    const reader = res.body?.getReader();
+    const { value } = (await reader?.read()) || {};
+    reader?.cancel().catch(() => {});
+    const bad = !res.ok ? `HTTP ${res.status}` : !value || isText(value) ? 'text instead of a video' : '';
+    const total = res.status === 206 ? /\/(\d+)$/.exec(res.headers.get('content-range') || '')?.[1] : res.headers.get('content-length');
+    return { bad, url: res.url || url, size: Number(total) || 0 };
+  };
+  // Where it leads is only known once asked, and the server there may be the
+  // one that checks: asked again with a rule that covers it too.
+  let urls = [url];
+  let last = null;
+  for (let turn = 0; turn < 2; turn++) {
+    const rule = await sendReferrer(urls, page, 'look').catch(() => null);
+    if (rule == null) break;
+    last = await look().catch(() => null);
+    await dropRules([rule]);
+    const sites = urls.map(siteOf);
+    if (last) urls = [...new Set([...urls, last.url])];
+    if (last && !last.bad) return { way: 'named', url: last.url, urls, size: last.size };
+    if (!last || sites.includes(siteOf(last.url))) break;
+  }
+  const plain = await look().catch(() => null);
+  if (plain && !plain.bad) return { way: 'plain', url: plain.url, urls: [url], size: plain.size };
+  const why = plain?.bad || last?.bad;
+  return { way: 'none', urls, size: 0, why: why ? `the site would not hand this file over (${why}). Record the video instead.` : 'the site did not answer. Try again, or record the video instead.' };
 }
 
 async function probeCached(c, rules) {

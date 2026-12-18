@@ -38,6 +38,7 @@ const BATCH = 4 * 1024 * 1024; // of base64 per message to the worker
 const RESERVE = 8;
 const RESERVE_MIN = 0.3;
 const SLOW_MS = 2000;
+const QUIET_MS = 1500;
 const STUCK_MS = 20000;
 
 let reader = null; // mediabunny, loaded by the first catch on a page
@@ -138,6 +139,8 @@ export class Catcher extends Recorder {
     this.aruns = [];
     this.needSound = false;
     this.lastPiece = 0;
+    this.seen = 0; // pieces the page sent since tap()
+    this.reading = 0; // of those, not read yet
     this.placed = []; // times of the parts stored since the source changed
     this.max = null;
     this.stuck = false;
@@ -287,6 +290,7 @@ export class Catcher extends Recorder {
     this.refused = [];
     this.settled = [];
     this.fix = null;
+    this.seen = 0;
     this.link.attach(url, this, fresh);
   }
 
@@ -328,17 +332,32 @@ export class Catcher extends Recorder {
   }
 
   // Taken out of the player, a stretch is loaded again as it plays there.
-  resend(from, to) {
-    this.link.say({ op: 'evict', url: this.url, from, to });
-    this.again = { from, to, at: Date.now() };
+  // Never while pieces wait to be read: on a busy computer what looks like a
+  // gap may be among them, and a player like TikTok's would not send it twice.
+  async resend(from, to) {
+    if (this.reading) return false;
+    const url = this.url;
+    const did = await this.link.ask({ op: 'evict', url, from, to, seen: this.seen });
+    if (did?.ok && url === this.url) this.again = { from, to, at: Date.now() };
+    return !!did?.ok;
   }
 
   hear(m) {
     if (this.closed || m.op === 'info' || m.op === 'caught-up') return;
     if (m.op === 'closed') return;
-    if (m.op === 'piece') this.lastPiece = Date.now();
+    if (m.op === 'piece') {
+      this.lastPiece = Date.now();
+      this.seen += 1;
+    }
     // In order, one at a time: a part is only readable after the ones before.
-    this.work = this.work.then(() => this.read(m)).catch((e) => this.unreadable(e));
+    this.reading += 1;
+    this.work = this.work
+      .then(() => this.read(m))
+      .catch((e) => this.unreadable(e))
+      .finally(() => {
+        this.reading -= 1;
+        this.pull();
+      });
   }
 
   unreadable(e) {
@@ -403,7 +422,6 @@ export class Catcher extends Recorder {
     if (audio && t.about.a != null && this.soundOn) this.placeSound(await frames(audio), t.about.a);
     this.recut();
     this.metaDirty = true;
-    this.pull();
     // Timers in a hidden tab run once a second, later once a minute; the
     // pieces do not wait for them.
     if (document.hidden) {
@@ -445,7 +463,21 @@ export class Catcher extends Recorder {
     const span = (xs) => [Math.min(...xs.map((p) => p.t)), Math.max(...xs.map((p) => p.t + p.d))];
     let [s, e] = span(list);
     const endOf = (r) => tl.endOf(r);
-    let run = tl.runs.find((r) => r.c === c && this.carriesOn(r, list, s)) || null;
+    // Sent again and longer than before: the part goes on right after the last
+    // frame stored, in the order they are stored. Starting a new run instead
+    // would cost the frames around its first key frame. Only when nothing in
+    // it is from before that run: that would be dropped here.
+    const sent = tl.runs.find((r) => r.c === c && r.newest != null && s >= r.start - 0.002 && list.some((p) => Math.abs(p.t - r.newest) < 0.002));
+    if (sent) {
+      const rest = list.slice(list.findIndex((p) => Math.abs(p.t - sent.newest) < 0.002) + 1);
+      if (!rest.length) {
+        this.placed.push((s + e) / 2);
+        return this.arrived();
+      }
+      list = rest;
+      [s, e] = span(list);
+    }
+    let run = sent || tl.runs.find((r) => r.c === c && this.carriesOn(r, list, s)) || null;
     if (!run) {
       const k = list.findIndex((p) => p.key);
       if (k < 0) return;
@@ -477,6 +509,7 @@ export class Catcher extends Recorder {
       if (p.key) tl.addKey(run, p.t);
     }
     const shown = [...list].sort((a, b) => a.t - b.t);
+    run.newest = list.at(-1).t;
     run.tail = [...(run.tail || []), ...shown.map((p) => p.t)].sort((a, b) => a - b).slice(-TAIL);
     if (shown.at(-1).t >= run.last) run.hold = shown.at(-1).d;
     this.vcfg = { codec: this.vcfgs[c].codec };
@@ -566,7 +599,9 @@ export class Catcher extends Recorder {
 
   // Go fill: play there. What the player still holds of it is taken out
   // first, or it would not be sent again.
-  seek(t) {
+  async seek(t) {
+    await Promise.race([this.work, new Promise((r) => setTimeout(r, 3000))]); // what is in but not read yet is no gap
+    if (this.closed) return;
     this.fetchAt(t);
     if (this.v.paused) this.v.play().catch(() => {});
   }
@@ -613,6 +648,11 @@ export class Catcher extends Recorder {
     const m = this.max;
     if (!m || this.closed || !this.sameSource() || this.adShowing()) return; // an ad plays as it would
     const v = this.v;
+    // Judged only with every piece read: a backlog looks like a gap.
+    if (this.reading) {
+      m.at = m.moved = Date.now();
+      return;
+    }
     const sum = this.summary();
     if (sum.complete) {
       const low = this.lesser();
@@ -622,8 +662,14 @@ export class Catcher extends Recorder {
     }
     const gaps = this.openGaps(sum.gaps);
     const gap = gaps.find(([, b]) => b > v.currentTime - m.reserve) || gaps[0];
-    if (!gap) return void this.endMax(); // what is left will not be sent again
     const now = Date.now();
+    if (!gap) {
+      // What is left will not be sent again. Only once it has been quiet: a
+      // part just loaded is in the player a moment before it reaches us.
+      if (now - Math.max(this.lastPiece || 0, m.quiet ||= now) > QUIET_MS) this.endMax();
+      return;
+    }
+    m.quiet = 0;
     const edge = gap[0];
     if (Math.abs(edge - m.edge) > 0.05) {
       m.edge = edge;
@@ -666,7 +712,9 @@ export class Catcher extends Recorder {
     if (v.paused && !v.ended) v.play().catch(() => {});
     if (!f || from > f.to || to < f.from) {
       this.fix = { from, to, at: now };
-      this.resend(from, to);
+      this.resend(from, to).then((did) => {
+        if (!did && this.fix?.at === now) this.fix = null; // not now: asked again on a later round
+      });
       v.currentTime = from;
       return;
     }

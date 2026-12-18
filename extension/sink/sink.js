@@ -111,7 +111,7 @@ async function fastpath(job) {
   const onProgress = (p) => progress(job, 'downloading', p);
   const signal = controllers.get(job.jobId)?.signal;
   const get = { dash: downloadDash, hls: downloadHls, file: job.audioUrl ? downloadPair : downloadFile }[job.kind] || downloadHls;
-  const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound });
+  const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, from: job.from || null });
   progress(job, 'writing', 1);
   await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '' });
 }

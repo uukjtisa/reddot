@@ -9,7 +9,7 @@
 //   CORS mode at the same spot.
 // - Hotlink checks. Many video hosts refuse a download that does not come
 //   from their own page. A rule sends the page's address as the Referer on
-//   the extension's own requests to that host while a direct copy runs.
+//   the extension's own requests to that site while a direct copy runs.
 //
 // Rules are session rules: gone when the browser closes, removed sooner when
 // the tab closes or the copy ends.
@@ -55,6 +55,15 @@ export async function dropTabRules(tabId) {
   await dropRules(Object.entries(known).filter(([, m]) => m.tabId === tabId).map(([id]) => Number(id)));
 }
 
+// Reloading the extension forgets the table but keeps the rules: one left over
+// would go on naming a page that is long gone.
+if (caps.dnr)
+  locked(async () => {
+    const known = await table();
+    const stray = (await chrome.declarativeNetRequest.getSessionRules()).map((r) => r.id).filter((id) => !known[id]);
+    if (stray.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: stray });
+  }).catch(() => {});
+
 const hostOf = (url) => {
   try {
     return new URL(url).hostname;
@@ -84,20 +93,32 @@ export async function allowReading(tabId, origin) {
   );
 }
 
-// The page's address as Referer on the extension's own requests (downloads,
-// the sink's fetches) to the video's host. kind keeps a probe's rule apart
-// from a running copy's, so ending one never takes it from the other.
-export async function sendReferrer(url, referrer, kind = 'referer') {
+// The part of a host's name that all servers of one site share
+// (v16-webapp.tiktok.com -> tiktok.com); an address made of numbers as it is.
+export function siteOf(url) {
   const host = hostOf(url);
-  if (!host || !/^https?:/.test(referrer || '')) return null;
+  const parts = host.split('.');
+  if (parts.length < 3 || /^[\d.]+$/.test(host) || host.includes(':')) return host;
+  const two = /^(co|com|net|org|ac|edu|gov)$/.test(parts.at(-2)) && parts.at(-1).length === 2;
+  return parts.slice(two ? -3 : -2).join('.');
+}
+
+// The page's address as Referer on the extension's own requests (the sink's
+// fetches; the browser's downloads take no rule) to the video's site. The
+// whole site, and every address given: one server often sends the request on
+// to another, and it is that one that asks (TikTok). kind keeps a probe's
+// rule apart from a running copy's, so ending one never takes it from the other.
+export async function sendReferrer(urls, referrer, kind = 'referer') {
+  const sites = [...new Set([urls].flat().map(siteOf).filter(Boolean))].sort();
+  if (!sites.length || !/^https?:/.test(referrer || '')) return null;
   // Referer only: the page's own video element sends no Origin on a GET,
   // and an unexpected one can get a request refused.
   const headers = [{ header: 'Referer', operation: 'set', value: referrer }];
   return addRule(
-    { tabId: chrome.tabs.TAB_ID_NONE, kind, host, value: referrer },
+    { tabId: chrome.tabs.TAB_ID_NONE, kind, host: sites.join(' '), value: referrer },
     {
       action: { type: 'modifyHeaders', requestHeaders: headers },
-      condition: { requestDomains: [host], tabIds: [chrome.tabs.TAB_ID_NONE] },
+      condition: { requestDomains: sites, tabIds: [chrome.tabs.TAB_ID_NONE] },
     },
   );
 }
