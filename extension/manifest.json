@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RedDot",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Records the videos playing on a page onto their own timelines, in several tabs at once; survives redirects, ads and closed tabs, and saves an MP4 whenever you want.",
   "minimum_chrome_version": "120",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsXQdp2UUm4BKwK9hC/WoFHUVwbhaMxqEeBnlyFi0ZFwvytvO/PONQnPg4W3ccjwLzcwoMa65mKqkpI6ey8XbbGZHAhY354JVcr0h2YcQJ6mgXJ3g6ohRmzxwKADqNlwVK8HYt2Gjl5ZnL4MZVziNFr21Je9CQvR3tTeuquXotUuoIFonCHDAn4pS4V5+iddA7v6uJyT73T/8XiKG4/o6HTjHEDXCHyTPpfImSxbMjZK3qJOFgq35QmzWOVL/HcMuJ4HrGBmZ+f/aYdyTeylvRP8dUjm029xqrplrmmkU4xxsy6YW9Fg7kfLvqFchKHVyRZG721FYFn5/jA76FsmIcwIDAQAB",
