@@ -736,7 +736,9 @@ const scenarios = {
     await waitText(dock, '#actions', /Continue recording/, 15000);
     await press(dock, '#howSwitch');
     await waitText(dock, '#statusSub', /Will catch/);
-    await until(async () => /^Record$/.test((await text(dock, '#actions')).trim()), { timeout: 8000, what: 'a fresh Record for catching' });
+    await until(async () => /^Catch video$/.test((await text(dock, '#actions')).trim()), { timeout: 8000, what: 'a fresh Catch video button' });
+    const look = await dock.evaluate(() => { const b = document.querySelector('#actions .btn.rec'); return { catch: b.classList.contains('catch'), swap: b.classList.contains('swap'), bg: getComputedStyle(b).backgroundColor }; });
+    expect(look.catch && look.swap, 'the button changes its look, with a swap', look);
     await startCatching(dock);
     const methods = (await sessionsOf(env)).map((x) => x.method).sort();
     expect(methods.join() === 'catch,rec', 'both are kept apart', { methods });
@@ -1125,14 +1127,17 @@ const scenarios = {
     const dock = await activate(env, page);
     await press(dock, '#actions .btn.rec');
     await waitText(dock, '#statusText', /REC/);
+    // Pressing Record takes as long as the computer needs: the file is held
+    // to what was played since, not to a fixed length.
+    const from = await vid(page, () => document.querySelector('video').currentTime);
     await playTo(page, 11);
-    await vid(page, () => document.querySelector('video').pause());
+    const to = await vid(page, () => { const v = document.querySelector('video'); v.pause(); return v.currentTime; });
     const since = Date.now();
     await press(dock, '#actions .btn.primary');
     await waitText(dock, '#jobs', /Saved/, 60000);
     const { file } = await newDownload(env, since);
     const a = analyze(file);
-    expect(a.duration > 6.5 && a.duration < 8.5, `duration ${a.duration}`, a);
+    expect(a.duration > to - from - 0.2 && a.duration < to - from + 1.2, `duration ${a.duration}, played ${from} to ${to}`, a);
     expect(a.badSpacing === 0, 'timeline out of order', a);
     expect(a.syncMedian != null && Math.abs(a.syncMedian) <= SYNC_LIMIT, `A/V sync off: ${a.syncMedian}`, a);
     const stored = await env.sw.evaluate(() => chrome.storage.local.get('avLatency'));
@@ -1573,6 +1578,109 @@ const scenarios = {
     const rules = await env.sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules().then((r) => r.filter((x) => x.action.requestHeaders).length));
     expect(rules === 0, 'the Referer rules are gone once the copies ended', { rules });
     return { far, soft, busy };
+  },
+
+  async twins(env) {
+    // Two clips of one size and nearly one length (a TikTok feed): the copy
+    // is the file the player was given, never the other.
+    const page = await openPlayer(env, '/twins.html');
+    const dock = await activate(env, page);
+    const title = await waitText(dock, '#dcTitle', /MP4 720p/, 20000);
+    await waitText(dock, '#looseN', /· [12]/, 20000);
+    const copies = await dock.evaluate(() => globalThis.__reddotDock.model.list[0].cands.map((c) => c.url.split('/').at(-2)));
+    expect(copies.join() === 'wholeClipBBBBB5002', 'only its own file is offered', { copies });
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    const { file } = await newDownload(env, since);
+    // The first flash tells which clip it is: this one's are on the half second.
+    const first = flashes(file)[0] % 1;
+    expect(Math.abs(first - 0.5) < 0.1, 'the clip that plays is the one saved', { first });
+    const others = await dock.evaluate(() => [...document.querySelectorAll('#looseList .name, #looseN')].map((x) => x.textContent));
+    await page.close();
+
+    // Only the twin is known: nothing is offered as this video's own.
+    const lost = await openPlayer(env, '/twins.html?lost=1');
+    const dock2 = await activate(env, lost);
+    await waitText(dock2, '#looseN', /· [12]/, 20000);
+    await sleep(3000);
+    const own = await dock2.evaluate(() => globalThis.__reddotDock.model.list[0].cands.filter((c) => c.ok).map((c) => c.url.split('/').at(-2)));
+    expect(!own.includes('aaaNearTwinCC5003'), 'the twin is never passed off as it', { own });
+    const apart = await dock2.evaluate(() => [...document.querySelectorAll('#looseList > li')].map((li) => li.title));
+    await lost.close();
+
+    // Scrolled on to the next clip: the one before is no unknown, and is not listed.
+    const feed = await openPlayer(env, '/twins.html?next=1');
+    const dock3 = await activate(env, feed);
+    await waitText(dock3, '#dcTitle', /0:11/, 30000);
+    await sleep(3000);
+    const after = await dock3.evaluate(() => ({ own: globalThis.__reddotDock.model.list[0].cands.filter((c) => c.ok).map((c) => c.url.split('/').at(-2)), left: globalThis.__reddotDock.leftOver.map((c) => c.url.split('/').at(-2)) }));
+    expect(after.own.includes('pairClipAAAAAA5001'), 'the clip now playing has its own file', after);
+    expect(!after.left.includes('wholeClipBBBBB5002') && after.left.includes('aaaNearTwinCC5003'), 'the clip scrolled past is not listed; the never-played one is', after);
+    return { title, others, own, apart, after };
+  },
+
+  async alsofound(env) {
+    // Streams the page loaded that fit none of its videos: listed apart with
+    // their first frame, and what is off about each said.
+    const page = await openPlayer(env, '/play.html?src=sync25.mp4');
+    const load = (p, urls) => p.evaluate((us) => Promise.all(us.map((u) => fetch(u).then((r) => r.arrayBuffer()))), urls);
+    await load(page, ['/media/sync20.mp4', '/media/dash/manifest.mpd', '/media/ext_tw_video/40010000001/pu/pl/video.m3u8', '/media/ext_tw_video/40020000002/pu/pl/audio.m3u8', '/odd/junk.mp4', '/odd/words.mp4']);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /Video file/, 20000);
+    await waitText(dock, '#looseN', /· 5/, 20000);
+    const open = () => dock.evaluate(() => document.getElementById('loose').classList.contains('open'));
+    expect(!(await open()), 'folded while the video has a copy of its own', {});
+    await press(dock, '#looseHead');
+    const rows = () =>
+      dock.evaluate(() =>
+        [...document.querySelectorAll('#looseList > li')].map((li) => {
+          const img = li.querySelector('img');
+          const pill = li.querySelector('.pill');
+          return { name: li.querySelector('.name').textContent, pill: pill.hidden ? '' : pill.textContent, frame: !img.hidden && img.naturalWidth > 0, glyph: li.querySelector('.q').textContent, go: li.querySelector('.ur-top .btn').textContent };
+        }),
+      );
+    await until(async () => (await rows()).filter((r) => r.frame).length === 3, { timeout: 30000, what: 'three first frames', show: rows });
+    const seen = await rows();
+    const by = (re) => seen.find((r) => re.test(r.name)) || {};
+    const want = [
+      [/^0:20 · MP4 720p$/, '', true, 'Download'],
+      [/^0:16 · DASH 720p$/, '', true, 'Download'],
+      [/^0:10 · HLS 720p$/, 'NO SOUND', true, 'Download'],
+      [/^0:10$/, 'SOUND ONLY', false, 'Download'],
+      [/^junk\.mp4$/, 'MAY NOT BE A VIDEO', false, 'Try it'],
+    ];
+    for (const [name, pill, frame, go] of want) {
+      const r = by(name);
+      expect(r.pill === pill && r.frame === frame && r.go === go, `the row ${name} says what it is`, { seen });
+    }
+    expect(/junk/.test(seen.at(-1).name), 'what may be no video comes last', { seen });
+    // Each saves like any direct copy, from its own row.
+    const save = async (re) => {
+      const i = (await rows()).findIndex((r) => re.test(r.name));
+      const since = Date.now();
+      await press(dock, `#looseList > li:nth-child(${i + 1}) .ur-top .btn`);
+      await waitText(dock, `#looseList > li:nth-child(${i + 1}) .jobs`, /Saved/, 60000);
+      return newDownload(env, since);
+    };
+    const whole = await save(/MP4 720p/);
+    const size = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
+    expect(whole.bytes === size, 'the file is saved whole', { whole, size });
+    const sound = analyze((await save(/^0:10$/)).file);
+    expect(sound.streams.length === 1 && sound.streams[0].type === 'audio' && Math.abs(sound.duration - 10) < 0.3, 'the sound is saved by itself', { sound });
+    const silent = analyze((await save(/HLS 720p/)).file);
+    expect(silent.streams.length === 1 && silent.streams[0].type === 'video', 'the picture is saved without sound', { streams: silent.streams });
+    await page.close();
+
+    // Nothing for the video itself: the list is open from the start.
+    const other = await openPlayer(env, '/player.html?set=mp4');
+    await load(other, ['/media/sync20.mp4']);
+    const dock2 = await activate(env, other);
+    await waitText(dock2, '#looseN', /· 1/, 20000);
+    expect(await dock2.evaluate(() => document.getElementById('loose').classList.contains('open')), 'open when the video has no copy', {});
+    await until(() => dock2.evaluate(() => document.querySelector('#looseList img')?.naturalWidth > 0), { timeout: 20000, what: 'its first frame' });
+    const rules = await env.sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules().then((r) => r.filter((x) => x.action.requestHeaders).length));
+    expect(rules === 0, 'no Referer rule is left over', { rules });
+    return { rows: seen.map((r) => [r.name, r.pill].filter(Boolean).join(' | ')) };
   },
 
   async faststall(env) {

@@ -8,6 +8,8 @@ const VIDEO_TS = new Set([0x01, 0x02, 0x10, 0x1b, 0x24, 0x33]);
 
 // { video, audio, duration, width, height, need }. need > 0: the file's
 // index (moov) starts at `from` and ends at `need`, past these bytes.
+// frames: the size of every picture frame in order (a fragmented file: of its
+// first part only, and `counted` stays false).
 // null: not media this reader knows, or only a piece with no index.
 export function sniff(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -26,6 +28,24 @@ export function sniff(bytes) {
 export function isText(bytes) {
   const b = (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).subarray(0, 64);
   return b.length > 0 && b.every((x) => x > 31 || (x > 8 && x < 14));
+}
+
+// One part of a stream, which no player can open by itself: media without a
+// header, or (whole: these are all its bytes) a header without media. Vimeo
+// and others name every part .mp4.
+export function isPart(bytes, whole = false) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b[0] === 0x1f && b[1] === 0x43 && b[2] === 0xb6 && b[3] === 0x75) return true; // a WebM cluster
+  const at = (i) => String.fromCharCode(...b.subarray(i + 4, i + 8));
+  if (/^(styp|moof|sidx|emsg|prft)$/.test(at(0))) return true;
+  if (!whole || at(0) !== 'ftyp') return false;
+  for (let i = 0; i + 8 <= b.length; ) {
+    if (/^(mdat|moof)$/.test(at(i))) return false;
+    const size = b[i] * 2 ** 24 + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+    if (size < 8) return false;
+    i += size;
+  }
+  return true;
 }
 
 function* boxes(dv, start, end) {
@@ -66,7 +86,10 @@ function sniffMp4(b) {
       found = true;
       readMoov(dv, box, out);
     } else if (box.type === 'sidx' && box.end <= b.length) sidx += readSidx(dv, box);
-    else if (box.type === 'moof') break;
+    else if (box.type === 'moof') {
+      if (found && !out.counted && box.end <= b.length) out.frames = readMoof(dv, box, out.track);
+      break;
+    }
   }
   if (!found) {
     // The index can stand after the media: say where to look.
@@ -92,24 +115,61 @@ function readMoov(dv, moov, out) {
       let length = 0;
       let w = 0;
       let h = 0;
+      let id = 0;
+      let frames = null;
       for (const x of boxes(dv, box.body, box.end)) {
         if (x.type === 'tkhd') {
+          id = dv.getUint32(x.body + (dv.getUint8(x.body) === 1 ? 20 : 12));
           w = dv.getUint32(x.end - 8) >>> 16;
           h = dv.getUint32(x.end - 4) >>> 16;
         } else if (x.type === 'mdia') {
           for (const y of boxes(dv, x.body, x.end)) {
             if (y.type === 'mdhd') length = times(dv, y).seconds;
             else if (y.type === 'hdlr') kind = String.fromCharCode(...[8, 9, 10, 11].map((i) => dv.getUint8(y.body + i)));
+            else if (y.type === 'minf') frames = readSizes(dv, y);
           }
         }
       }
-      if (kind === 'vide') Object.assign(out, { video: true, width: w, height: h });
+      if (kind === 'vide') Object.assign(out, { video: true, width: w, height: h, track: id, frames, counted: !!frames });
       else if (kind === 'soun') out.audio = true;
       else continue;
       tracks = Math.max(tracks, length);
     }
   }
   out.duration = fragments || tracks || movie;
+}
+
+// The size of every frame of a track (stsz), or null when it has no list of
+// its own (a fragmented file).
+function readSizes(dv, minf) {
+  for (const stbl of boxes(dv, minf.body, minf.end)) {
+    if (stbl.type !== 'stbl') continue;
+    for (const box of boxes(dv, stbl.body, stbl.end)) {
+      if (box.type !== 'stsz') continue;
+      const count = dv.getUint32(box.body + 8);
+      if (dv.getUint32(box.body + 4) || !count || box.body + 12 + count * 4 > box.end) return null;
+      return Uint32Array.from({ length: count }, (_, i) => dv.getUint32(box.body + 12 + i * 4));
+    }
+  }
+  return null;
+}
+
+// The same from one part (trun).
+function readMoof(dv, moof, track) {
+  const out = [];
+  for (const traf of boxes(dv, moof.body, moof.end)) {
+    if (traf.type !== 'traf') continue;
+    let mine = true;
+    for (const box of boxes(dv, traf.body, traf.end)) {
+      if (box.type === 'tfhd') mine = !track || dv.getUint32(box.body + 4) === track;
+      const flags = box.type === 'trun' && mine ? dv.getUint32(box.body) : 0;
+      if (!(flags & 0x200)) continue;
+      const step = 4 * [0x100, 0x200, 0x400, 0x800].filter((b) => flags & b).length;
+      let at = box.body + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0) + (flags & 0x100 ? 4 : 0);
+      for (let n = dv.getUint32(box.body + 4); n > 0 && at + 4 <= box.end; n--, at += step) out.push(dv.getUint32(at));
+    }
+  }
+  return out;
 }
 
 function readSidx(dv, box) {

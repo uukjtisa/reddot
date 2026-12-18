@@ -60,6 +60,9 @@ setting's subject, so they stay on under Reduced.
 | Coverage bar | `.bar`, `.scale`, `.gaps` | 8 px pill; gaps listed with "go fill". With Trim on: two handles, the selection, typed times, Set to now, Save part, part chips. |
 | Rough parts | `.rough` | Amber box: what looks rough, and that a re-pass is optional. |
 | Direct-copy box | `.dc` | Dashed, accent wash, inside the card it copies. |
+| Folding block | `.loose` (`.open`), `.fold`, `.cb` | A section label that opens and closes its list: label, count, the cards' arrow. Opens with the cards' grid-rows motion. Folding is kept once the user has chosen. |
+| Found-copy row | `.list li.ur`, `.thumb.q`, `.pill` (`.maybe`) | A direct copy no video could be matched to: first frame (or ♪, ▶, ? when there is none), length and quality in bold, one pill saying what is off about it, its site. Amber only for "may not be a video". Its save row sits under it. |
+| Record button | `.btn.rec`, `.btn.rec.catch`, `.swap` | Starts a recording. Red with a dot when it films the picture ("Record"); violet with a ring and dot when it catches the site's own video ("Catch video"). The label and colour follow the way it will record, and swap with `popIn` when the user switches. |
 | Save row | `.job` (`.stuck`, `.done`, `.failed`) | One per save inside its card; % while measurable, sliding bar while not; amber when stuck. |
 | Compact button | `.gbtn`, `.btn.small` (`.acc`, `.primary`) | Replaces underlined text links. |
 | Chip | `.chip` (`.on`) | A setting you flip in place (Hold, Auto-record) or a filter. |

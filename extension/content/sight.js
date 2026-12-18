@@ -11,7 +11,7 @@
 // playing). A click that lands inside it, when "Picks the video" is set, is
 // caught before the page sees it and picks the video in the dock.
 
-import { tokens } from '../kit/tokens.js';
+import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme } from '../kit/theme.js';
 
 export const SIGHT_CSS = `
@@ -26,9 +26,9 @@ export const SIGHT_CSS = `
 .ret{position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--c-rec);box-shadow:0 0 0 3px var(--c-recRing),0 0 14px var(--c-recRingGlow)}
 .ret::after{content:'';position:absolute;inset:-9px;border-radius:50%;border:1.5px solid var(--c-recRingLine);animation:ring 1.6s var(--e-out) infinite}
 @keyframes ring{0%{transform:scale(.4);opacity:.9}100%{transform:scale(1.5);opacity:0}}
-.tag{position:absolute;left:-7px;top:-34px;display:flex;align-items:center;padding:3px 9px 3px 7px;border-radius:999px;background:var(--c-hl);color:var(--c-onHl);font-size:11px;font-weight:650;line-height:16px;white-space:nowrap;max-width:calc(100% + 14px);overflow:hidden;box-shadow:var(--shadow-tag);box-sizing:border-box}
-.tag::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--c-rec);margin-right:6px;flex:none}
-.hl.tagin .tag{top:8px;left:8px;max-width:calc(100% - 16px)}
+.tag{position:absolute;left:-7px;top:-2.9em;display:flex;align-items:center;padding:.27em .8em .27em .64em;border-radius:999px;background:var(--c-hl);color:var(--c-onHl);font-size:clamp(14px,1.7vmin,24px);font-weight:650;line-height:1.45;white-space:nowrap;max-width:calc(100% + 14px);overflow:hidden;box-shadow:var(--shadow-tag);box-sizing:border-box}
+.tag::before{content:'';width:.6em;height:.6em;border-radius:50%;background:var(--c-rec);margin-right:.5em;flex:none}
+.hl.tagin .tag{top:.6em;left:.6em;max-width:calc(100% - 16px)}
 .hlname{overflow:hidden;text-overflow:ellipsis}
 .tv:not(:empty){margin-right:4px}
 .hl.on.a-lock{animation:lockon 460ms var(--e-spring)}
@@ -63,7 +63,8 @@ export const SIGHT_CSS = `
 `;
 
 const LINGER_MS = 4000;
-const TAG_ROOM = 36;
+// Room the label needs above the video: it is sized to the window (CSS above).
+const tagRoom = () => Math.max(36, Math.min(Math.max(14, Math.min(innerWidth, innerHeight) * 0.017), 24) * 2.9);
 
 export class Sight {
   constructor({ onPick } = {}) {
@@ -81,6 +82,9 @@ export class Sight {
     if (this.host) return;
     this.host = document.createElement('reddot-outline');
     this.host.style.cssText = `all: initial; position: fixed; inset: 0; z-index: ${tokens.z}; pointer-events: none; display: block;`;
+    // The page has none of RedDot's base values (font, shadows, timings): the
+    // theme only adds colours, so without these the label fell back to serif.
+    applyTokens(this.host);
     const root = this.host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
     style.textContent = SIGHT_CSS;
@@ -161,7 +165,7 @@ export class Sight {
     const box = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
     if (this.host.dataset.box !== box) this.host.dataset.box = box;
     // No room above: the label goes inside.
-    this.box.classList.toggle('tagin', r.top < TAG_ROOM);
+    this.box.classList.toggle('tagin', r.top < tagRoom());
   }
 
   // soon: fade out shortly (the pointer left a card), unless shown again.

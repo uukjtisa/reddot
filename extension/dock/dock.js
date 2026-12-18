@@ -20,7 +20,8 @@ import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
 import { coarse, coarsePoints } from '../kit/ranges.js';
 import { copyKey, requestKind } from '../kit/media-id.js';
-import { assignStreams } from '../kit/match.js';
+import { assignStreams, leftOver } from '../kit/match.js';
+import { createLoose } from './loose.js';
 import { createWindow } from './window.js';
 
 const tabId = Number(new URL(location.href).searchParams.get('tab'));
@@ -386,29 +387,44 @@ async function refreshCandidates() {
   const extra = [];
   const pages = {};
   const vids = [];
+  const past = [];
   for (const [frameId, f] of S.frames) {
     pages[frameId] = f.frameUrl || '';
+    past.push(...(f.past || []));
     for (const m of f.manifests || []) extra.push({ ...m, frameId });
     for (const v of (f.videos || []).filter(meaningful)) {
-      vids.push({ mid: v.mid, ids: v.ids });
+      vids.push({ mid: v.mid, ids: v.ids, prints: v.prints });
       // A browser that plays playlists itself has one as the video's address.
       if (v.src) extra.push({ url: v.src, kind: /^(hls|dash)$/.test(requestKind(v.src)) ? requestKind(v.src) : 'file', frameId });
     }
   }
   // Asked again when something new is on the page, and soon while the open
   // card has no copy yet (its stream may only just be loading).
-  const sig = JSON.stringify([extra.map((e) => copyKey(e.url)).sort(), vids.map((v) => v.mid)]);
+  const sig = JSON.stringify([extra.map((e) => copyKey(e.url)).sort(), vids.map((v) => [v.mid, v.prints]), past.length]);
   const open = openCard();
   const wait = open?.v && !open.cands.length ? 2500 : 15000;
   if (sig === S.candSig && Date.now() - S.candAt < wait) return;
+  // One ask at a time: on a busy feed a new one came every second while the
+  // last was still reading the same new files, and none came back for seconds.
+  if (S.candBusy) {
+    S.candAgain = true;
+    return;
+  }
   S.candSig = sig;
   S.candAt = Date.now();
+  S.candBusy = true;
   try {
-    S.cands = (await toSw({ op: 'candidates', tabId, extra, videos: vids, pages })) || [];
+    S.cands = (await toSw({ op: 'candidates', tabId, extra, videos: vids, pages, past })) || [];
   } catch {
     S.cands = [];
+  } finally {
+    S.candBusy = false;
   }
   render();
+  if (S.candAgain) {
+    S.candAgain = false;
+    refreshCandidates();
+  }
 }
 
 function scan() {
@@ -425,6 +441,7 @@ function watchFront() {
   const look = async () => {
     try {
       const tab = await chrome.tabs.get(tabId);
+      S.pageTitle = tab.title || '';
       const win = await chrome.windows.get(tab.windowId);
       const asleep = !tab.active || win.state === 'minimized';
       if (asleep === S.asleep) return;
@@ -546,10 +563,9 @@ function assignCandidates(list, all) {
   const keyOfVideo = (v) => `v:${v.frameId}:${v.id}`;
   const cards = new Map(list.filter((c) => c.v).map((c) => [c.key, c]));
   const real = all.filter((v) => meaningful(v) || cards.has(keyOfVideo(v)));
-  const found = assignStreams(
-    real.map((v) => ({ ...v, key: keyOfVideo(v), srcKey: v.src ? copyKey(v.src) : null })),
-    S.cands,
-  );
+  const vids = real.map((v) => ({ ...v, key: keyOfVideo(v), srcKey: v.src ? copyKey(v.src) : null }));
+  const found = assignStreams(vids, S.cands);
+  S.leftOver = leftOver(vids, S.cands, found);
   for (const [key, cands] of found) if (cards.has(key)) cards.get(key).cands = cands;
 }
 
@@ -991,12 +1007,16 @@ function renderStatus(c) {
       const film = S.how === 'rec';
       sub = film ? 'Will record the picture as it plays' : 'Will catch the site’s own video, no quality loss';
       other = film ? 'Catch instead' : 'Record instead';
-    } else if ($('size').value === 'source' && v?.catch === 'reload' && S.how !== 'rec') sub = 'Reload the page to catch the site’s own video';
+    } else if ($('size').value === 'source' && v?.catch === 'reload' && S.how !== 'rec') {
+      sub = 'This page was opened before RedDot, so it can’t catch the site’s own video yet.';
+      other = 'Reload page';
+    }
   }
   if (dot.className !== cls) dot.className = cls;
   setText($('statusText'), text);
   setText($('statusSub'), sub);
   setText($('howSwitch'), other);
+  $('howSwitch').dataset.act = other === 'Reload page' ? 'reload' : 'how';
   show($('howSwitch'), !!other);
   show($('statusRow'), !!sub);
 }
@@ -1220,7 +1240,9 @@ function renderActions(c) {
   const saving = !!rec?.saving || jobsFor(c).some((j) => activeJob(j) && !j.direct);
   const live = rec || c.w;
   const trimming = !!live && canTrim(c) && trimOf(c).on;
-  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, v?.width > 0, v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0]);
+  // Catching the site's own video or filming the picture: the button says which.
+  const catching = (cont ? cont.method || 'rec' : howFor(v)) === 'catch';
+  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, v?.width > 0, v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0, catching]);
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     if (live) {
@@ -1234,8 +1256,11 @@ function renderActions(c) {
       stop.onclick = () => toFrame(c.frameId, { type: 'stop', sessionId: c.sessionId });
       box.replaceChildren(save, stop);
     } else {
-      const label = cont ? `Continue recording (${clock(cont.recorded)} done)` : 'Record';
-      const go = el('button', { className: 'btn rec', textContent: label, disabled: !v || !v.width || v.drm });
+      const label = cont ? `${catching ? 'Continue catching' : 'Continue recording'} (${clock(cont.recorded)} done)` : catching ? 'Catch video' : 'Record';
+      const switched = box.dataset.how != null && box.dataset.how !== String(catching) && box.dataset.card === c.key;
+      box.dataset.how = String(catching);
+      box.dataset.card = c.key;
+      const go = el('button', { className: `btn rec${catching ? ' catch' : ''}${switched ? ' swap' : ''}`, textContent: label, disabled: !v || !v.width || v.drm });
       go.onclick = () => {
         S.recordPresses = (S.recordPresses || 0) + 1; // the e2e tells a missed click from a lost message
         S.errors.delete(`${c.frameId}:${v.id}`);
@@ -1352,13 +1377,26 @@ function renderDirect(c) {
   const ok = c.cands.filter((x) => x.ok);
   const blocked = c.cands.filter((x) => !x.ok);
   const box = $('dc');
-  show(box, ok.length > 0 || blocked.length > 0);
+  // A stream whose player this page can't report on, with copies about that
+  // could be it: said, rather than guessed (kit/match.js).
+  const unread = !ok.length && !blocked.length && c.v?.srcKind === 'stream' && c.v.prints === null && (S.leftOver || []).some((x) => x.ok);
+  show(box, ok.length > 0 || blocked.length > 0 || unread);
   if (box.hidden) return;
   // The file a copy is saved as: the card's name (the name box).
   show($('dcSaveAs'), ok.length > 0);
   if (ok.length) setText($('dcSaveAs').querySelector('b'), `${safeTitle(cardName(c))}.${copyExt(ok[0])}`);
   const go = $('dcGo');
   const rows = $('dcRows');
+  if (unread) {
+    setText($('dcTitle'), 'Not sure which copy');
+    setText($('dcSub'), 'This page was opened before this version of RedDot. Reload it and RedDot can tell which copy is this video. Until then, the copies are under Also found.');
+    setText(go, 'Reload page');
+    go.onclick = () => toSw({ op: 'reload-page', tabId });
+    show(go, true);
+    show($('dcBusy'), false);
+    show(rows, false);
+    return;
+  }
   if (!ok.length) {
     setText($('dcTitle'), blocked.some((x) => x.why === 'encrypted') ? 'Encrypted stream' : 'Live stream');
     setText($('dcSub'), blocked.some((x) => x.why === 'encrypted') ? 'The stream is encrypted, so recording is the only way.' : 'This is a live stream: recording only.');
@@ -1371,6 +1409,7 @@ function renderDirect(c) {
     const x = ok[0];
     setText($('dcTitle'), candLabel(x, c));
     const busy = !!runningCopy(x.key);
+    setText(go, 'Download instantly');
     show(go, !busy);
     show($('dcBusy'), busy);
     go.onclick = () => startCopy(c, x);
@@ -1769,6 +1808,8 @@ function renderHoverBar() {
   $('chipAuto').classList.toggle('on', !!S.settings.hover.auto);
 }
 
+const renderLoose = createLoose(S, { $, el, setText, show, clock, keyedChildren, makeJobRow, updateJobRow, jobsFor, runningCopy, startCopy, toSw, render });
+
 function render() {
   S.model = buildModel();
   globalThis.__reddotDock = S; // read by the e2e tests
@@ -1776,6 +1817,7 @@ function render() {
   runGrab();
   renderCards(S.model);
   renderBody();
+  renderLoose(S.leftOver || [], !!openCard()?.cands.some((x) => x.ok));
   renderOthers();
   renderUnfinished();
   renderHoverBar();
@@ -2024,6 +2066,10 @@ function wire() {
     };
   }
   $('howSwitch').onclick = () => {
+    if ($('howSwitch').dataset.act === 'reload') {
+      toSw({ op: 'reload-page', tabId });
+      return;
+    }
     S.how = S.how === 'rec' ? 'catch' : 'rec';
     chrome.storage.local.set({ [HOW_KEY]: S.how }).catch(() => {});
     render();

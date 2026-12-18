@@ -11,7 +11,8 @@
 // each segment 1.5 s late (a copy long enough to watch its progress);
 // /go?to=<address> sends the request on to another server (TikTok's way);
 // /soft/<path> answers a request that names no page with a web page and a
-// success code, as some sites refuse.
+// success code, as some sites refuse; /odd/junk.mp4 is no video at all, and
+// /odd/words.mp4 is subtitles that call themselves video/mp4 (TikTok's way).
 
 import { createServer } from 'node:http';
 import { createReadStream, statSync, existsSync } from 'node:fs';
@@ -56,6 +57,11 @@ export function serve(port = 0, { cors = true, referer = null, site = join(ROOT,
     }
     if (p === '/go') {
       res.writeHead(302, { Location: url.searchParams.get('to') }).end();
+      return;
+    }
+    if (p.startsWith('/odd/')) {
+      const body = p.endsWith('words.mp4') ? Buffer.from(`WEBVTT\n\n${'00:01.000 --> 00:02.000\nhello\n\n'.repeat(80)}`) : Buffer.from(Array.from({ length: 6000 }, (_, i) => (i * 73 + (i >> 5)) % 256));
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': body.length }).end(body);
       return;
     }
     if (p.startsWith('/soft/')) {

@@ -116,8 +116,18 @@ if (!existsSync(join(tos, 'pairClipAAAAAA5001', 'media-video-avc1.mp4'))) {
   for (const id of ['pairClipAAAAAA5001', 'wholeClipBBBBB5002']) mkdirSync(join(tos, id), { recursive: true });
   ff([...sources(11), '-map', '0:v', ...H264, '-movflags', '+faststart', join(tos, 'pairClipAAAAAA5001', 'media-video-avc1.mp4'), '-map', '1:a', ...AAC, '-movflags', '+faststart', join(tos, 'pairClipAAAAAA5001', 'media-audio-und-mp4a.mp4')]);
   ff([...sources(13, '1280x720', { half: true }), ...H264, ...AAC, '-movflags', '+faststart', join(tos, 'wholeClipBBBBB5002', 'clip.mp4')]);
-  ff([...sources(11), ...H264, '-bf', '0', ...AAC, '-movflags', 'frag_keyframe+empty_moov+default_base_moof', join(OUT, 'feed-5001.m4s.mp4')]);
-  ff([...sources(13, '1280x720', { half: true }), ...H264, '-bf', '0', ...AAC, '-movflags', 'frag_keyframe+empty_moov+default_base_moof', join(OUT, 'feed-5002.m4s.mp4')]);
   console.log('made tos/');
+}
+// A near twin: the same size, a fraction longer, another clip. Two feed clips
+// like this were once taken for one (14.33 and 14.53 s).
+const twin = join(tos, 'aaaNearTwinCC5003');
+if (!existsSync(twin)) {
+  mkdirSync(twin, { recursive: true });
+  ff([...sources(13.2), ...H264, ...AAC, '-movflags', '+faststart', join(twin, 'clip.mp4')]);
+  // TikTok's player repacks the very file it loaded, frames untouched.
+  const REPACK = ['-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof'];
+  ff(['-i', join(tos, 'pairClipAAAAAA5001', 'media-video-avc1.mp4'), '-i', join(tos, 'pairClipAAAAAA5001', 'media-audio-und-mp4a.mp4'), ...REPACK, join(OUT, 'feed-5001.m4s.mp4')]);
+  ff(['-i', join(tos, 'wholeClipBBBBB5002', 'clip.mp4'), ...REPACK, join(OUT, 'feed-5002.m4s.mp4')]);
+  console.log('made the near twin and what plays 5001 and 5002');
 }
 console.log('media ready in', OUT);

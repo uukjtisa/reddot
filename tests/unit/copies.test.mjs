@@ -5,9 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { copyKey, idTokens, mediaId, mediaInfo, otherClip, requestKind, wholeFile } from '../../extension/kit/media-id.js';
-import { sniff } from '../../extension/kit/sniff.js';
-import { foldStreams } from '../../extension/kit/streams.js';
-import { assignStreams } from '../../extension/kit/match.js';
+import { isPart, sniff } from '../../extension/kit/sniff.js';
+import { foldStreams, looseEnds } from '../../extension/kit/streams.js';
+import { holds, playedBy, printKey } from '../../extension/kit/print.js';
+import { assignStreams, leftOver } from '../../extension/kit/match.js';
 import { parseM3u8 } from '../../extension/kit/m3u8.js';
 
 const X = (id, f) => `https://video.twimg.com/ext_tw_video/${id}/pu/pl/${f}.m3u8`;
@@ -122,4 +123,123 @@ test('match: a copy without sound is not offered for a video that has it', () =>
 test('playlists name their first bytes', () => {
   const pl = parseM3u8('#EXTM3U\n#EXT-X-MAP:URI="i.mp4"\n#EXTINF:3,\n#EXT-X-BYTERANGE:500@100\na.m4s\n#EXTINF:3,\nb.m4s\n#EXT-X-ENDLIST', 'https://x/v/p.m3u8');
   assert.deepEqual([pl.map.url, pl.first], ['https://x/v/i.mp4', { url: 'https://x/v/a.m4s', range: '500@100' }]);
+});
+
+// ---- what no video was given
+
+test('a part of a stream is told from a video, though it is named .mp4', () => {
+  const junk = Uint8Array.from({ length: 300 }, (_, i) => (i * 73) % 256);
+  assert.ok(isPart(Uint8Array.from([...box('moof', Array(40).fill(1)), ...box('mdat', Array(90).fill(1))])));
+  const header = mp4(track('vide', 0, 720, 1280));
+  assert.ok(isPart(header, true), 'a header with no media after it');
+  assert.ok(!isPart(header, false), 'the start of a longer file');
+  assert.ok(!isPart(Uint8Array.from([...header, ...box('mdat', Array(90).fill(1))]), true));
+  assert.ok(!isPart(junk, true));
+});
+
+const piece = (key, o) => c(key, { kind: 'file', ok: false, why: 'piece', ...o });
+
+test('loose ends: sound without a picture and unreadable files, not the parts of what is offered', () => {
+  const list = [
+    c('m', { master: true, parts: ['v', 'a'], mid: 'x:1', height: 720, duration: 60, audio: true }),
+    c('a', { mid: 'x:1', duration: 60, video: false, audio: true }),
+    c('lone', { mid: 'x:2', duration: 31, video: false, audio: true }),
+    piece('https://cdn.x/one/1.mp4', { at: 1 }),
+    piece('https://cdn.x/one/2.mp4', { at: 2 }),
+    piece('https://cdn.x/two/2.mp4', { at: 1 }),
+    piece('https://cdn.x/words.mp4', { why: 'text' }),
+    piece('https://cdn.x/p/9.mp4', { why: 'part' }),
+    piece('https://cdn.x/gone/3.mp4', { why: 'HTTP 403' }),
+    c('locked', { ok: false, why: 'encrypted' }),
+  ];
+  assert.deepEqual(looseEnds(list, foldStreams(list)).map((x) => [x.key, x.loose, x.ok]), [['lone', 'sound', false], ['https://cdn.x/one/2.mp4', 'maybe', false]]);
+});
+
+test('left over: every copy not given to a video, readable ones first, newest first', () => {
+  const v = { key: 'v1', frameId: 0, srcKind: 'stream', mid: 'x:1', ids: [], duration: 60, width: 1280, height: 720, readyAt: 0, sound: true };
+  const own = { ...v, key: 'v2', mid: '', srcKind: 'file', srcKey: 'played.mp4', duration: 12 };
+  const cands = [
+    c('its', { mid: 'x:1', duration: 60, sound: true }),
+    c('its-small', { mid: 'x:1', duration: 60, height: 360, sound: true }),
+    c('played.mp4', { kind: 'file', own: true }),
+    c('old', { duration: 33, at: 1, sound: true }),
+    c('new', { duration: 44, at: 9, sound: false }),
+    c('odd', { ok: false, loose: 'maybe', at: 20 }),
+    c('live', { ok: false, why: 'live' }),
+  ];
+  assert.deepEqual(leftOver([v, own], cands, assignStreams([v, own], cands)).map((x) => x.key), ['new', 'old', 'odd']);
+});
+
+test('left over: a silent copy of a video with sound is shown there, not lost', () => {
+  const v = { key: 'v1', frameId: 0, srcKind: 'stream', mid: '', ids: [], duration: 60, width: 1280, height: 720, readyAt: 0, sound: true };
+  const cands = [c('silent', { duration: 60, sound: false, sure: false })];
+  const found = assignStreams([v], cands);
+  assert.deepEqual([found.get('v1'), leftOver([v], cands, found).map((x) => x.key)], [[], ['silent']]);
+});
+
+// ---- which file a player was given
+
+const PRINT = [57452, 8451, 2318, 1190, 436, 1205, 440, 2290, 1177, 431, 1300, 452];
+const PK = printKey(PRINT);
+
+test('print: the run of frame sizes is found in its own file only, wherever it starts', () => {
+  assert.ok(holds([9, 8, ...PRINT, 7], PRINT));
+  assert.ok(holds(Uint32Array.from([...PRINT, 7, 7]), PRINT));
+  assert.ok(!holds([...PRINT.slice(0, -1), 453], PRINT));
+  assert.ok(!holds(null, PRINT));
+  assert.ok(!holds(Array(90).fill(12), Array(12).fill(12)), 'a still picture proves nothing');
+});
+
+test('sniff: every frame size of a plain file, and those of a fragmented one’s first part', () => {
+  const sized = (sizes) => {
+    const t = box('trak', box('tkhd', Array(76).fill(0), u32(720 << 16), u32(1280 << 16)), box('mdia', box('mdhd', head(1000, 12000)), box('hdlr', u32(0), u32(0), [...'vide'].map((x) => x.charCodeAt(0)), Array(13).fill(0)), box('minf', box('stbl', box('stsz', u32(0), u32(0), u32(sizes.length), sizes.flatMap(u32))))));
+    return Uint8Array.from([...box('ftyp', Array(8).fill(0)), ...box('moov', box('mvhd', head(1000, 12000)), t)]);
+  };
+  const plain = sniff(sized(PRINT));
+  assert.deepEqual([[...plain.frames], plain.counted], [PRINT, true]);
+  const trun = box('trun', u32(0x301), u32(PRINT.length), u32(0), PRINT.flatMap((z) => [...u32(512), ...u32(z)]));
+  const parts = sniff(Uint8Array.from([...sized([]), ...box('moof', box('mfhd', u32(0), u32(1)), box('traf', box('tfhd', u32(0x20000), u32(0)), trun))]));
+  assert.deepEqual([[...parts.frames], parts.counted], [PRINT, false]);
+});
+
+test('match: near twins of a feed on a page with one player (14.33 and 14.53 s, 2026-12-18)', () => {
+  const tall = { width: 1080, height: 1920 };
+  const file = (key, duration, o) => c(key, { kind: 'file', counted: true, played: [], duration, ...tall, ...o });
+  const girl = file('z-right', 14.333, { mid: 'tt:a', played: [PK] });
+  const ward = file('a-wrong', 14.534, { mid: 'tt:b' });
+  const other = file('other', 60, { mid: 'tt:c' });
+  const at = (o) => [vid('A', { duration: 14.5, ...tall, ...o })];
+  const A = (videos, cands) => keys(assignStreams(videos, cands)).A;
+  assert.deepEqual(A(at({ prints: [PRINT] }), [ward, girl]), ['z-right'], 'the file it was given, though the other is nearer in length');
+  assert.deepEqual(A(at({ prints: [PRINT] }), [ward, other]), [], 'its own file not seen: no other is offered');
+  assert.deepEqual(leftOver(at({ prints: [PRINT] }), [ward, girl], assignStreams(at({ prints: [PRINT] }), [ward, girl])).map((x) => x.key), ['a-wrong']);
+  const bare = at({ duration: 14.333 });
+  assert.deepEqual(A(bare, [ward, { ...girl, played: [] }]), ['z-right'], 'a player not read: the nearest only');
+  assert.deepEqual(A(bare, [ward, other]), [], 'not read, and several clips about: not guessed');
+  assert.deepEqual(A([vid('A', { duration: 12, ...tall })], [file('sole', 12, {})]), ['sole'], 'the only clip there is');
+});
+
+test('fold: what is known to be playing stays known when its halves are joined', () => {
+  const list = [
+    c('pic', { kind: 'file', mid: 'tt:1', duration: 20, height: 720, video: true, audio: false, played: [PK] }),
+    c('snd', { kind: 'file', mid: 'tt:1', duration: 20.1, video: false, audio: true }),
+    c('big', { kind: 'file', mid: 'tt:1', duration: 20, height: 1080, video: true, audio: false }),
+  ];
+  assert.deepEqual(foldStreams(list).map((x) => [x.key, x.played]), [['big', [PK]]]);
+});
+
+test('played by: a player on the page, one that has gone, or none', () => {
+  const OTHER = [9000, 812, 77, 3100, 640, 1290, 88, 2400, 610, 1200, 95, 2210];
+  const frames = [5, ...PRINT, 6];
+  const now = new Map([[PK, PRINT]]);
+  const before = new Map([[PK, PRINT]]);
+  assert.deepEqual(playedBy(frames, now, new Map()), { played: [PK], gone: false });
+  assert.deepEqual(playedBy(frames, new Map([[printKey(OTHER), OTHER]]), before), { played: [], gone: true });
+  assert.deepEqual(playedBy(frames, new Map(), new Map()), { played: [], gone: false });
+});
+
+test('left over: the files of clips scrolled past are not listed as unknown', () => {
+  const v = { key: 'v1', frameId: 0, srcKind: 'stream', mid: '', ids: [], prints: [PRINT], duration: 30, width: 720, height: 1280, readyAt: 0, sound: true };
+  const cands = [c('past', { kind: 'file', counted: true, duration: 12, gone: true }), c('unknown', { kind: 'file', counted: true, duration: 50 })];
+  assert.deepEqual(leftOver([v], cands, assignStreams([v], cands)).map((x) => x.key), ['unknown']);
 });

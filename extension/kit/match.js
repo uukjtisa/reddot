@@ -4,13 +4,16 @@
 // copy has to prove it belongs to the video it is offered under, and one
 // that cannot is not offered at all. From the strongest proof down:
 //
-//   3  it is the address the video is playing
+//   3  it is the address the video is playing, or the file whose frames its
+//      player was given (kit/print.js)
 //   2  the video's own addresses (poster, link, player) carry the clip's id
 //   1  same length, same picture shape, and loaded before the video was
-//      ready; the nearest length wins
+//      ready; the nearest length wins. Never a plain file known to be another
+//      one than the player's: clips of a feed are often of nearly one length
 //   0  the page has one video and nothing speaks against it
 
 import { otherClip } from './media-id.js';
+import { printKey } from './print.js';
 import { sameMedia } from './streams.js';
 
 // How far a stream's own length may be from what the video reports.
@@ -37,17 +40,30 @@ function shapeDiffers(v, c) {
 // first asked for after that is another clip's.
 const tooLate = (v, c) => !!v.readyAt && !!c.at && c.at > v.readyAt + READY_SLACK;
 
-function proof(v, c, one) {
+const plays = (v, c) => !!c.played?.length && (v.prints || []).some((p) => c.played.includes(printKey(p)));
+
+// A plain file says how long it is to the frame, and several of different
+// lengths are several clips, whatever the number of players.
+const severalFiles = (cands) => {
+  const lengths = cands.filter((c) => c.ok && c.counted && c.duration).map((c) => c.duration);
+  return lengths.length > 1 && Math.max(...lengths) - Math.min(...lengths) > FIT;
+};
+
+function proof(v, c, one, several) {
   if (c.key === v.srcKey) return { level: 3, off: 0 };
-  if (otherClip(v.mid, c.mid)) return null;
   const d = gap(v, c);
-  const limit = one ? Math.max(FIT_ONE, (v.duration || 0) * 0.005) : FIT;
+  if (plays(v, c) && (d == null || d <= FIT_ONE)) return { level: 3, off: 0 };
+  if (otherClip(v.mid, c.mid)) return null;
+  const limit = one && !c.counted ? Math.max(FIT_ONE, (v.duration || 0) * 0.005) : FIT;
   if (c.mid && v.mid === c.mid) return { level: 2, off: 0 };
   const shared = (c.ids || []).filter((t) => v.ids?.includes(t)).length;
   if (shared && (d == null || d <= FIT_ONE)) return { level: 2, off: 0, shared };
   // From here on it is the player's own stream (a blob: address); a video
   // playing a plain address has told us what it plays.
   if (v.srcKind === 'file') return null;
+  // Its player was given another file; or that is not known (the page was open
+  // before RedDot) and there are several it could be.
+  if (c.counted && (v.prints?.length || several)) return null;
   if (d != null) return d <= limit && !shapeDiffers(v, c) && !tooLate(v, c) ? { level: 1, off: d } : null;
   return one && !shapeDiffers(v, c) && (v.srcKind === 'stream' || !c.ok) ? { level: 0, off: 0 } : null;
 }
@@ -58,15 +74,16 @@ const silentTrap = (v, c) => c.sound === false && (v.sound || !(c.sure || v.quie
 
 // videos: every real video of the page, not only the ones with a card, so a
 // clip just off screen claims its own stream. { key, frameId, srcKey,
-// srcKind, mid, ids, duration, width, height, readyAt, sound, quiet }.
+// srcKind, mid, ids, prints, duration, width, height, readyAt, sound, quiet }.
 // Returns a Map: video key -> its copies, best first.
 export function assignStreams(videos, cands) {
   const out = new Map(videos.map((v) => [v.key, []]));
   const one = videos.length === 1;
+  const several = severalFiles(cands);
   for (const c of cands) {
     if (!c.ok && c.why !== 'encrypted' && c.why !== 'live') continue;
     const inFrame = videos.filter((v) => c.frameId == null || v.frameId === c.frameId);
-    let fits = (inFrame.length ? inFrame : videos).map((v) => ({ v, p: proof(v, c, one) })).filter((x) => x.p);
+    let fits = (inFrame.length ? inFrame : videos).map((v) => ({ v, p: proof(v, c, one, several) })).filter((x) => x.p);
     if (!fits.length) continue;
     const best = Math.max(...fits.map((x) => x.p.level));
     fits = fits.filter((x) => x.p.level === best);
@@ -90,9 +107,11 @@ export function assignStreams(videos, cands) {
     } else {
       keep = list.filter((x) => x.level === 1).sort((a, b) => a.off - b.off);
       const first = keep[0];
-      // On a page with one player every close fit is another source of it;
-      // elsewhere only the nearest clip, in whatever qualities it came.
-      keep = keep.filter((x) => (one ? x.off <= Math.max(1, first.off) : Math.abs((x.c.duration || 0) - (first.c.duration || 0)) <= SAME_LENGTH || sameMedia(x.c, first.c)));
+      // Only the nearest clip, in whatever qualities it came. On a page with
+      // one player a close fit of another kind (a playlist beside a file) is
+      // another source of it; two of one kind are two clips.
+      const same = (x) => Math.abs((x.c.duration || 0) - (first.c.duration || 0)) <= SAME_LENGTH || sameMedia(x.c, first.c);
+      keep = keep.filter((x) => same(x) || (one && x.c.kind !== first.c.kind && x.off <= Math.max(1, first.off)));
     }
     out.set(
       key,
@@ -102,4 +121,18 @@ export function assignStreams(videos, cands) {
     );
   }
   return out;
+}
+
+// The copies no video was given (the dock's "Also found"): shown apart, so a
+// copy that cannot be matched is neither guessed at nor hidden. Not the files
+// of clips scrolled past (gone): those are known, and a feed piles them up.
+// found: what
+// assignStreams returned. Readable ones first, newest first.
+export function leftOver(videos, cands, found) {
+  const given = [...found.values()].flat();
+  const keys = new Set([...given.map((c) => c.key), ...videos.map((v) => v.srcKey).filter(Boolean)]);
+  const clips = new Set([...given.filter((c) => c.ok).map((c) => c.mid)].filter(Boolean));
+  return cands
+    .filter((c) => (c.ok || c.loose) && !c.gone && !keys.has(c.key) && !clips.has(c.mid))
+    .sort((a, b) => Number(a.loose === 'maybe') - Number(b.loose === 'maybe') || (b.at || 0) - (a.at || 0) || a.key.localeCompare(b.key));
 }

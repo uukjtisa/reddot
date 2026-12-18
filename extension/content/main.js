@@ -133,11 +133,16 @@ function report() {
     .filter((e) => e.kind)
     .slice(-60);
   const { videos, shape } = describeAll(sessionOf);
-  for (const d of videos) d.catch = catchState(findVideo(d.id));
+  for (const d of videos) {
+    const v = findVideo(d.id);
+    d.catch = catchState(v);
+    d.prints = pageLink.prints(v);
+  }
   const waiting = wants
     .filter((w) => !recs.has(w.sessionId))
     .map((w) => ({ sessionId: w.sessionId, name: w.name, key: w.key, link: w.link }));
-  send({ type: 'videos', frameUrl: location.href, top: IS_TOP, shape, videos, waiting, manifests });
+  const past = pageLink.pastPrints(new Set(allVideos().map((v) => v.currentSrc).filter(Boolean)));
+  send({ type: 'videos', frameUrl: location.href, top: IS_TOP, shape, videos, waiting, manifests, past });
 }
 
 // Can this one be caught? 'reload': its pieces went by before RedDot was in

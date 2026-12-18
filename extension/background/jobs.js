@@ -37,8 +37,10 @@ export function setJob(jobId, patch, { quiet = false } = {}) {
       // it was cancelled must not bring it back to life.
       if (ENDED.has(was.phase) && patch.phase && !ENDED.has(patch.phase)) return;
       jobs[jobId] = { ...was, ...patch, jobId, at: now };
+      const done = ENDED.has(jobs[jobId].phase) ? jobs[jobId].rules : null;
+      if (done) jobs[jobId].rules = [];
       await chrome.storage.session.set({ jobs });
-      if (ENDED.has(jobs[jobId].phase) && jobs[jobId].rules?.length) dropRules(jobs[jobId].rules);
+      if (done?.length) dropRules(done);
       if (!quiet) broadcast({ type: 'job', ...jobs[jobId] });
     })
     .catch((e) => console.warn('[RedDot] job', e));
@@ -153,7 +155,7 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
   const rule = how.way === 'named' ? await sendReferrer(how.urls, referrer).catch(() => null) : null;
   await ensureSink();
   await setJob(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), title, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' ? 'sound' : null, title, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
   return jobId;
 }
 

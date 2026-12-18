@@ -15,6 +15,7 @@ export const tokens = {
     text: '#e9ebef',
     textDim: '#9aa3b1',
     rec: '#e5484d',
+    catch: '#8b6cf0', // catching the site's own video: not red (filming), not the accent (downloads)
     covered: '#3fb37f',
     stall: '#f5a524',
     missing: '#353b46',
@@ -75,6 +76,7 @@ export const tokens = {
     textDim: '#5d6573',
     recSoft: 'rgba(229, 72, 77, 0.12)',
     recText: '#c8323a',
+    catch: '#6f4fd6',
     coveredSoft: 'rgba(63, 179, 127, 0.14)',
     covered: '#23905f',
     stallSoft: 'rgba(245, 165, 36, 0.16)',

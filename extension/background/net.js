@@ -30,7 +30,11 @@ async function addRule(meta, rule) {
     const rules = await chrome.declarativeNetRequest.getSessionRules();
     const known = await table();
     const same = Object.entries(known).find(([, m]) => m.tabId === meta.tabId && m.kind === meta.kind && m.host === meta.host && m.value === meta.value);
-    if (same && rules.some((r) => r.id === Number(same[0]))) return Number(same[0]);
+    if (same && rules.some((r) => r.id === Number(same[0]))) {
+      same[1].users = (same[1].users || 1) + 1;
+      await chrome.storage.session.set({ [KEY]: known });
+      return Number(same[0]);
+    }
     const id = rules.reduce((n, r) => Math.max(n, r.id), 0) + 1;
     await chrome.declarativeNetRequest.updateSessionRules({ addRules: [{ id, priority: 1, ...rule }] });
     known[id] = meta;
@@ -39,20 +43,28 @@ async function addRule(meta, rule) {
   });
 }
 
-export async function dropRules(ids) {
+// Two copies from one site share a rule: it goes with its last user.
+export async function dropRules(ids, { all = false } = {}) {
   const list = (ids || []).filter((id) => Number.isInteger(id));
   if (!list.length || !caps.dnr) return;
   return locked(async () => {
-    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: list }).catch(() => {});
     const known = await table();
-    for (const id of list) delete known[id];
+    const gone = [];
+    for (const id of list) {
+      if (!all && known[id]?.users > 1) known[id].users -= 1;
+      else {
+        delete known[id];
+        gone.push(id);
+      }
+    }
+    if (gone.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: gone }).catch(() => {});
     await chrome.storage.session.set({ [KEY]: known });
   });
 }
 
 export async function dropTabRules(tabId) {
   const known = await table();
-  await dropRules(Object.entries(known).filter(([, m]) => m.tabId === tabId).map(([id]) => Number(id)));
+  await dropRules(Object.entries(known).filter(([, m]) => m.tabId === tabId).map(([id]) => Number(id)), { all: true });
 }
 
 // Reloading the extension forgets the table but keeps the rules: one left over

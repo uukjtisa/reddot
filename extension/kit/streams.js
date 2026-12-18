@@ -16,6 +16,12 @@ export function sameMedia(a, b) {
   return shares(a, b);
 }
 
+// Two rows become one: what is known to be playing either plays the one kept.
+const also = (kept, c) => {
+  if (c.played?.length) kept.played = [...new Set([...(kept.played || []), ...c.played])];
+  kept.gone = !!kept.gone && !!c.gone && !kept.played?.length;
+};
+
 const near = (a, b) => !a.duration || !b.duration || Math.abs(a.duration - b.duration) <= EDGE;
 
 // list: probed entries { key, url, kind, ok, height, duration, mid, ids,
@@ -31,7 +37,7 @@ export function foldStreams(list) {
   const pictures = [];
   const sounds = [];
   for (const c of top) {
-    if (c.why === 'piece') continue;
+    if (/^(piece|part|text)$/.test(c.why || '')) continue;
     if (!c.ok || c.master || c.own || c.kind === 'dash') whole.push({ ...c, sound: c.audio ?? null, sure: true });
     else if (c.video === false && c.audio === false) continue;
     else if (c.video === false) sounds.push(c);
@@ -43,7 +49,11 @@ export function foldStreams(list) {
   pictures.sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0) || (b.at || 0) - (a.at || 0));
   const done = [];
   for (const p of pictures) {
-    if (whole.some((w) => w.ok && sameMedia(w, p) && near(w, p)) || done.some((d) => sameMedia(d, p) && near(d, p))) continue;
+    const had = whole.find((w) => w.ok && sameMedia(w, p) && near(w, p)) || done.find((d) => sameMedia(d, p) && near(d, p));
+    if (had) {
+      also(had, p);
+      continue;
+    }
     const s = sounds
       .filter((x) => x.kind === p.kind && sameMedia(x, p) && near(x, p))
       .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0) || (b.at || 0) - (a.at || 0))[0];
@@ -53,8 +63,42 @@ export function foldStreams(list) {
   // in two flavours): one row.
   const out = [];
   for (const c of [...whole, ...done]) {
-    if (c.ok && c.mid && out.some((o) => o.ok && o.mid === c.mid && o.kind === c.kind && (o.height || 0) === (c.height || 0) && near(o, c))) continue;
+    const twin = c.ok && c.mid && out.find((o) => o.ok && o.mid === c.mid && o.kind === c.kind && (o.height || 0) === (c.height || 0) && near(o, c));
+    if (twin) {
+      also(twin, c);
+      continue;
+    }
     out.push(c);
+  }
+  return out;
+}
+
+const folderOf = (url) => String(url).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
+const nameOf = (url) => String(url).replace(/[?#].*$/, '').split('/').pop();
+
+// What folding left out and is still worth showing apart (the dock's "Also
+// found"), never as a video's own copy (ok stays false):
+//   loose: 'sound'  a sound track no picture was found for
+//   loose: 'maybe'  named like a video, unreadable as one, and not plainly
+//                   text or a part of a stream; one per folder and name
+export function looseEnds(list, whole) {
+  const ok = whole.filter((c) => c.ok);
+  const under = new Set(list.flatMap((c) => c.parts || []));
+  const used = new Set(whole.flatMap((c) => [c.url, c.audioUrl]));
+  const out = [];
+  for (const c of list) {
+    if (!c.ok || under.has(c.key) || used.has(c.url) || c.video !== false || c.audio !== true) continue;
+    if ([...ok, ...out].some((w) => sameMedia(w, c) && (w.mid || w.ids?.length) && near(w, c))) continue;
+    out.push({ ...c, ok: false, loose: 'sound', sound: true });
+  }
+  const folders = new Set(ok.map((c) => folderOf(c.url)));
+  const names = new Set();
+  for (const c of [...list].sort((a, b) => (b.at || 0) - (a.at || 0))) {
+    if (c.ok || under.has(c.key) || !/^(piece|not a manifest)$/.test(c.why || '') || folders.has(folderOf(c.url)) || names.has(nameOf(c.url))) continue;
+    if (c.mid && ok.some((w) => w.mid === c.mid)) continue;
+    folders.add(folderOf(c.url));
+    names.add(nameOf(c.url));
+    out.push({ ...c, loose: 'maybe' });
   }
   return out;
 }

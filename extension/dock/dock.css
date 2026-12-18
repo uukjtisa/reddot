@@ -175,6 +175,7 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .pill.pause, .pill.held, .pill.rough { background: var(--c-stallSoft); color: var(--c-stall); }
 .pill.ready, .pill.done { background: var(--c-coveredSoft); color: var(--c-covered); }
 .pill.fast { background: var(--c-accentSoft); color: var(--c-accent); }
+.pill.maybe { background: var(--c-stallSoft); color: var(--c-stall); }
 .pill.caught { background: var(--c-accent); color: var(--c-onAccent); }
 @keyframes blink { 50% { opacity: .35; } }
 
@@ -188,6 +189,9 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .btn.primary { background: var(--c-primary); color: var(--c-onPrimary); border-color: var(--c-primary); }
 .btn.rec { background: var(--c-rec); color: var(--c-white); border-color: var(--c-rec); display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
 .btn.rec::before { content: ''; width: 9px; height: 9px; border-radius: var(--r-pill); background: var(--c-white); }
+.btn.rec.catch { background: var(--c-catch); border-color: var(--c-catch); }
+.btn.rec.catch::before { width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--c-white); box-shadow: inset 0 0 0 2px var(--c-catch), inset 0 0 0 6px var(--c-white); }
+.btn.rec.swap { animation: popIn var(--m-med) var(--e-out); }
 .btn.ghost { background: transparent; }
 .btn:disabled { opacity: .5; cursor: default; transform: none; }
 .btn.small { flex: none; height: 26px; padding: 0 var(--s-2); font-size: var(--f-s); display: inline-flex; align-items: center; gap: 5px; }
@@ -232,11 +236,11 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .card-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .card-meta .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chev { flex: none; color: var(--c-textDim); font-size: var(--f-s); transition: transform var(--m-med) var(--e-out); }
-.card.open .chev { transform: rotate(90deg); }
+.card.open .chev, .loose.open .chev { transform: rotate(90deg); }
 .mini { position: relative; height: 3px; background: var(--c-missing); overflow: hidden; }
 .mini i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
 .cb { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--m-med) var(--e-emph); }
-.card.open .cb { grid-template-rows: 1fr; }
+.card.open .cb, .loose.open .cb { grid-template-rows: 1fr; }
 .cb > div { overflow: hidden; min-height: 0; }
 
 .card-body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-top: 1px solid var(--c-line); }
@@ -357,6 +361,22 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .list .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list .thumb { width: 48px; height: 27px; }
 .list li.ur { flex-direction: column; align-items: stretch; gap: var(--s-2); }
+/* Also found: copies no video could be matched to */
+@keyframes fadeIn { from { opacity: 0; } }
+.fold { width: 100%; border: 0; background: transparent; cursor: pointer; text-align: left; border-radius: var(--r-s); justify-content: flex-start; transition: color var(--m-fast); }
+.fold .n { flex: none; }
+.fold .chev { margin-left: auto; }
+.fold:hover .sec-t, .fold:hover .chev { color: var(--c-text); }
+.loose { gap: 0; }
+.loose-b { display: flex; flex-direction: column; gap: var(--s-2); visibility: hidden; transition: visibility var(--m-med); }
+.loose.open .loose-b { visibility: visible; }
+.loose-b > :first-child { padding: var(--s-2) var(--s-1) 0; }
+.loose-b > .gbtn { align-self: center; }
+.loose .name { font-weight: var(--f-medium); }
+.thumb.q { flex: none; display: grid; place-items: center; color: var(--c-textDim); font-weight: var(--f-bold); font-size: var(--f-s); }
+.loose img.thumb { animation: fadeIn var(--m-med) var(--e-out); }
+.why { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.why .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ur-top { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .ur-acts { display: flex; align-items: center; gap: 6px; }
 .ur-acts .sp { flex: 1; }
@@ -389,5 +409,5 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state: paused !important; transition: none !important; }
 html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; }
 html.motion-reduced { --m-med: 120ms; --m-slow: 160ms; --e-spring: var(--e-out); }
-html.motion-reduced .pill.rec::before, html.motion-reduced .logo.live::after, html.motion-reduced .jbar i { animation: none !important; }
+html.motion-reduced .pill.rec::before, html.motion-reduced .btn.rec.swap, html.motion-reduced .logo.live::after, html.motion-reduced .jbar i { animation: none !important; }
 html.motion-reduced .card { animation-delay: 0ms; }

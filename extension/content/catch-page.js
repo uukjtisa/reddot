@@ -17,6 +17,9 @@
   const MB = 1024 * 1024;
   const HOLD = (navigator.userAgentData?.mobile ? 40 : 96) * MB; // per frame, all players together
   const INIT_MAX = 16 * 1024; // the opening bytes that describe a stream
+  const PRINT = 32; // frames whose sizes tell which file a player was given
+  const PRINT_MIN = 12;
+  const PRINTS = 4; // per track: one for each file or quality it went through
 
   const sources = new Map(); // MediaSource -> { ms, url, tracks, port, last }
   const bufs = new WeakMap(); // SourceBuffer -> track
@@ -41,7 +44,7 @@
   // A piece that starts here can be read without the ones before it.
   const clean = (u) => opens(u) || is(u, 4, 'styp') || is(u, 4, 'moof') || is(u, 4, 'sidx') || (u[0] === 0x1f && u[1] === 0x43 && u[2] === 0xb6 && u[3] === 0x75);
 
-  const info = (s) => ({ op: 'info', url: s.url, tracks: s.tracks.map((t) => ({ id: t.id, mime: t.mime, mode: t.sb.mode })) });
+  const info = (s) => ({ op: 'info', url: s.url, tracks: s.tracks.map((t) => ({ id: t.id, mime: t.mime, mode: t.sb.mode, prints: t.prints })) });
   const tell = (msg) => {
     for (const p of ports) p.postMessage(msg);
   };
@@ -104,6 +107,49 @@
     if (held > HOLD) trim();
   }
 
+  function* boxes(dv, at, end) {
+    while (at + 8 <= end) {
+      const size = dv.getUint32(at);
+      if (size < 8) return;
+      yield { type: dv.getUint32(at + 4), body: at + 8, end: at + size };
+      at += size;
+    }
+  }
+  const MOOF = 0x6d6f6f66;
+  const TRAF = 0x74726166;
+  const TRUN = 0x7472756e;
+
+  // The sizes of the first frames in a part (its 'trun' lists them). A player
+  // repacks the file it loaded but keeps the frames as they are, so the same
+  // sizes in a row mean the same file (kit/print.js compares them).
+  function printOf(t, u) {
+    if (is(u, 4, 'ftyp')) t.unread = true; // another file or quality from here
+    // Sound only (TikTok calls its sound video/mp4 too): files are told apart by their pictures.
+    if (!t.unread || /^audio/i.test(t.mime) || (/mp4a|opus|ac-3|ec-3|flac|vorbis/i.test(t.mime) && !/avc|hvc|hev|av01|vp8|vp9|vp09/i.test(t.mime))) return;
+    const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+    const found = [];
+    for (const m of boxes(dv, 0, u.length)) {
+      if (m.type !== MOOF || m.end > u.length) continue;
+      for (const f of boxes(dv, m.body, m.end)) {
+        if (f.type !== TRAF) continue;
+        const sizes = [];
+        for (const r of boxes(dv, f.body, f.end)) {
+          const flags = r.type === TRUN ? dv.getUint32(r.body) : 0;
+          if (!(flags & 0x200)) continue;
+          const step = 4 * [0x100, 0x200, 0x400, 0x800].filter((b) => flags & b).length;
+          let at = r.body + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0) + (flags & 0x100 ? 4 : 0);
+          for (let n = dv.getUint32(r.body + 4); n > 0 && sizes.length < PRINT; n--, at += step) sizes.push(dv.getUint32(at));
+        }
+        if (sizes.length >= PRINT_MIN) found.push(sizes);
+      }
+      if (found.length) break;
+    }
+    if (!found.length) return;
+    t.unread = false;
+    t.prints = [...t.prints, ...found].slice(-PRINTS);
+    announce(t.source);
+  }
+
   function piece(sb, data) {
     const t = bufs.get(sb);
     if (!t) return;
@@ -118,6 +164,7 @@
       t.init = more;
     }
     t.initDone = !opens(u) && clean(u);
+    quietly(() => printOf(t, u));
     note(t, { op: 'piece', off: sb.timestampOffset, from: sb.appendWindowStart, to: sb.appendWindowEnd, mode: sb.mode, data: u.slice().buffer });
   }
 
@@ -125,7 +172,7 @@
     const sb = real.add.apply(this, arguments);
     quietly(() => {
       const s = sourceOf(this);
-      const t = { id: nextId++, source: s, sb, mime: String(mime), held: [], bytes: 0, init: null, initDone: false, lost: false };
+      const t = { id: nextId++, source: s, sb, mime: String(mime), held: [], bytes: 0, init: null, initDone: false, lost: false, prints: [], unread: false };
       bufs.set(sb, t);
       s.tracks.push(t);
       announce(s);

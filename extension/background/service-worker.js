@@ -23,6 +23,7 @@ import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup } from 
 import { checkUpdate } from './updates.js';
 import { allowReading, dropTabRules } from './net.js';
 import { candidates, forgetTab } from './manifests.js';
+import { peek } from './peeks.js';
 import {
   ensureKeepAlive,
   releaseSoon,
@@ -505,7 +506,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'keep-state':
         return keepState(msg.tabId);
       case 'candidates':
-        return candidates(msg.tabId, msg.extra || [], { videos: msg.videos || [], pages: msg.pages || {} });
+        return candidates(msg.tabId, msg.extra || [], { videos: msg.videos || [], pages: msg.pages || {}, past: msg.past || [] });
+      case 'peek':
+        return peek(msg.candidate, msg.referrer || '');
       case 'fastpath':
         return { jobId: await startFastpath(msg.candidate, { title: msg.title, tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '', sound: !!msg.sound }) };
       case 'allow-reading': {
@@ -523,6 +526,20 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         await chrome.storage.local.set({ reopenDock: { tabId: msg.tabId, at: Date.now() } });
         chrome.runtime.reload();
         return { ok: true };
+      case 'reload-page': {
+        // The page itself (its script from an older RedDot can't say which
+        // file its player was given): the dock comes back once it has loaded.
+        // As soon as its document is there: a feed's "complete" can take half a minute.
+        const back = (d) => {
+          if (d.tabId !== msg.tabId || d.frameId !== 0) return;
+          chrome.webNavigation.onDOMContentLoaded.removeListener(back);
+          openDock(d.tabId).catch(() => {});
+        };
+        chrome.webNavigation.onDOMContentLoaded.addListener(back);
+        setTimeout(() => chrome.webNavigation.onDOMContentLoaded.removeListener(back), 60000);
+        await chrome.tabs.reload(msg.tabId);
+        return { ok: true };
+      }
       case 'inject':
         return { ok: await inject(msg.tabId) };
       case 'open-dock':

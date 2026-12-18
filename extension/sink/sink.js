@@ -12,6 +12,7 @@ import { getSession } from '../background/store.js';
 import { muxSession } from './mux.js';
 import { muxCaught } from './mux-caught.js';
 import { downloadHls, downloadDash, downloadFile, downloadPair } from './fastpath.js';
+import { firstFrame } from './peek.js';
 import { outputName, partSuffix } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { getHandle, writeInto } from '../kit/fs-store.js';
@@ -111,7 +112,7 @@ async function fastpath(job) {
   const onProgress = (p) => progress(job, 'downloading', p);
   const signal = controllers.get(job.jobId)?.signal;
   const get = { dash: downloadDash, hls: downloadHls, file: job.audioUrl ? downloadPair : downloadFile }[job.kind] || downloadHls;
-  const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, from: job.from || null });
+  const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, only: job.only || null, from: job.from || null });
   progress(job, 'writing', 1);
   await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '' });
 }
@@ -148,6 +149,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       () => respond({ ok: true }),
       (e) => respond({ ok: false, error: String(e?.message || e) }),
     );
+    return true;
+  }
+  if (msg.op === 'peek') {
+    firstFrame(msg).then(respond, (e) => respond({ media: null, why: String(e?.message || e) }));
     return true;
   }
   if (msg.op === 'release') {

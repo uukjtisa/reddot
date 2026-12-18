@@ -48,12 +48,13 @@ const loadReader = () => (reader ||= import('../vendor/mediabunny/mediabunny.min
 const AD_MAX_SECONDS = 90;
 
 const READABLE = /^(video|audio)\/(mp4|webm)\b/i;
+const PAST = 30; // prints of players gone, kept to tell their files from unknown ones
 const hasSound = (mime) => /^audio\//i.test(mime) || /mp4a|opus|ac-3|ec-3|flac|vorbis/i.test(mime);
 
 // The agent's line to catch-page.js; one per frame.
 export class PageLink {
   constructor() {
-    this.streams = new Map(); // blob: address -> [{ id, mime, mode }]
+    this.streams = new Map(); // blob: address -> [{ id, mime, mode, prints }]
     this.takers = new Map(); // blob: address -> Catcher
     this.asks = new Map();
     this.rid = 0;
@@ -80,7 +81,7 @@ export class PageLink {
 
   hear(m) {
     if (m.op === 'info') this.streams.set(m.url, m.tracks);
-    else if (m.op === 'closed') this.streams.delete(m.url);
+    else if (m.op === 'closed') this.forget(m.url);
     if (m.rid) {
       this.asks.get(m.rid)?.(m);
       this.asks.delete(m.rid);
@@ -117,6 +118,28 @@ export class PageLink {
     if (!v.currentSrc?.startsWith('blob:') || v.mediaKeys || v.srcObject) return false;
     const tracks = this.streams.get(v.currentSrc);
     return !!tracks?.length && tracks.every((t) => READABLE.test(t.mime) && t.mode !== 'sequence');
+  }
+
+  forget(url) {
+    const tracks = this.streams.get(url);
+    if (tracks) this.past = [...(this.past || []), ...tracks.flatMap((t) => t.prints || [])].slice(-PAST);
+    this.streams.delete(url);
+  }
+
+  // What players the page no longer shows were given: their files are clips
+  // scrolled past, not ones RedDot can't place. live: the addresses videos play.
+  pastPrints(live) {
+    const open = [...this.streams].filter(([url]) => !live.has(url)).flatMap(([, tracks]) => tracks.flatMap((t) => t.prints || []));
+    return [...(this.past || []), ...open].slice(-PAST);
+  }
+
+  // Which files its player was given, as frame sizes (kit/print.js). null:
+  // this page can't say, because its hand in the page is missing or older than
+  // this RedDot (the tab was open across an update). [] : nothing seen yet.
+  prints(v) {
+    const tracks = this.streams.get(v?.currentSrc);
+    if (!tracks?.length || tracks.some((t) => !Array.isArray(t.prints))) return null;
+    return tracks.flatMap((t) => t.prints);
   }
 
   close() {

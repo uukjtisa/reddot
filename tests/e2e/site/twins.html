@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>One player</title>
+<style>body{margin:0;background:#111}video{display:block;width:960px;margin:40px}</style>
+<video id="v" playsinline></video>
+<script>
+  // TikTok's way: one player on the page, fed by Media Source from a plain
+  // file, while the files of other clips load too. One of those is a near
+  // twin: the same size and 0.2 s longer.
+  //   ?lost=1  the page never asks for the playing clip's own file where
+  //            RedDot could see it; only the twin's is known
+  const T = (id) => `/media/video/tos/eu/bucket/${id}/clip.mp4`;
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById('v');
+  //   ?next=1  then moves on to another clip, as a feed does when scrolled
+  const PAIR = ['media-video-avc1', 'media-audio-und-mp4a'].map((f) => `/media/video/tos/eu/bucket/pairClipAAAAAA5001/${f}.mp4`);
+  async function play(file) {
+    const ms = new MediaSource();
+    v.src = URL.createObjectURL(ms);
+    await new Promise((r) => ms.addEventListener('sourceopen', r, { once: true }));
+    const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
+    const buf = await (await fetch(file)).arrayBuffer();
+    sb.addEventListener('updateend', () => ms.endOfStream(), { once: true });
+    sb.appendBuffer(buf);
+    v.play().catch(() => {});
+  }
+  (async () => {
+    for (const id of ['aaaNearTwinCC5003', ...(q.has('lost') ? [] : ['wholeClipBBBBB5002'])]) await fetch(T(id)).then((r) => r.arrayBuffer());
+    if (q.has('next')) for (const u of PAIR) await fetch(u).then((r) => r.arrayBuffer());
+    await play('/media/feed-5002.m4s.mp4');
+    if (q.has('next')) setTimeout(() => play('/media/feed-5001.m4s.mp4'), 4000);
+  })();
+</script>

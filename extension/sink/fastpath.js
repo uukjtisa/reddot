@@ -82,7 +82,11 @@ export async function fetchBody(url, { signal = null, onBytes = null } = {}) {
 // cookies, and the page's address as Referer while the copy runs).
 // url is where the file was just found; from, the address it was found
 // through, is tried when that one was good for a single use.
-export async function downloadFile(url, onProgress, signal, { from = null } = {}) {
+export async function downloadFile(url, onProgress, signal, { from = null, only = null } = {}) {
+  if (only === 'sound') {
+    const blob = await downloadFile(url, onProgress, signal, { from });
+    return blob.slice(0, blob.size, 'audio/mp4');
+  }
   try {
     return await wholeVideo(url, onProgress, signal);
   } catch (e) {
@@ -107,7 +111,8 @@ async function wholeVideo(url, onProgress, signal) {
 
 // A copy of a video that has sound must have it too. Failing says what to do
 // next; a silent file would only be noticed much later.
-function needSound(tracks, sound) {
+function needSound(tracks, sound, only = null) {
+  if (only === 'sound') return;
   if (!tracks.some((t) => t.type === 'video')) throw new Error('This copy is only the sound of a video, so it was not saved. Record the video instead.');
   if (sound && !tracks.some((t) => t.type === 'audio')) throw new Error('This copy came without its sound, so it was not saved. Record the video instead.');
 }
@@ -133,7 +138,7 @@ async function bestTracks(input) {
 const STALL_MS = 120000;
 
 // audioUrl: the sound's own playlist, when the two were found separately.
-export async function downloadHls(url, onProgress, signal, { audioUrl = null, sound = false } = {}) {
+export async function downloadHls(url, onProgress, signal, { audioUrl = null, sound = false, only = null } = {}) {
   const fetchFn = (input, init = {}) => fetch(input, { ...init, signal: signal && init.signal ? AbortSignal.any([signal, init.signal]) : signal || init.signal });
   const [input, other] = [url, audioUrl].map(
     (u) =>
@@ -159,7 +164,7 @@ export async function downloadHls(url, onProgress, signal, { audioUrl = null, so
     let tracks = await bestTracks(input);
     if (!tracks.length) throw new Error('No playable tracks in this stream');
     if (other) tracks = [tracks[0], await other.getPrimaryAudioTrack()].filter(Boolean);
-    needSound(tracks, sound);
+    needSound(tracks, sound, only);
     poke();
     const duration = (await input.getDurationFromMetadata(tracks).catch(() => null)) || null;
     return remuxToMp4(tracks, {

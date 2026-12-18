@@ -17,8 +17,9 @@
 import { parseM3u8, qualityLabel } from '../kit/m3u8.js';
 import { parseMpd } from '../kit/mpd.js';
 import { PIECE_URL, copyKey, idTokens, mediaId, mediaInfo, otherClip, wholeFile } from '../kit/media-id.js';
-import { sniff, isText } from '../kit/sniff.js';
-import { foldStreams } from '../kit/streams.js';
+import { sniff, isPart, isText } from '../kit/sniff.js';
+import { playedBy, printKey } from '../kit/print.js';
+import { foldStreams, looseEnds } from '../kit/streams.js';
 import { dropRules, sendReferrer, siteOf } from './net.js';
 
 const MANIFEST_URL = /\.(m3u8|mpd)(\?|#|$)/i;
@@ -38,13 +39,32 @@ const OK_TTL_MS = 600000;
 const FAIL_TTL_MS = 60000;
 const probes = new Map(); // copy key -> { at, result }
 
+// What each tab asked for, kept in memory and copied to storage.session for a
+// worker that restarts. A feed sends a response every few milliseconds; a
+// storage round trip for each held up every list of copies behind them.
+const lists = new Map();
+const saving = new Map();
+async function listOf(tabId) {
+  if (!lists.has(tabId)) lists.set(tabId, (await chrome.storage.session.get(fpKey(tabId)))[fpKey(tabId)] || []);
+  return lists.get(tabId);
+}
+function keep(tabId) {
+  clearTimeout(saving.get(tabId));
+  saving.set(
+    tabId,
+    setTimeout(() => {
+      saving.delete(tabId);
+      if (lists.has(tabId)) chrome.storage.session.set({ [fpKey(tabId)]: lists.get(tabId) }).catch(() => {});
+    }, 500),
+  );
+}
+
 let noting = Promise.resolve();
 function note(tabId, frameId, url, kind, at) {
   if (tabId < 0) return;
   noting = noting
     .then(async () => {
-      const key = fpKey(tabId);
-      const cur = (await chrome.storage.session.get(key))[key] || [];
+      const cur = await listOf(tabId);
       const ck = copyKey(url);
       const have = cur.find((c) => c.key === ck);
       if (have) {
@@ -59,13 +79,14 @@ function note(tabId, frameId, url, kind, at) {
       }
       const media = cur.filter((c) => c.kind === 'media').slice(-KEEP_MEDIA);
       const manifests = cur.filter((c) => c.kind !== 'media').slice(-KEEP_MANIFESTS);
-      await chrome.storage.session.set({ [key]: [...manifests, ...media] });
+      lists.set(tabId, [...manifests, ...media]);
+      keep(tabId);
     })
     .catch((e) => console.warn('[RedDot] noting a stream', e));
 }
 
 // Under the manifest's own folder on the same host.
-function sameFolder(manifest, file) {
+export function sameFolder(manifest, file) {
   try {
     const m = new URL(manifest);
     const f = new URL(file);
@@ -100,13 +121,17 @@ chrome.webNavigation?.onCommitted?.addListener((d) => {
   if (d.frameId !== 0) return;
   noting = noting
     .then(async () => {
-      const key = fpKey(d.tabId);
-      const cur = (await chrome.storage.session.get(key))[key];
-      if (cur) await chrome.storage.session.set({ [key]: cur.filter((c) => c.at >= d.timeStamp) });
+      const cur = await listOf(d.tabId);
+      lists.set(d.tabId, cur.filter((c) => c.at >= d.timeStamp));
+      keep(d.tabId);
     })
     .catch(() => {});
 });
-export const forgetTab = (tabId) => chrome.storage.session.remove(fpKey(tabId));
+export const forgetTab = (tabId) => {
+  lists.delete(tabId);
+  clearTimeout(saving.get(tabId));
+  return chrome.storage.session.remove(fpKey(tabId));
+};
 
 // ------------------------------------------------------------ reading them
 
@@ -118,7 +143,7 @@ async function get(c, url, range, rules) {
   if ((res.status === 401 || res.status === 403) && c.page) {
     const rule = await sendReferrer([url, res.url || url], c.page, 'probe').catch(() => null);
     if (rule != null) {
-      rules.add(rule);
+      rules.push(rule);
       res = await ask();
     }
   }
@@ -167,6 +192,9 @@ async function readFile(c, url, rules, range = null) {
   return info && !info.need ? info : null;
 }
 
+// An unreadable "video": text, one part of a stream, or no telling.
+const whatElse = (bytes) => (isText(bytes) ? 'text' : isPart(bytes, bytes.length < HEAD) ? 'part' : 'piece');
+
 const SOUND_CODEC = /mp4a|ac-3|ec-3|opus|flac|vorbis|mp3/i;
 
 async function probe(c, rules) {
@@ -176,8 +204,8 @@ async function probe(c, rules) {
     if (hint === 'media') {
       const whole = wholeFile(url);
       const t = await readFile(c, whole, rules);
-      if (!t || !t.duration || !(t.video || t.audio)) return { url: whole, kind: 'file', ok: false, why: 'piece' };
-      return { url: whole, kind: 'file', ok: true, label: `MP4 ${qualityLabel(Math.min(t.width, t.height))}`.trim(), duration: t.duration, width: t.width, height: t.height, video: t.video, audio: t.audio };
+      if (!t || !t.duration || !(t.video || t.audio)) return { url: whole, kind: 'file', ok: false, why: whatElse(await getBytes(c, whole, 0, HEAD, rules)) };
+      return { url: whole, kind: 'file', ok: true, label: `MP4 ${qualityLabel(Math.min(t.width, t.height))}`.trim(), duration: t.duration, width: t.width, height: t.height, video: t.video, audio: t.audio, frames: t.frames, counted: !!t.counted };
     }
     const { text, url: finalUrl } = await getText(c, url, rules);
     const head = text.trimStart();
@@ -224,7 +252,7 @@ async function probe(c, rules) {
       const { width, height } = mpd.video;
       return { ...base, ok: true, width, height, label: `DASH ${qualityLabel(height)}`.trim(), video: true, audio: !!mpd.audio };
     }
-    return { url, kind: 'unknown', ok: false, why: 'not a manifest' };
+    return { url, kind: 'file', ok: false, why: isText(new TextEncoder().encode(text.slice(0, 64))) ? 'text' : 'not a manifest' };
   } catch (e) {
     return { url, kind: hint || 'unknown', ok: false, why: String(e?.message || e) };
   }
@@ -239,7 +267,7 @@ async function probeOwn(c, rules) {
     // A refusal dressed as a success: asked once more in the page's name.
     const rule = await sendReferrer(c.url, c.page, 'probe').catch(() => null);
     if (rule == null) return { ...own, ok: false, why: 'page' };
-    rules.add(rule);
+    rules.push(rule);
     return isText(await getBytes(c, c.url, 0, 512, rules)) ? { ...own, ok: false, why: 'page' } : own;
   } catch (e) {
     return /^HTTP 4\d\d$/.test(e?.message) ? { ...own, ok: false, why: e.message } : own;
@@ -280,13 +308,20 @@ export async function howToFetch(url, page) {
   return { way: 'none', urls, size: 0, why: why ? `the site would not hand this file over (${why}). Record the video instead.` : 'the site did not answer. Try again, or record the video instead.' };
 }
 
+const reading = new Map(); // copy key -> the read under way: asked twice, read once
 async function probeCached(c, rules) {
   const hit = probes.get(c.key);
-  if (hit && Date.now() - hit.at < (hit.result.ok || hit.result.why === 'piece' ? OK_TTL_MS : FAIL_TTL_MS)) return { ...hit.result, url: c.kind === 'media' ? wholeFile(c.url) : c.url };
-  const result = await probe(c, rules);
-  probes.set(c.key, { at: Date.now(), result });
-  if (probes.size > 600) probes.delete(probes.keys().next().value);
-  return result;
+  if (hit && Date.now() - hit.at < (hit.result.ok || /^(piece|part|text)$/.test(hit.result.why) ? OK_TTL_MS : FAIL_TTL_MS)) return { ...hit.result, url: c.kind === 'media' ? wholeFile(c.url) : c.url };
+  if (!reading.has(c.key)) {
+    const read = probe(c, rules).then((result) => {
+      probes.set(c.key, { at: Date.now(), result });
+      if (probes.size > 600) probes.delete(probes.keys().next().value);
+      return result;
+    });
+    reading.set(c.key, read);
+    read.finally(() => reading.delete(c.key));
+  }
+  return reading.get(c.key);
 }
 
 // A stream's sound, when its playlists did not say: read its first bytes.
@@ -301,11 +336,13 @@ async function lookInside(c, rules) {
 
 // extra: what the page agents saw themselves ({ url, kind, frameId, at }),
 // for manifests requested before the worker was listening and for plain
-// files. videos: the ids the page's videos carry ({ mid, ids }); the streams
-// of clips known to be elsewhere are not even read. pages: frame -> address.
-export async function candidates(tabId, extra = [], { videos = [], pages = {} } = {}) {
+// files. videos: what the page's videos carry ({ mid, ids, prints }); the
+// streams of clips known to be elsewhere are not even read. A file comes back
+// with `played`, the prints of theirs found in it, and `counted`, whether all
+// its frames were there to look through (so that a miss means another file). pages: frame -> address.
+export async function candidates(tabId, extra = [], { videos = [], pages = {}, past = [] } = {}) {
   await noting;
-  const seen = (await chrome.storage.session.get(fpKey(tabId)))[fpKey(tabId)] || [];
+  const seen = [...(await listOf(tabId))];
   const byKey = new Map();
   for (const c of [...extra.map((e) => ({ ...e, key: copyKey(e.url) })), ...seen]) {
     const had = byKey.get(c.key);
@@ -322,17 +359,21 @@ export async function candidates(tabId, extra = [], { videos = [], pages = {} } 
   list = list.filter((c) => c.kind !== 'media' || !c.bitrate || !list.some((o) => o.kind === 'media' && o.mid === c.mid && o.audio === c.audio && o.bitrate > c.bitrate));
   const rank = (c) => (c.kind === 'file' ? 3 : videos.some((v) => v.mid && v.mid === c.mid) ? 2 : c.ids.some((t) => pageIds.has(t)) ? 1 : 0);
   list = list.sort((a, b) => rank(b) - rank(a) || (b.at || 0) - (a.at || 0)).slice(0, PROBE_MAX);
-  const rules = new Set();
+  const rules = []; // one entry per use: they are counted
   let read;
   try {
     read = await Promise.all(list.map(async (c) => ({ ...(await probeCached(c, rules)), key: c.key, frameId: c.frameId ?? null, at: c.at || 0, mid: c.mid, ids: c.ids, bitrate: c.bitrate, page: c.page })));
     const under = new Set(read.flatMap((c) => (c.master ? c.parts : [])));
     read = await Promise.all(read.map((c) => (c.ok && !under.has(c.key) ? lookInside(c, rules) : c)));
   } finally {
-    dropRules([...rules]);
+    dropRules(rules);
   }
+  const prints = new Map(videos.flatMap((v) => v.prints || []).map((p) => [printKey(p), p]));
+  const gone = new Map(past.map((p) => [printKey(p), p]).filter(([k]) => !prints.has(k)));
+  read = read.map(({ frames, ...c }) => ({ ...c, ...playedBy(frames, prints, gone) }));
   // Best first: usable, then taller.
-  return foldStreams(read)
+  const whole = foldStreams(read);
+  return [...whole, ...looseEnds(read, whole)]
     .map(({ parts, look, page, ...c }) => c)
     .sort((a, b) => Number(b.ok) - Number(a.ok) || (b.height || 0) - (a.height || 0) || a.key.localeCompare(b.key));
 }

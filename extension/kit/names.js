@@ -16,6 +16,7 @@ export function safeTitle(title, fallback = 'video') {
 
 // A direct copy keeps a plain file's own container; streams become MP4.
 export function copyExt(candidate) {
+  if (candidate?.loose === 'sound') return 'm4a';
   if (candidate?.kind !== 'file') return 'mp4';
   return (/\.(mp4|webm|m4v|mov|mkv)(\?|#|$)/i.exec(candidate.url || '')?.[1] || 'mp4').toLowerCase();
 }
