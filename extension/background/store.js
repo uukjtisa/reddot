@@ -14,18 +14,37 @@ const DB = 'reddot';
 const VERSION = 1;
 let dbPromise = null;
 
+// A profile's storage can fail, or never answer at all (seen after an
+// extension reload). Neither may stick: the next ask tries again, and an
+// answer that comes late is used from then on.
+const OPEN_MS = 6000;
+
 export function openDb() {
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    let mine = null;
+    const forget = () => {
+      if (dbPromise === mine) dbPromise = null;
+    };
+    mine = dbPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('The recording storage did not answer.')), OPEN_MS);
       const req = indexedDB.open(DB, VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks');
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        clearTimeout(timer);
+        req.result.onclose = forget; // the browser closed it under us
+        resolve(req.result);
+        if (!dbPromise) mine = dbPromise = Promise.resolve(req.result);
+      };
+      req.onerror = () => {
+        clearTimeout(timer);
+        reject(req.error);
+      };
     });
+    mine.catch(forget);
   }
   return dbPromise;
 }

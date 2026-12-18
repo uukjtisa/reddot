@@ -63,6 +63,10 @@ inside the page, so it follows each video's own timeline: skip ahead and it leav
 go back and fill, rewind and it doesn't record the same second twice, and an ad or a buffering
 pause doesn't end up in the file. When you save, you get an MP4.
 
+- **The site's own video** - where a site sends its video in pieces (YouTube, X, TikTok, Instagram,
+  Pinterest, Vimeo and others that work the same way), Record keeps those pieces instead of filming the picture: no
+  quality lost, no missed frames, and **Max** loads it faster than it plays. One link switches to
+  normal recording, and where a site can't be caught RedDot records as before.
 - **Several at once** - every video on a page gets a card, and recordings keep going in other tabs
   and windows.
 - **Nothing lost** - a recording survives redirects and a closed tab. It waits under Unfinished,
@@ -151,6 +155,11 @@ Each playback gets a card. Open one and press **Record**, then play the video. T
 is recorded; the gaps show what isn't, with **go fill** to jump to them. **Save now** saves what you
 have, at any point, and recording carries on. At 100% it saves by itself (a setting).
 
+The line under **Ready** says how Record will do it: **catch** the site's own video, or **record**
+the picture as it plays. **Record instead** and **Catch instead** switch between the two. Picking a
+different Output size always records, since that means making the picture again. A page that was open
+before RedDot was installed or updated needs a reload before it can be caught.
+
 The **hub** (the grid button in the dock, or right-click the RedDot icon) has every recording in
 every tab, the unfinished ones, the history of everything saved, and the settings.
 
@@ -232,7 +241,7 @@ with ffmpeg: duration, frame order and audio sync. The look follows
 
 | Permission | What uses it |
 |---|---|
-| Read and change data on all sites | Recording happens inside the page, so RedDot's page script has to run on any site with a video |
+| Read and change data on all sites | Recording happens inside the page, so RedDot's page script has to run on any site with a video. A part of it runs from the start on every page (see below) |
 | Scripting | Adding the dock and the recorder to a page when you open RedDot there |
 | Downloads, and opening downloads | Saving files, and Open / Show in folder in History |
 | Web requests and navigation | Spotting the video files and streams a page loads (for direct copies), and following a recording across redirects |
@@ -245,6 +254,9 @@ with ffmpeg: duration, frame order and audio sync. The look follows
 
 ### What runs without you asking
 
+- **On every page, from the start** - a small script keeps a copy of the latest video pieces a page's
+  player loads (up to 96 MB for a page, 40 MB on a phone), so Record can include what played before
+  you pressed it. They stay in that page's memory and are gone when the video or the page is.
 - **Once a day** - unfinished recordings older than your setting (14 days by default) are deleted,
   and, if the daily check is on, one request goes to GitHub for the latest release.
 - **If you turn on "Open by itself when a page plays a video"** - a small script watches pages for

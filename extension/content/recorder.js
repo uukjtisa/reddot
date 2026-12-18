@@ -196,6 +196,8 @@ export class Recorder {
     this.port.onMessage.addListener((msg) => this.onPort(msg));
     this.port.onDisconnect.addListener(() => {
       this.port = null;
+      for (const answer of this.requests.values()) answer({ error: 'lost', message: 'RedDot restarted while the recording was opening. Press Record again.' });
+      this.requests.clear();
       if (!this.closed && document.visibilityState !== 'hidden' && !this.pageHidden) {
         setTimeout(() => this.reconnect(), 300);
       }
@@ -211,7 +213,7 @@ export class Recorder {
       return;
     }
     this.connect();
-    this.post({ op: 'attach', session: this.session.id });
+    this.post({ op: 'attach', session: this.session.id, method: this.session.method || 'rec' });
     this.flush();
   }
 
@@ -257,6 +259,28 @@ export class Recorder {
 
   // ------------------------------------------------------------ lifecycle
 
+  // The worker opens (or reopens) the recording this one adds to.
+  async open({ sessionId = null, fresh = false, name = '', link = '', thumb = null, method }) {
+    this.connect();
+    const res = await this.request({
+      op: 'open',
+      sessionId,
+      fresh,
+      method,
+      key: this.keyOf(this.v),
+      pageTitle: document.title,
+      name,
+      link: link || location.href,
+      thumb,
+    });
+    if (res.error) throw new RecError(res.error, res.message || 'Could not open the recording.');
+    this.session = res.session;
+    this.resumed = res.resumed;
+    this.fps = { ...(this.session.fp || {}) };
+    this.savedRecorded = this.session.savedRecorded || 0;
+    this.timeline = new Timeline(this.session);
+  }
+
   async start({ sessionId = null, fresh = false, size = 'source', name = '', link = '', thumb = null, repass = false } = {}) {
     const v = this.v;
     // Coming back to re-pass a finished recording: it is complete, so it must
@@ -270,23 +294,8 @@ export class Recorder {
     // reload at the same spot), before any recording is opened for it.
     if (!readable(v) && !(await unlock(v))) throw new RecError('tainted', TAINTED);
 
-    this.connect();
-    const res = await this.request({
-      op: 'open',
-      sessionId,
-      fresh,
-      key: this.keyOf(v),
-      pageTitle: document.title,
-      name,
-      link: link || location.href,
-      thumb,
-    });
-    if (res.error) throw new RecError(res.error, res.message || 'Could not open the recording.');
-    this.session = res.session;
-    this.resumed = res.resumed;
-    this.fps = { ...(this.session.fp || {}) };
-    this.savedRecorded = this.session.savedRecorded || 0;
-    this.timeline = new Timeline(this.session);
+    this.size = size;
+    await this.open({ sessionId, fresh, name, link, thumb, method: 'rec' });
 
     this.out = this.session.out || fitSize(v.videoWidth, v.videoHeight, size);
     this.canvas = new OffscreenCanvas(this.out.w, this.out.h);
@@ -501,6 +510,7 @@ export class Recorder {
   // ------------------------------------------------------------ controls
 
   setRate(rate) {
+    if (rate === 'max') return; // only what is caught can go faster than it is drawn
     if (this.prevPitch === null) this.prevPitch = this.v.preservesPitch;
     // Unpitched speed-up keeps the samples intact, so they can be stretched
     // back to normal speed exactly (minus the top octave at 2x).
@@ -1014,6 +1024,15 @@ export class Recorder {
     }
   }
 
+  // Every second is in, but saving by itself should wait (see catcher.js).
+  notYet() {
+    return false;
+  }
+
+  statusExtra() {
+    return { method: 'rec', size: this.size };
+  }
+
   summary() {
     return this.timeline ? this.timeline.summary(this.session?.key?.duration ?? null) : null;
   }
@@ -1029,7 +1048,7 @@ export class Recorder {
     const sum = this.summary();
     const reason = this.closed ? endReason || 'stopped' : this.pauseReason();
     if (this.run) this.judge(this.run, false);
-    if (!this.closed && sum?.complete && !this.autoSaved && !this.saving && !this.holdAuto && this.autoSaveOn) {
+    if (!this.closed && sum?.complete && !this.autoSaved && !this.saving && !this.holdAuto && !this.notYet() && this.autoSaveOn) {
       this.autoSaved = true;
       this.save({ finish: true, auto: true });
     }
@@ -1057,6 +1076,7 @@ export class Recorder {
       presented: st.presented,
       backlog: st.backlog,
       error: this.error,
+      ...this.statusExtra(),
     });
   }
 }

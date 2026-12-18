@@ -17,7 +17,7 @@ import * as store from './store.js';
 import { fromB64 } from '../kit/b64.js';
 import { sameVideo } from '../kit/names.js';
 import { Timeline } from '../content/timeline.js';
-import { attached, enqueue, broadcast, settle, liveTabs, sessionValue } from './state.js';
+import { attached, enqueue, broadcast, settle, liveTabs, filmedTabs, sessionValue } from './state.js';
 import { startSave, startFastpath, cancelJob, handOff, listJobs, noteSinkJob, savedDirect } from './jobs.js';
 import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup } from './extras.js';
 import { checkUpdate } from './updates.js';
@@ -99,7 +99,7 @@ async function openDock(tabId) {
 // without one takes it and keeps the dock open instead of toggling it.
 async function clickIcon(tab) {
   if (tab?.id == null) return;
-  if (liveTabs().has(tab.id) && !(await keepState(tab.id)).held && (await ensureKeepAlive(tab.id))) {
+  if (filmedTabs().has(tab.id) && !(await keepState(tab.id)).held && (await ensureKeepAlive(tab.id))) {
     await openDock(tab.id);
     return;
   }
@@ -141,6 +141,31 @@ function seenLinks(port, tabUrl, link, start = false) {
   return seen;
 }
 
+// Record always gets an answer. Without one the page waits for good and
+// every later press on that video is dropped as "already starting".
+const OPEN_LIMIT_MS = 10000;
+
+async function openOrSay(msg, port, tabId) {
+  let late = false;
+  const opening = openSession(msg, port, tabId);
+  opening.then((r) => late && r.session && !r.resumed && store.deleteSession(r.session.id), () => {}).catch(() => {});
+  try {
+    return await Promise.race([
+      opening,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('The recording storage did not answer.')), OPEN_LIMIT_MS)),
+    ]);
+  } catch (e) {
+    late = true;
+    console.warn('[RedDot] could not open a recording', e);
+    return { error: 'storage', message: storageTrouble(e) };
+  }
+}
+
+function storageTrouble(e) {
+  if (e?.name === 'QuotaExceededError') return 'There is no room left to record. Free some disk space, or delete unfinished recordings on the RedDot page, then press Record again.';
+  return 'RedDot can’t reach its recording storage in this browser profile. Restart the browser, then press Record again.';
+}
+
 async function openSession(msg, port, tabId) {
   if (msg.sessionId && (await isTomb(msg.sessionId))) return { error: 'discarded', message: 'That recording was discarded.' };
   const all = await store.listSessions();
@@ -155,7 +180,7 @@ async function openSession(msg, port, tabId) {
     // unless one is being recorded right now (by another player or tab).
     // A finished recording kept for a re-pass is not continued by Record:
     // it is complete, and would only save the same file again.
-    const matches = all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated);
+    const matches = all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id) && (x.method || 'rec') === (msg.method || 'rec')).sort((a, b) => b.updated - a.updated);
     if (msg.fresh) for (const m of all.filter((x) => x.state === 'finished' && sameVideo(x.key, msg.key))) await discard(m.id);
     if (msg.fresh) for (const m of matches) await discard(m.id);
     else s = matches[0] || null;
@@ -174,6 +199,7 @@ async function openSession(msg, port, tabId) {
     id: crypto.randomUUID(),
     created: Date.now(),
     state: 'recording',
+    method: msg.method === 'catch' ? 'catch' : 'rec', // pieces kept, or the picture filmed; never both in one
     key: msg.key,
     // The card's name names the file: on a page with several players the
     // page title alone would give every recording the same name.
@@ -251,6 +277,7 @@ async function summaries() {
         name: s.name || '',
         typed: !!s.typed,
         key: s.key,
+        method: s.method || 'rec',
         link: s.link || s.pageUrl || s.key?.url || null,
         links: linkList(s.links || noteLinks(null, { page: s.pageUrl, video: s.link, start: s.pageUrl })),
         thumb: s.thumb || null,
@@ -291,10 +318,10 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener(async (msg) => {
     switch (msg.op) {
       case 'open': {
-        const res = await openSession(msg, port, tabId);
+        const res = await openOrSay(msg, port, tabId);
         if (res.session) {
           sessionId = res.session.id;
-          attached.set(sessionId, { port, tabId, frameId });
+          attached.set(sessionId, { port, tabId, frameId, method: res.session.method || 'rec' });
           continueDone(tabId, sessionId);
           recordingStarted(tabId);
         }
@@ -312,7 +339,7 @@ chrome.runtime.onConnect.addListener((port) => {
           break;
         }
         sessionId = msg.session;
-        attached.set(sessionId, { port, tabId, frameId });
+        attached.set(sessionId, { port, tabId, frameId, method: msg.method || 'rec' });
         enqueue(sessionId, () => store.patchSession(sessionId, { state: 'recording', tabId, closedAt: null }));
         reply(msg.rid, { ok: true });
         break;
@@ -417,6 +444,15 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     switch (msg.op) {
       case 'list':
         return summaries();
+      // Which way a recording of this clip has to go on: the way it began
+      // (null: there is none to go on with).
+      case 'method-for': {
+        const all = await store.listSessions();
+        const s = msg.sessionId
+          ? all.find((x) => x.id === msg.sessionId)
+          : all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated)[0];
+        return { method: s ? s.method || 'rec' : null };
+      }
       case 'jobs':
         return listJobs();
       case 'save':

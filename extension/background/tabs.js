@@ -12,7 +12,7 @@
 import { caps } from './caps.js';
 import { linkList, noteLinks } from '../kit/links.js';
 import * as store from './store.js';
-import { attached, broadcast, ensureSink, liveTabs, sessionValue } from './state.js';
+import { attached, broadcast, ensureSink, liveTabs, filmedTabs, sessionValue } from './state.js';
 import { getSettings } from '../kit/settings.js';
 
 const KEEP = (tabId) => `keep:${tabId}`;
@@ -39,7 +39,7 @@ export function ensureKeepAlive(tabId) {
 // "Mute while recording: Always" mutes the tab as soon as it records.
 export async function recordingStarted(tabId) {
   const set = await getSettings();
-  if (set.rec.background !== false) ensureKeepAlive(tabId);
+  if (set.rec.background !== false && filmedTabs().has(tabId)) ensureKeepAlive(tabId);
   if (set.rec.mute === 'all') await muteByUs(tabId);
 }
 

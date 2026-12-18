@@ -32,6 +32,8 @@ const SHOT_GAP_MS = 1500;
 const FORGET_NAME_MS = 4000; // a playback gone this long takes its typed name with it
 const GRAB_WAIT_MS = 1500; // a grab waits this long for a direct copy before it records
 const TRIMS_KEY = 'trims';
+const MAX_KEY = 'catchMax'; // Max was on when the last catch was left
+const HOW_KEY = 'recordHow'; // 'rec': film it, even where it could be caught
 const ENDED = new Set(['saved', 'error', 'cancelled', 'skipped']);
 
 const $ = (id) => document.getElementById(id);
@@ -355,7 +357,8 @@ async function pollJobs() {
 
 async function refreshSessions() {
   try {
-    S.sessions = (await toSw({ op: 'list' })) || [];
+    const list = await toSw({ op: 'list' });
+    S.sessions = Array.isArray(list) ? list : []; // an error answer when storage fails
   } catch {
     S.sessions = [];
   }
@@ -416,7 +419,33 @@ function scan() {
 
 // From the page when its pixels can be read (or a poster), else a crop of a
 // screenshot of the tab while the video is on screen.
+const ASLEEP_EVERY = 5; // of the dock's one-second rounds
+
+function watchFront() {
+  const look = async () => {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      const win = await chrome.windows.get(tab.windowId);
+      const asleep = !tab.active || win.state === 'minimized';
+      if (asleep === S.asleep) return;
+      S.asleep = asleep;
+      document.documentElement.classList.toggle('asleep', asleep);
+      if (!asleep) {
+        scan();
+        render();
+      }
+    } catch {
+      /* the tab is going */
+    }
+  };
+  chrome.tabs?.onActivated?.addListener(look);
+  chrome.windows?.onFocusChanged?.addListener(look);
+  setInterval(look, 3000); // a window minimised without losing focus tells nobody
+  look();
+}
+
 async function fetchThumbs(frameId, vids) {
+  if (S.asleep) return;
   const want = vids.filter((v) => {
     const t = S.thumbs.get(`${frameId}:${v.id}`);
     return v.thumb && v.thumb.kind !== 'none' && (!t || (t.sig !== v.thumb.sig && !t.pending));
@@ -555,7 +584,15 @@ const openCard = () => S.model?.list.find((c) => c.key === S.open) || null;
 // An unfinished recording of this video (not one finished and kept for a re-pass).
 function matchingSession(v) {
   if (!v) return null;
-  return S.sessions.find((s) => !s.attached && !s.finished && !S.discarding.has(s.id) && sameVideo(s.key, v.key)) || null;
+  const how = howFor(v);
+  return S.sessions.find((s) => !s.attached && !s.finished && !S.discarding.has(s.id) && sameVideo(s.key, v.key) && (!how || (s.method || 'rec') === how)) || null;
+}
+
+// What Record will do with this video: 'catch' its pieces or 'rec' (film it).
+// null: it cannot be caught as things are, so a started one decides.
+function howFor(v) {
+  if (S.how === 'rec' || $('size').value !== 'source') return 'rec';
+  return v?.catch === 'yes' ? 'catch' : null;
 }
 
 // A finished recording of this video, kept because parts of it came out rough.
@@ -894,6 +931,19 @@ const REASONS = {
   left: 'Paused: page left',
 };
 
+// How it is being recorded, in one line: the site's own video kept as it
+// comes, or the picture filmed (and why).
+function howLine(rec, v) {
+  if (rec.method === 'catch') return rec.mixed && !rec.improving ? 'The site’s own video. Its quality changed on the way, so saving takes longer.' : 'The site’s own video, no quality loss.';
+  if (rec.size && rec.size !== 'source') return '';
+  if (S.how === 'rec') return ''; // as asked
+  if (v?.catch === 'reload') return 'Recording: reload the page to catch this one.';
+  return v?.srcKind === 'stream' && v.catch === 'no' ? 'Recording: this site can’t be caught.' : '';
+}
+
+const CODECS = { avc: 'H.264', hev: 'HEVC', hvc: 'HEVC', av0: 'AV1', vp0: 'VP9', vp8: 'VP8' };
+const codecName = (codec) => CODECS[(codec || '').slice(0, 3)] || codec || '';
+
 function renderStatus(c) {
   const rec = c.st;
   const v = c.v;
@@ -901,24 +951,29 @@ function renderStatus(c) {
   const dot = $('dot');
   let text;
   let sub = '';
+  let other = ''; // the link to the other way of recording
   let cls = 'dot';
   if (rec) {
-    if (sum?.complete) {
+    if (sum?.complete && !rec.improving) {
       text = 'Complete: every second recorded';
       cls = 'dot done';
     } else if (rec.reason) {
       text = REASONS[rec.reason] || 'Paused';
       cls = 'dot pause';
     } else {
-      text = rec.rate !== 1 ? `REC at ${rec.rate}x, following the timeline` : 'REC, following the timeline';
+      const doing = rec.method === 'catch' ? 'Catching' : 'REC';
+      text = rec.max ? 'Catching at max speed' : rec.rate !== 1 ? `${doing} at ${rec.rate}x, following the timeline` : `${doing}, following the timeline`;
       cls = 'dot rec';
     }
-    const notes = [];
+    const notes = [howLine(rec, v)];
+    if (rec.improving) notes.push('Every second is in. The parts that came smaller are being asked for again.');
+    else if (rec.refused && !sum?.complete) notes.push('This player won’t send a skipped part twice. Reload the page and press Record: it carries on from here.');
+    else if (rec.stuck) notes.push('The player has stopped loading here. Press 1x and let it play on.');
     if (rec.resumed && rec.summary?.recorded > 0) notes.push('Continuing your earlier recording.');
     if (rec.audio === 'off') notes.push('No audio track: recording video only.');
     if (rec.skippedRatio > 0.1 && rec.rate > 1) notes.push('Frames are dropping at this speed; a lower speed gives a cleaner copy.');
     if (rec.holdAuto && sum?.complete) notes.push('Auto-save waits while Trim is on.');
-    sub = notes.join(' ');
+    sub = notes.filter(Boolean).join(' ');
   } else if (c.w && !v) {
     text = 'Waiting for this clip to come back';
     sub = 'It records on by itself when the clip plays here again. Save keeps what is recorded so far.';
@@ -932,11 +987,18 @@ function renderStatus(c) {
     cls = 'dot hollow';
   } else {
     text = 'Ready';
+    if ($('size').value === 'source' && v?.catch === 'yes') {
+      const film = S.how === 'rec';
+      sub = film ? 'Will record the picture as it plays' : 'Will catch the site’s own video, no quality loss';
+      other = film ? 'Catch instead' : 'Record instead';
+    } else if ($('size').value === 'source' && v?.catch === 'reload' && S.how !== 'rec') sub = 'Reload the page to catch the site’s own video';
   }
   if (dot.className !== cls) dot.className = cls;
   setText($('statusText'), text);
   setText($('statusSub'), sub);
-  show($('statusSub'), !!sub);
+  setText($('howSwitch'), other);
+  show($('howSwitch'), !!other);
+  show($('statusRow'), !!sub);
 }
 
 function renderCoverage(c) {
@@ -1136,15 +1198,16 @@ function renderControls(c) {
   renderName(c);
   const rec = c.st;
   for (const b of $('speed').querySelectorAll('button')) {
-    b.disabled = !rec;
-    b.classList.toggle('on', Number(b.dataset.rate) === (rec ? rec.rate : 1));
+    const max = b.dataset.rate === 'max';
+    b.disabled = !rec || (max && rec.method !== 'catch');
+    b.classList.toggle('on', rec?.max ? max : Number(b.dataset.rate) === (rec ? rec.rate : 1));
   }
   const cont = !rec && !c.w ? matchingSession(c.v) : null;
   $('size').disabled = !!rec || !!cont || !!c.w;
   const src = $('size').querySelector('option[value="source"]');
   setText(src, c.v?.width ? `Same as source (${c.v.width}x${c.v.height})` : 'Same as source');
   let note = 'MP4';
-  if (rec?.out) note = `${rec.out.w}x${rec.out.h} · ${rec.codec?.startsWith('avc') ? 'H.264' : rec.codec || ''}${rec.hw ? ' · hardware' : ''} · MP4`;
+  if (rec?.out) note = `${rec.out.w}x${rec.out.h} · ${codecName(rec.codec)}${rec.hw ? ' · hardware' : ''} · MP4`;
   else if (cont) note = 'Continuing keeps the earlier recording’s size · MP4';
   setText($('sizeNote'), note);
 }
@@ -1178,7 +1241,7 @@ function renderActions(c) {
         S.errors.delete(`${c.frameId}:${v.id}`);
         S.open = c.key;
         S.openByUser = true;
-        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, name: cardName(c) });
+        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, name: cardName(c), max: S.max, how: howFor(v) });
       };
       box.replaceChildren(go);
     }
@@ -1189,7 +1252,7 @@ function renderActions(c) {
     if (row.dataset.id !== `${c.key}|${cont.id}`) {
       row.dataset.id = `${c.key}|${cont.id}`;
       const over = el('button', { className: 'link', textContent: 'start over instead' });
-      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, name: cardName(c) });
+      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, name: cardName(c), max: S.max, how: howFor(v) });
       row.replaceChildren('An unfinished recording of this video exists. ', over);
     }
   } else {
@@ -1237,7 +1300,7 @@ function renderRough(c) {
 
 function renderNotes(c) {
   const keep = $('keepNote');
-  show(keep, !!c.st && (S.keep.needClick || S.keep.unsupported));
+  show(keep, !!c.st && c.st.method !== 'catch' && (S.keep.needClick || S.keep.unsupported));
   if (!keep.hidden)
     setText(
       keep,
@@ -1475,7 +1538,7 @@ function runGrab() {
   }
   if (Date.now() - g.at < GRAB_WAIT_MS) return;
   S.grab = null;
-  if (!c.st && c.v.width && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: S.settings.rec.size || 'source', name: cardName(c) });
+  if (!c.st && c.v.width && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: S.settings.rec.size || 'source', name: cardName(c), how: S.how === 'rec' ? 'rec' : null });
 }
 
 // ------------------------------------------------------------ other blocks
@@ -1951,11 +2014,22 @@ function wire() {
   for (const b of $('speed').querySelectorAll('button')) {
     b.onclick = () => {
       const c = openCard();
-      if (c?.st) toFrame(c.frameId, { type: 'speed', sessionId: c.sessionId, rate: Number(b.dataset.rate) });
+      if (!c?.st) return;
+      const max = b.dataset.rate === 'max';
+      if (c.st.method === 'catch' && max !== S.max) {
+        S.max = max; // the next one starts the way the last one was left
+        chrome.storage.local.set({ [MAX_KEY]: max }).catch(() => {});
+      }
+      toFrame(c.frameId, { type: 'speed', sessionId: c.sessionId, rate: max ? 'max' : Number(b.dataset.rate) });
     };
   }
+  $('howSwitch').onclick = () => {
+    S.how = S.how === 'rec' ? 'catch' : 'rec';
+    chrome.storage.local.set({ [HOW_KEY]: S.how }).catch(() => {});
+    render();
+  };
   $('recordAll').onclick = () => {
-    for (const c of eligibleForAll(S.model)) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: $('size').value, name: cardName(c) });
+    for (const c of eligibleForAll(S.model)) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: $('size').value, name: cardName(c), how: howFor(c.v) });
   };
   const now = () => {
     scan();
@@ -1972,6 +2046,7 @@ function wire() {
     }
   });
   chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === 'local' && ch[HOW_KEY]) S.how = ch[HOW_KEY].newValue || 'catch'; // switched in another tab
     if (area === 'local' && ch.update) {
       S.update = ch.update.newValue || null;
       renderFoot();
@@ -2010,7 +2085,9 @@ async function init() {
   applyTheme(document.documentElement, S.settings);
   await loadTyped();
   try {
-    const got = await chrome.storage.local.get([TRIMS_KEY, 'update']);
+    const got = await chrome.storage.local.get([TRIMS_KEY, MAX_KEY, HOW_KEY, 'update']);
+    S.max = !!got[MAX_KEY];
+    S.how = got[HOW_KEY] || 'catch';
     for (const [id, t] of Object.entries(got[TRIMS_KEY] || {})) S.trims.set(id, { ...t, on: false });
     S.update = got.update || null;
   } catch {
@@ -2024,6 +2101,8 @@ async function init() {
     if (e.source === parent && e.data?.reddot === 'viewport') win.viewport(e.data);
   });
   onSettings((s) => {
+    // A new default moves the dropdown; a size picked here for now stays.
+    if (s.rec.size !== S.settings.rec.size) $('size').value = s.rec.size || 'source';
     S.settings = s;
     applyTheme(document.documentElement, s);
     win.settings(s);
@@ -2033,6 +2112,7 @@ async function init() {
     applyTheme(document.documentElement, S.settings);
     win.settings(S.settings);
   });
+  $('size').value = S.settings.rec.size || 'source';
   $('vt').textContent = `v${chrome.runtime.getManifest().version}`;
   document.documentElement.classList.toggle('phone', platform().mobile);
   wire();
@@ -2056,7 +2136,14 @@ async function init() {
   } catch {
     /* worker starting */
   }
+  // In a tab nobody is looking at (a captured one still counts as visible),
+  // the dock holds its animations and looks around less often: what it draws
+  // there only takes time from the videos.
+  let beat = 0;
+  watchFront();
   setInterval(() => {
+    beat += 1;
+    if (S.asleep && beat % ASLEEP_EVERY) return;
     prune();
     scan();
     pollJobs();

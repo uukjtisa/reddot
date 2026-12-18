@@ -24,6 +24,12 @@ export function broadcast(msg) {
   chrome.runtime.sendMessage(msg).catch(() => {});
 }
 
+// Tabs whose picture is being filmed: these have to keep drawing. What is
+// caught comes in whether the tab draws or not.
+export function filmedTabs() {
+  return new Set([...attached.values()].filter((a) => a.method !== 'catch').map((a) => a.tabId));
+}
+
 export function liveTabs() {
   return new Set([...attached.values()].map((a) => a.tabId));
 }

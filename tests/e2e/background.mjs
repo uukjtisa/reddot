@@ -7,10 +7,13 @@
 // is passed as --allowlisted-extension-id, which stands in for the icon click
 // tab capture otherwise needs.
 //
+// Then the same for a caught video, whose tab gets no capture and is really
+// hidden: Max must still bring in all of it.
+//
 // Checks: a recording keeps growing while its tab is in the background, the
 // tab stays "visible" to the page, it is muted while in the background and
 // unmuted when the user comes back.
-// Run: node tests/e2e/background.mjs
+// Run: node tests/e2e/background.mjs (HEADED=1 to watch it)
 
 import { spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,6 +90,7 @@ const proc = spawn(
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${DPORT}`,
     '--no-first-run',
+    ...(process.env.HEADED ? [] : ['--headless=new', '--mute-audio']),
     '--no-default-browser-check',
     `--disable-extensions-except=${extDir}`,
     `--load-extension=${extDir}`,
@@ -145,6 +149,26 @@ try {
   await sleep(1500);
   const back = await look();
 
+  const tab2 = await sw.eval(`chrome.tabs.create({ windowId: (await chrome.tabs.get(${tab})).windowId, url: 'http://127.0.0.1:${port}/player.html?set=mp4', active: true }).then((t) => t.id)`.replace(/^/, '(async () => ').replace(/$/, ')()'));
+  await until(() => sw.eval(`chrome.scripting.executeScript({ target: { tabId: ${tab2} }, func: () => document.querySelector('video')?.readyState >= 2 }).then((r) => r[0].result)`), { what: 'the second video loaded' });
+  await sw.eval(`globalThis.__reddot.toggleDock(${tab2})`);
+  const video2 = await sw.eval(`new Promise((resolve) => {
+    const f = (m, s) => { if (s.tab?.id === ${tab2} && m?.type === 'videos' && m.videos?.length) { chrome.runtime.onMessage.removeListener(f); resolve(m.videos[0].id); } };
+    chrome.runtime.onMessage.addListener(f);
+    const ask = () => chrome.tabs.sendMessage(${tab2}, { type: 'scan' }).catch(() => setTimeout(ask, 300));
+    ask();
+  })`);
+  await sw.eval(`chrome.tabs.sendMessage(${tab2}, { type: 'record', videoId: ${JSON.stringify(video2)}, size: 'source' }).then(() => 1, () => 1)`);
+  const caught = () => sw.eval(`globalThis.__reddot.store.listSessions().then((l) => { const s = l.find((x) => x.method === 'catch'); return s ? { id: s.id, recorded: s.runs?.[0]?.last || 0 } : null; })`);
+  const one = await until(caught, { what: 'catching' });
+  await sw.eval(`chrome.tabs.update(${other}, { active: true }).then(() => 1)`);
+  await sleep(1500);
+  const vis2 = await sw.eval(`chrome.scripting.executeScript({ target: { tabId: ${tab2} }, func: () => document.visibilityState }).then((r) => r[0].result)`);
+  await sw.eval(`chrome.tabs.sendMessage(${tab2}, { type: 'speed', sessionId: '${one.id}', rate: 'max' }).then(() => 1, () => 1)`);
+  const t0 = Date.now();
+  const saved = await until(() => sw.eval(`Promise.resolve(globalThis.__reddot.listJobs()).then((l) => [...l].find((j) => j.sessionId === '${one.id}' && j.phase === 'saved') ? 1 : 0)`), { timeout: 45000, what: 'the caught video to finish in a hidden tab' }).catch((e) => e.message);
+  const caughtIn = ((Date.now() - t0) / 1000).toFixed(1);
+
   const grew = after - before;
   const fails = [];
   if (away.active) fails.push('the recording tab should be in the background');
@@ -152,7 +176,9 @@ try {
   if (grew < 4) fails.push(`recorded only ${grew.toFixed(2)} s in 6 s of background`);
   if (!away2.muted) fails.push('the background recording tab should be muted');
   if (back.muted) fails.push('the tab should be unmuted when the user comes back');
-  console.log(JSON.stringify({ videoId, grew: Number(grew.toFixed(2)), away: away2, back, otherTab: other }));
+  if (vis2 !== 'hidden') fails.push(`the caught tab should really be hidden (${vis2})`);
+  if (saved !== 1) fails.push(String(saved));
+  console.log(JSON.stringify({ caughtIn, vis2, videoId, grew: Number(grew.toFixed(2)), away: away2, back, otherTab: other }));
   if (fails.length) {
     console.log(`FAIL background: ${fails.join('; ')}`);
   } else {

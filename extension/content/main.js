@@ -11,6 +11,7 @@
 // or another reel swapped into the same element, a reload and a redirect back.
 
 import { Recorder, RecError } from './recorder.js';
+import { Catcher, PageLink } from './catcher.js';
 import { Strip } from './strip.js';
 import { DockHost } from './dock-host.js';
 import { Sight } from './sight.js';
@@ -26,6 +27,14 @@ const IS_TOP = window === window.top;
 const OTHER_GRACE_MS = 1000;
 // A reel swiped away before this much was recorded was a misclick; drop it.
 const MIN_REEL_SECONDS = 1;
+// An ad is shorter than this. A recording of one that gives way to a longer
+// clip on the same page moves over to that clip (see gaveWay).
+const AD_MAX_SECONDS = 90;
+const AD_AFTER_MS = 15000;
+// The way Record was last told to go in the dock: 'rec', or catch when it can.
+const HOW_KEY = 'recordHow';
+// How long a caught recording waits for the player's pieces to be in reach.
+const CATCH_WAIT_MS = 5000;
 // Picture hashes this far apart (of 64 bits) are different clips.
 const FP_DIFFERENT = 24;
 
@@ -58,6 +67,7 @@ function retire() {
   sight.destroy();
   hover.destroy();
   offSettings?.();
+  pageLink.close();
   dock?.destroy();
   dock = null;
 }
@@ -65,6 +75,10 @@ document.addEventListener(REPLACED, retire);
 
 const recs = new Map(); // sessionId -> { rec, v, strip, otherSince }
 const starting = new Set(); // videos a recorder is being started on
+const pageLink = new PageLink(); // to the pieces a page's players are given
+pageLink.connect();
+const uncatchable = new WeakMap(); // video -> the source whose pieces could not be read
+let adEnded = null; // a short clip recorded to its end: { v, href, dur, opts, at }
 let wants = []; // [{ sessionId, key, name, link, fp }]
 let watching = []; // [{ sessionId, key, fp, seek }] offered after a navigation
 let dock = null;
@@ -76,8 +90,9 @@ const hover = new HoverTool({
   nameOf,
   settings,
   send: (msg) => send({ ...msg, frameUrl: location.href }),
-  record: (v) => {
-    if (!recOf(v)) startRecording(v, { size: settings.rec.size || 'source' });
+  record: async (v) => {
+    const got = await chrome.storage.local.get(HOW_KEY).catch(() => ({}));
+    if (!recOf(v)) startRecording(v, { size: settings.rec.size || 'source', how: got[HOW_KEY] === 'rec' ? 'rec' : null });
   },
 });
 let offSettings = null;
@@ -103,7 +118,7 @@ const recOf = (v) => [...recs.values()].find((h) => h.v === v && !h.rec.closed) 
 const sessionOf = (v) => recOf(v)?.rec.session?.id || null;
 const send = (msg) => {
   try {
-    chrome.runtime.sendMessage(msg).catch(() => {});
+    return chrome.runtime.sendMessage(msg).catch(() => {});
   } catch {
     /* extension reloaded: this agent is an orphan */
   }
@@ -118,10 +133,19 @@ function report() {
     .filter((e) => e.kind)
     .slice(-60);
   const { videos, shape } = describeAll(sessionOf);
+  for (const d of videos) d.catch = catchState(findVideo(d.id));
   const waiting = wants
     .filter((w) => !recs.has(w.sessionId))
     .map((w) => ({ sessionId: w.sessionId, name: w.name, key: w.key, link: w.link }));
   send({ type: 'videos', frameUrl: location.href, top: IS_TOP, shape, videos, waiting, manifests });
+}
+
+// Can this one be caught? 'reload': its pieces went by before RedDot was in
+// the page. '' for what is no stream at all.
+function catchState(v) {
+  if (!v?.currentSrc?.startsWith('blob:') || v.mediaKeys) return '';
+  if (!pageLink.port) return 'reload';
+  return uncatchable.get(v) !== v.currentSrc && pageLink.can(v) ? 'yes' : 'no';
 }
 
 function sendStatus(rec, status) {
@@ -145,6 +169,27 @@ function dropWant(sessionId) {
 
 // ------------------------------------------------------------ recorders
 
+// Caught when the pieces are in reach and nothing has to be resized, filmed
+// otherwise, or when the dock was told to (how). One that is being continued
+// goes on the way it began.
+async function methodFor(v, { sessionId = null, size = 'source', fresh = false, how = null }) {
+  if (!sessionId && how === 'rec') return 'rec';
+  if (!sessionId && how === 'catch' && catchState(v) === 'yes') return 'catch';
+  const asked = fresh
+    ? null
+    : await Promise.race([
+        chrome.runtime.sendMessage({ to: 'sw', op: 'method-for', key: keyOf(v), sessionId }).catch(() => null),
+        new Promise((r) => setTimeout(r, 3000, null)),
+      ]);
+  if (asked?.method === 'rec') return 'rec';
+  if (asked?.method !== 'catch') return size === 'source' && catchState(v) === 'yes' ? 'catch' : 'rec';
+  for (let n = 0; n * 250 < CATCH_WAIT_MS; n++) {
+    if (pageLink.can(v)) return 'catch';
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new RecError('nolink', 'This one was being caught from the page’s player, which RedDot can’t reach right now. Reload the page, then press Record again.');
+}
+
 async function startRecording(v, opts = {}) {
   const held = recOf(v);
   if (held) {
@@ -153,19 +198,37 @@ async function startRecording(v, opts = {}) {
   }
   if (starting.has(v)) return;
   starting.add(v);
-  const rec = new Recorder(v, {
-    keyOf,
-    fingerprint,
-    linkOf,
-    onStatus: (st) => sendStatus(rec, st),
-    onEnd: (reason) => onRecEnd(rec, reason),
-  });
+  let rec = null;
+  const make = (Kind) => {
+    const r = new Kind(v, {
+      keyOf,
+      fingerprint,
+      linkOf,
+      link: pageLink,
+      onStatus: (st) => sendStatus(r, st),
+      onEnd: (reason) => onRecEnd(r, reason),
+    });
+    return r;
+  };
   try {
+    const how = await methodFor(v, opts);
+    rec = make(how === 'catch' ? Catcher : Recorder);
     // An embedded player's own address is a bare player; continuing should
     // open the page around it (the worker fills that in from the tab).
-    await rec.start({ ...opts, name: opts.name || nameOf(v), link: linkOf(v) || (IS_TOP ? location.href : ''), thumb: thumbNow(v) });
+    const begin = { ...opts, name: opts.name || nameOf(v), link: linkOf(v) || (IS_TOP ? location.href : ''), thumb: thumbNow(v) };
+    try {
+      await rec.start(begin);
+    } catch (e) {
+      if (e?.code !== 'nocatch') throw e;
+      // Its pieces are of no use here: nothing is kept of the try, and the
+      // picture is filmed instead.
+      uncatchable.set(v, v.currentSrc);
+      if (rec.session) await send({ to: 'sw', op: 'discard', sessionId: rec.session.id });
+      rec = make(Recorder);
+      await rec.start(begin);
+    }
     const id = rec.session.id;
-    recs.set(id, { rec, v, strip: new Strip(v), otherSince: 0 });
+    recs.set(id, { rec, v, strip: new Strip(v), otherSince: 0, href: location.href, dur: v.duration, fresh: !rec.resumed, opts });
     upsertWant({ sessionId: id, key: rec.session.key, name: rec.session.name || rec.session.title, link: rec.session.link, fp: rec.fps });
     if (opts.seek != null && Math.abs(v.currentTime - opts.seek) > 2) {
       v.currentTime = opts.seek;
@@ -175,7 +238,7 @@ async function startRecording(v, opts = {}) {
     return rec;
   } catch (e) {
     try {
-      rec.port?.disconnect();
+      rec?.port?.disconnect();
     } catch {
       /* gone */
     }
@@ -195,6 +258,7 @@ function onRecEnd(rec, reason) {
   const id = rec.session?.id;
   if (!id || reason === 'orphaned') return;
   const h = recs.get(id);
+  if (reason === 'finished' && h?.fresh && h.dur <= AD_MAX_SECONDS) adEnded = { v: h.v, href: h.href, dur: h.dur, opts: h.opts, at: Date.now() };
   if (h?.rec === rec) {
     h.strip?.destroy();
     recs.delete(id);
@@ -221,6 +285,24 @@ function fpMatches(v, fp) {
   const now = fingerprint(v);
   if (!now) return true;
   return near.some((h) => hamming(h, now) <= FP_DIFFERENT);
+}
+
+// Record pressed during an ad records the ad. No site says which clip is one,
+// so length decides: the clip a fresh recording began on is replaced, in the
+// same player on the same page, by a longer one.
+function gaveWay({ rec, v, href, dur, fresh }) {
+  return fresh && !rec.session?.key?.reel && rec.pauseReason() === 'other' && location.href === href && v.videoWidth > 0 && Number.isFinite(v.duration) && Number.isFinite(dur) && v.duration > dur + 1;
+}
+
+// The recording goes on with the longer clip. What it had is thrown away only
+// when it was short enough to be an ad; else it waits under Unfinished.
+function moveOver({ rec, v, dur, opts }) {
+  const id = rec.session.id;
+  const name = rec.session.name || '';
+  dropWant(id);
+  rec.shutdown('replaced');
+  send({ to: 'sw', op: dur <= AD_MAX_SECONDS ? 'discard' : 'stop', sessionId: id });
+  startRecording(v, { ...opts, sessionId: null, fresh: false, name, max: !!rec.wasMax });
 }
 
 // Every second: let go of elements that left the page or now show another
@@ -252,9 +334,18 @@ function tick() {
       }
     } else {
       h.otherSince = 0;
+      if (gaveWay(h)) moveOver(h);
     }
   }
   if (detached) report();
+  if (adEnded) {
+    const { v, href, dur, opts, at } = adEnded;
+    if (Date.now() - at > AD_AFTER_MS || !v.isConnected || location.href !== href) adEnded = null;
+    else if (v.videoWidth && v.duration > dur + 1 && !recOf(v) && !starting.has(v)) {
+      adEnded = null;
+      startRecording(v, opts);
+    }
+  }
   const pending = [
     ...wants.filter((w) => !recs.has(w.sessionId)).map((w) => ({ ...w, from: 'want' })),
     ...watching.filter((w) => !recs.has(w.sessionId) && !wants.some((x) => x.sessionId === w.sessionId)).map((w) => ({ ...w, from: 'watch' })),
@@ -354,7 +445,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       break;
     case 'record': {
       const v = findVideo(msg.videoId);
-      if (v) startRecording(v, { fresh: !!msg.fresh, size: msg.size || 'source', sessionId: msg.sessionId || null, name: msg.name || '' });
+      if (v) startRecording(v, { fresh: !!msg.fresh, size: msg.size || 'source', sessionId: msg.sessionId || null, name: msg.name || '', max: !!msg.max, how: msg.how || null });
       break;
     }
     case 'stop': {
@@ -406,7 +497,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       break;
     }
     case 'speed':
-      bySession(msg.sessionId)?.setRate(Number(msg.rate) || 1);
+      bySession(msg.sessionId)?.setRate(msg.rate === 'max' ? 'max' : Number(msg.rate) || 1);
       break;
     case 'seek':
       bySession(msg.sessionId)?.seek(Number(msg.t) || 0);

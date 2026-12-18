@@ -15,6 +15,9 @@
 // Trim: spans({ from, to }) keeps only part of the timeline. The part opens
 // on the key frame at or before `from`, for the same reason.
 
+// A caught recording keeps its sound in runs of its own (catcher.js); their
+// chunks are stored under run numbers from here on.
+export const SOUND_RUNS = 1000000;
 export const DEFAULT_FRAME = 1 / 30;
 const EPS = 0.004;          // frames this close to a held one are the same frame
 const JOIN = 0.05;          // runs closer than this read as one covered span
@@ -103,6 +106,12 @@ export class Timeline {
     return run.minDt ?? DEFAULT_FRAME;
   }
 
+  // Where a run ends: its last frame, shown for as long as the site says
+  // (caught runs know: a still can be held for seconds), else for one frame.
+  endOf(run) {
+    return run.last + Math.max(run.hold || 0, this.frameDur(run));
+  }
+
   // The key frame at or before t in a run (its start when none is known).
   keyBefore(run, t) {
     let best = run.start;
@@ -128,10 +137,10 @@ export class Timeline {
       if (run.last < s || run.start > e) continue;
       const a = s <= run.start ? run.start : this.keyBefore(run, s);
       const after = this.keyAfter(run, e);
-      const b = after == null ? Infinity : after;
+      const b = after == null ? 1e9 : after; // to the end; Infinity would not survive JSON
       if (b <= a) continue;
       run.cuts = mergeRanges([...(run.cuts || []), [a, b]]);
-      holes.push([a, Math.min(b, run.last + this.frameDur(run))]);
+      holes.push([a, Math.min(b, this.endOf(run))]);
     }
     return mergeRanges(holes);
   }
@@ -141,7 +150,7 @@ export class Timeline {
     const out = [];
     for (const run of this.runs) {
       if (run.last < run.start) continue;
-      const end = run.last + this.frameDur(run);
+      const end = this.endOf(run);
       let from = run.start;
       const cuts = mergeRanges(run.cuts || []);
       for (const [a, b] of cuts) {
@@ -244,7 +253,18 @@ export class Timeline {
 
   serialize() {
     return {
-      runs: this.runs.map(({ id, start, last, minDt, kf, cuts, rough }) => ({ id, start, last, minDt, kf: kf || [], cuts: cuts || [], rough: rough || [] })),
+      runs: this.runs.map(({ id, start, last, minDt, kf, cuts, rough, c, h, n, hold, worse }) => ({
+        id,
+        start,
+        last,
+        minDt,
+        kf: kf || [],
+        cuts: cuts || [],
+        rough: rough || [],
+        // Caught runs: format, picture height, chunks so far, how long the last
+        // frame is shown, better-covered stretches.
+        ...(c == null ? {} : { c, h, n, hold: hold || 0, worse: worse || [] }),
+      })),
       stalls: [...this.stalls],
     };
   }

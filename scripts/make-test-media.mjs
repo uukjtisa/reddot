@@ -64,6 +64,26 @@ if (!existsSync(join(dashDir, 'manifest.mpd'))) {
   ff([...sources(16), ...H264, ...AAC, '-map', '0:v', '-map', '1:a', '-f', 'dash', '-seg_duration', '4', '-use_template', '1', '-use_timeline', '1', 'manifest.mpd'], dashDir);
   console.log('made dash/');
 }
+// What player.html plays, in pieces: one clip in two sizes with its sound
+// apart, as MP4 (H.264 with B-frames) and as WebM (VP9 + Opus), and a short
+// clip with the other picture that stands in for an ad. 'mid' is cut every
+// 0.7 s wherever that falls, as TikTok does: most parts then start with
+// frames shown before the last one of the part before.
+const H264_B = [...H264, '-bf', '2'];
+const VP9 = ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1', '-b:v', '1500k', '-g', '30', '-keyint_min', '30'];
+for (const [name, seconds, codecs, type, opts, cut = []] of [
+  ['mp4', 40, [...H264_B, ...AAC], 'mp4', {}],
+  ['webm', 40, [...VP9, '-c:a', 'libopus', '-b:a', '128k'], 'webm', {}],
+  ['ad', 8, [...H264_B, ...AAC], 'mp4', { half: true }],
+  ['mid', 40, [...H264_B, ...AAC], 'mp4', {}, ['-frag_type', 'duration', '-frag_duration', '0.7']],
+]) {
+  const dir = join(OUT, 'pieces', name);
+  if (existsSync(join(dir, 'manifest.mpd'))) continue;
+  mkdirSync(dir, { recursive: true });
+  ff([...sources(seconds, '1280x720', opts), ...codecs, '-map', '0:v', '-map', '0:v', '-map', '1:a', '-s:v:1', '640x360', '-f', 'dash', '-dash_segment_type', type, '-seg_duration', '4', '-use_template', '1', '-use_timeline', '0', ...cut, 'manifest.mpd'], dir);
+  console.log(`made pieces/${name}/`);
+}
+
 // A feed like X's: each clip has a master playlist, and its picture and its
 // sound as separate playlists, all under the clip's id. Lengths are close on
 // purpose (10.0, 10.1 and 14 s): a length alone must not decide. Clip 4004

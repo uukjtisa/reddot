@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pieces clip</title>
+<style>body{margin:0;background:#111}video{display:block;width:960px;margin:40px}</style>
+<video id="v" playsinline></video>
+<script>
+  // A player like the big sites': picture and sound in separate buffers, sent
+  // in pieces that do not line up with anything, a few seconds ahead of where
+  // it plays, old ones thrown out behind it.
+  //   ?set=mp4|webm  &level=0 (720p) | 1 (360p)  &goal=seconds ahead
+  //   &place=1 lets the browser place the pieces ('sequence' mode)
+  //   &hide=3  sends the 3rd stretch once behind RedDot's back (a lost piece)
+  //   &once=1  never sends a stretch twice, whatever the browser still holds
+  // window.level = n switches quality from the next piece on;
+  // window.play(set) swaps in another clip, as an ad does.
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById('v');
+  const goal = Number(q.get('goal') || 12);
+  const SEG = 4;
+  const LENGTH = { mp4: 40, webm: 40, ad: 8, mid: 40 };
+  const hide = Number(q.get('hide') || 0);
+  const had = new Set();
+  // Another document's appendBuffer works on our buffers too, unseen.
+  const unseen = (sb, bytes) => {
+    let f = document.getElementById('other');
+    if (!f) {
+      f = Object.assign(document.createElement('iframe'), { id: 'other', hidden: true });
+      document.body.append(f);
+    }
+    f.contentWindow.SourceBuffer.prototype.appendBuffer.call(sb, bytes);
+  };
+  const MIME = { mp4: ['video/mp4; codecs="avc1.64001f"', 'audio/mp4; codecs="mp4a.40.2"'], webm: ['video/webm; codecs="vp9"', 'audio/webm; codecs="opus"'] };
+  window.level = Number(q.get('level') || 0);
+  window.sent = 0;
+  let now = null;
+
+  window.play = (set) => {
+    const ms = new MediaSource();
+    const me = (now = { set });
+    v.src = URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen', () => run(me, ms, set), { once: true });
+    return v.play().catch(() => {});
+  };
+
+  async function run(me, ms, set) {
+    const kind = set === 'webm' ? 'webm' : 'mp4';
+    const length = LENGTH[set];
+    ms.duration = length;
+    const get = async (name) => new Uint8Array(await (await fetch(`/media/pieces/${set}/${name}.${kind === 'webm' ? 'webm' : 'm4s'}`)).arrayBuffer());
+    const tracks = MIME[kind].map((mime, i) => ({ sb: ms.addSourceBuffer(mime), i, on: null }));
+    if (q.has('place')) for (const t of tracks) t.sb.mode = 'sequence';
+    const done = (sb) => new Promise((r) => sb.addEventListener('updateend', r, { once: true }));
+    const send = async (sb, bytes) => {
+      for (let at = 0; at < bytes.length; ) {
+        const n = 900 + Math.floor(Math.random() * 60000);
+        const wait = done(sb);
+        sb.appendBuffer(bytes.subarray(at, at + n));
+        await wait;
+        at += n;
+        window.sent += 1;
+      }
+    };
+    while (me === now && ms.readyState !== 'closed') {
+      let idle = true;
+      for (const t of tracks) {
+        const b = t.sb.buffered;
+        let end = null;
+        for (let i = 0; i < b.length; i++) if (v.currentTime >= b.start(i) - 0.15 && v.currentTime < b.end(i)) end = b.end(i);
+        const from = end ?? v.currentTime;
+        if (from >= length - 0.2 || (end != null && end - v.currentTime > goal)) continue;
+        const stream = t.i === 1 ? 2 : window.level;
+        const n = Math.floor((from + 0.15) / SEG) + 1;
+        try {
+          if (t.on !== stream) {
+            await send(t.sb, await get(`init-stream${stream}`));
+            t.on = stream;
+          }
+          const bytes = await get(`chunk-stream${stream}-${String(n).padStart(5, '0')}`);
+          if (q.has('once') && had.has(`${t.i}:${n}`)) {
+            await new Promise((r) => setTimeout(r, 60));
+            continue;
+          }
+          if (n === hide && !had.has(`${t.i}:${n}`)) {
+            const wait = done(t.sb);
+            unseen(t.sb, bytes);
+            await wait;
+          } else await send(t.sb, bytes);
+          had.add(`${t.i}:${n}`);
+          if (v.currentTime > 20 && !t.sb.updating) {
+            const wait = done(t.sb);
+            t.sb.remove(0, v.currentTime - 15);
+            await wait;
+          }
+        } catch (e) {
+          if (me === now) console.log('player:', e.message);
+          return;
+        }
+        idle = false;
+      }
+      if (idle) await new Promise((r) => setTimeout(r, 60));
+    }
+  }
+  window.play(q.get('first') || q.get('set') || 'mp4');
+</script>

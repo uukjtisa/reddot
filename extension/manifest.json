@@ -65,6 +65,20 @@
       "description": "Turn hover mode on or off (catch previews)"
     }
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content/catch-page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
   "web_accessible_resources": [
     {
       "resources": [

@@ -1,0 +1,100 @@
+// RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Splitter, withInit } from '../../extension/kit/pieces.js';
+import { merge, uncovered } from '../../extension/kit/ranges.js';
+import { Timeline } from '../../extension/content/timeline.js';
+
+const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => (typeof p === 'string' ? [...p].map((c) => c.charCodeAt(0)) : [...p])));
+const box = (type, n, fill = 1) => {
+  const size = 8 + n;
+  return bytes([size >>> 24, (size >>> 16) & 255, (size >>> 8) & 255, size & 255], type, new Uint8Array(n).fill(fill));
+};
+const el = (id, n, fill = 1) => bytes(id, [0x40 | (n >> 8), n & 255], new Uint8Array(n).fill(fill));
+
+const INIT = bytes(box('ftyp', 16), box('moov', 300));
+const PARTS = [1, 2, 3].map((k) => bytes(box('moof', 50 + k, k), box('mdat', 900 * k, k)));
+const MP4 = bytes(INIT, box('sidx', 20), PARTS[0], box('styp', 8), PARTS[1], PARTS[2]);
+
+// Sizes a player might cut a stream in; never in step with its boxes.
+function* cuts(u, seed) {
+  let x = seed;
+  for (let at = 0; at < u.length; ) {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    const n = 1 + (x % 700);
+    yield u.subarray(at, at + n);
+    at += n;
+  }
+}
+
+test('an mp4 stream comes back in whole parts however it was cut', () => {
+  for (let seed = 1; seed < 40; seed++) {
+    const s = new Splitter('video/mp4; codecs="avc1"');
+    const out = [...cuts(MP4, seed)].flatMap((p) => s.push(p));
+    assert.deepEqual(out.map((x) => x.kind), ['init', 'part', 'part', 'part']);
+    assert.deepEqual(out[0].bytes, INIT);
+    out.slice(1).forEach((x, i) => assert.deepEqual(x.bytes, PARTS[i]));
+    assert.equal(s.broken, false);
+  }
+});
+
+test('a webm stream comes back in clusters however it was cut', () => {
+  const EBML = el([0x1a, 0x45, 0xdf, 0xa3], 20);
+  const segment = bytes([0x18, 0x53, 0x80, 0x67], [0x01, 255, 255, 255, 255, 255, 255, 255]);
+  const info = el([0x15, 0x49, 0xa9, 0x66], 30);
+  const tracks = el([0x16, 0x54, 0xae, 0x6b], 60);
+  const clusters = [500, 20, 900].map((n, i) => el([0x1f, 0x43, 0xb6, 0x75], n, i));
+  const all = bytes(EBML, segment, info, tracks, ...clusters);
+  for (let seed = 1; seed < 40; seed++) {
+    const s = new Splitter('video/webm; codecs="vp9"');
+    const out = [...cuts(all, seed)].flatMap((p) => s.push(p));
+    assert.deepEqual(out.map((x) => x.kind), ['init', 'part', 'part', 'part']);
+    out.slice(1).forEach((x, i) => assert.deepEqual(x.bytes, clusters[i]));
+  }
+});
+
+test('a half-sent part is forgotten on abort, and nonsense is called broken', () => {
+  const s = new Splitter('video/mp4');
+  s.push(INIT);
+  s.push(PARTS[0].subarray(0, 200));
+  s.reset();
+  assert.deepEqual(s.push(PARTS[1]).map((x) => x.bytes), [PARTS[1]]);
+  s.push(new Uint8Array(64).fill(3));
+  assert.equal(s.broken, true);
+  assert.equal(withInit(INIT, PARTS[0]).length, INIT.length + PARTS[0].length);
+});
+
+test('ranges: merge joins what touches, uncovered is what is left', () => {
+  assert.deepEqual(merge([[5, 6], [1, 2], [2, 3], [9, 9]]), [[1, 3], [5, 6]]);
+  assert.deepEqual(merge([[0, 1], [1.1, 2]], 0.15), [[0, 2]]);
+  assert.deepEqual(uncovered(0, 10, [[2, 3], [5, 12]]), [[0, 2], [3, 5]]);
+  assert.deepEqual(uncovered(0, 4, []), [[0, 4]]);
+  assert.deepEqual(uncovered(2, 3, [[1, 4]]), []);
+});
+
+test('a still held at the end of a caught run counts for as long as it is shown', () => {
+  const t = new Timeline();
+  const a = t.begin(0);
+  Object.assign(a, { c: 0, h: 720, n: 0 });
+  for (let i = 1; i <= 30; i++) t.extend(a, i / 30);
+  a.hold = 2;
+  const b = t.begin(3);
+  Object.assign(b, { c: 0, h: 720, n: 0 });
+  for (let i = 1; i <= 30; i++) t.extend(b, 3 + i / 30);
+  assert.deepEqual(t.gaps(4), []);
+  assert.deepEqual(new Timeline(JSON.parse(JSON.stringify(t.serialize()))).gaps(4), []);
+});
+
+test('what a better picture took over leaves the run, and survives saving', () => {
+  const t = new Timeline();
+  const low = t.begin(0);
+  Object.assign(low, { c: 0, h: 360, n: 5, worse: [[4, 1e9]], cuts: [[4, 1e9]] });
+  t.extend(low, 8);
+  const high = t.begin(4);
+  Object.assign(high, { c: 1, h: 720, n: 5 });
+  t.extend(high, 12);
+  const back = new Timeline(JSON.parse(JSON.stringify(t.serialize())));
+  const spans = back.spans().map((x) => [x.run.c, x.start]);
+  assert.deepEqual(spans, [[0, 0], [1, 4]]);
+  assert.deepEqual(back.runs[0].worse, [[4, 1e9]]);
+});

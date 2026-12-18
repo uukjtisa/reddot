@@ -15,7 +15,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './server.mjs';
-import { analyze, flashes } from './analyze.mjs';
+import { analyze, flashes, probe } from './analyze.mjs';
 import { sleep, until, dockOf, activate, frames2, settle, press, pressLoc, openCardNamed, sessionsOf, pressUntil, text, waitText, startRecording, vid, playTo } from './drive.mjs';
 
 const EXT = fileURLToPath(new URL('../../extension/', import.meta.url)).replace(/[\\/]$/, '');
@@ -94,9 +94,9 @@ function expect(cond, message, facts) {
   if (!cond) throw new Error(`${message}\n  ${JSON.stringify(facts)}`);
 }
 
-function checkFile(a, { duration, tol = 0.6, audio = true, lossy = false }) {
+function checkFile(a, { duration, tol = 0.6, audio = true, lossy = false, codec = 'h264' }) {
   const v = a.streams.find((s) => s.type === 'video');
-  expect(v && v.codec === 'h264', 'video stream should be H.264', a);
+  expect(v && v.codec === codec, `video stream should be ${codec}`, a);
   if (audio) expect(a.streams.some((s) => s.type === 'audio'), 'audio stream missing', a);
   expect(Math.abs(a.duration - duration) <= tol, `duration ${a.duration.toFixed(2)}s, expected ~${duration}s`, a);
   if (lossy) {
@@ -110,6 +110,13 @@ function checkFile(a, { duration, tol = 0.6, audio = true, lossy = false }) {
 }
 
 // ------------------------------------------------------------ scenarios
+
+async function startCatching(dock) {
+  await press(dock, '#actions .btn.rec');
+  await waitText(dock, '#statusText', /Catching|Complete/, 20000);
+}
+// The dock grows when Max is pressed, so the press is checked, not assumed.
+const pressMax = (dock) => pressUntil(dock, '#speed [data-rate="max"]', () => dock.evaluate(() => /max speed|Complete/.test(document.getElementById('statusText').textContent) || document.querySelector('#speed [data-rate="max"]').classList.contains('on')), 'Max');
 
 const scenarios = {
   // Skip ahead, rewind into the hole, save early: one file in video order,
@@ -427,6 +434,8 @@ const scenarios = {
     await until(() => vid(page, () => window.mseReady === true), { what: 'MSE ready' });
     const dock = await activate(env, page);
     await waitText(dock, '#statusText', /Ready/);
+    await press(dock, '#howSwitch'); // this one is about filming; catchstall does the other
+    await waitText(dock, '#statusSub', /Will record the picture/);
     await startRecording(dock);
     await vid(page, () => document.querySelector('video').play());
     await waitText(dock, '#statusText', /buffering/, 30000);
@@ -506,6 +515,307 @@ const scenarios = {
 
   // A mid-roll ad swapped into the same <video> (the YouTube way): the ad is
   // not recorded, and the main video carries on in the same recording.
+  async nostorage(env) {
+    // The recording storage fails, or never answers (a profile after an
+    // extension reload, 2026-12-18): Record says so and works again after.
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    const fault = (kind) =>
+      env.sw.evaluate((k) => {
+        const P = IDBDatabase.prototype;
+        P.realTransaction ||= P.transaction;
+        const dead = { result: null };
+        if (k === 'none') P.transaction = P.realTransaction;
+        else if (k === 'fails') P.transaction = () => { throw new Error('Internal error.'); };
+        else P.transaction = () => ({ objectStore: () => ({ get: () => dead, getAll: () => dead, put: () => dead }) });
+      }, kind);
+    const said = {};
+    for (const kind of ['silent', 'fails']) {
+      await fault(kind);
+      await press(dock, '#actions .btn.rec');
+      const t0 = Date.now();
+      await sleep(1500); // the last round's message is taken down by the press
+      await waitText(dock, '#error', /can’t reach its recording storage/, 15000);
+      said[kind] = Date.now() - t0;
+      await fault('none');
+      await until(async () => !(await sessionsOf(env)).length, { what: 'no recording left by a failed press' });
+      await sleep(500);
+    }
+    await startRecording(dock);
+    return { saidAfterMs: said };
+  },
+
+  async outsize(env) {
+    // The hub's default output size is what the dock starts with, and what
+    // the file comes out at.
+    await env.sw.evaluate(async () => {
+      const { settings = {} } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, rec: { ...(settings.rec || {}), size: '480' } } });
+    });
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 4);
+    await vid(page, () => document.querySelector('video').pause());
+    const since = Date.now();
+    await press(dock, '#actions .btn.primary');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const { file } = await newDownload(env, since);
+    const v = probe(file).streams.find((x) => x.type === 'video');
+    expect(v.height === 480, 'the file has the default size from the hub', { v });
+    return { size: `${v.width}x${v.height}` };
+  },
+
+  // ---- catching: the site's own pieces kept instead of the picture filmed
+
+  async catch(env) {
+    // Record pressed 5 s in: what had loaded before counts too. Max loads the
+    // rest, the file saves itself, and the player is back where it was.
+    const page = await openPlayer(env, '/player.html?set=mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusSub', /Will catch the site’s own video/);
+    await playTo(page, 5);
+    const since = Date.now();
+    await startCatching(dock);
+    const early = await text(dock, '#covText');
+    const t0 = Date.now();
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const took = (Date.now() - t0) / 1000;
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    const back = await vid(page, () => { const v = document.querySelector('video'); return { t: v.currentTime, muted: v.muted, paused: v.paused }; });
+    const p = probe(file).streams.find((x) => x.type === 'video');
+    expect(back.t < 16 && !back.muted && !back.paused, 'the player is given back as it was', back);
+    expect(took < 25, 'faster than playing it', { took });
+    return { early, took, duration: a.duration, sync: a.syncMedian, video: `${p.codec} ${p.width}x${p.height}`, back: back.t };
+  },
+
+  async catchstall(env) {
+    // The player runs dry half-way: the dock says so, and nothing is missing
+    // once the rest comes.
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/mse.html`);
+    await until(() => vid(page, () => window.mseReady === true), { what: 'MSE ready' });
+    const dock = await activate(env, page);
+    await startCatching(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await waitText(dock, '#statusText', /buffering/, 30000);
+    const since = Date.now();
+    await vid(page, () => window.releaseRest());
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 24 });
+    return { duration: a.duration, flashes: a.flashes, sync: a.syncMedian };
+  },
+
+  async catchwebm(env) {
+    const page = await openPlayer(env, '/player.html?set=webm');
+    const dock = await activate(env, page);
+    const since = Date.now();
+    await startCatching(dock);
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 40, codec: 'vp9' });
+    const codecs = probe(file).streams.map((x) => x.codec).sort().join('+');
+    expect(codecs === 'opus+vp9', 'kept as the site sent it', { codecs });
+    return { duration: a.duration, sync: a.syncMedian, codecs };
+  },
+
+  async catchquality(env) {
+    // The player goes from 360p to 720p on the way: one good file at 720p.
+    const page = await openPlayer(env, '/player.html?set=mp4&level=1');
+    const dock = await activate(env, page);
+    const since = Date.now();
+    await startCatching(dock);
+    await playTo(page, 3);
+    await vid(page, () => (window.level = 0));
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    const v = probe(file).streams.find((x) => x.type === 'video');
+    expect(v.width === 1280 && v.height === 720, 'the best size that came', v);
+    return { duration: a.duration, sync: a.syncMedian, video: `${v.codec} ${v.width}x${v.height}` };
+  },
+
+  async catchmid(env) {
+    // Parts cut in the middle of a group of frames (TikTok): none is lost
+    // where they meet, and nothing is asked for twice.
+    const page = await openPlayer(env, '/player.html?set=mid');
+    const dock = await activate(env, page);
+    const since = Date.now();
+    await startCatching(dock);
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    const frames = probe(file).streams.find((x) => x.type === 'video').frames;
+    expect(frames >= 1198, 'every frame is there', { frames });
+    return { duration: a.duration, frames, sync: a.syncMedian };
+  },
+
+  async catchagain(env) {
+    // A stretch that was missed is taken out of the player and sent again.
+    const page = await openPlayer(env, '/player.html?set=mp4&hide=3');
+    const dock = await activate(env, page);
+    const since = Date.now();
+    await startCatching(dock);
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    return { duration: a.duration, sync: a.syncMedian };
+  },
+
+  async catchrefused(env) {
+    // The same with a player that never sends anything twice: the rest is
+    // caught, the dock says what to do, and the video does not hang there.
+    const page = await openPlayer(env, '/player.html?set=mp4&hide=3&once=1');
+    const dock = await activate(env, page);
+    await startCatching(dock);
+    await pressMax(dock);
+    await waitText(dock, '#statusSub', /won’t send a skipped part twice/, 40000);
+    await waitText(dock, '#covText', /0:3[56] of 0:40/, 20000);
+    const says = await text(dock, '#covText');
+    await until(() => dock.evaluate(() => !document.querySelector('#speed [data-rate="max"]').classList.contains('on')), { timeout: 10000, what: 'Max to end' });
+    return { says, gap: await text(dock, '#gaps') };
+  },
+
+  async catchswitch(env) {
+    // Catching is offered; the link makes it a normal recording, the choice
+    // is kept after a reload, and each way keeps its own unfinished one.
+    const page = await openPlayer(env, '/player.html?set=mp4');
+    let dock = await activate(env, page);
+    await waitText(dock, '#statusSub', /Will catch/);
+    await press(dock, '#howSwitch');
+    await waitText(dock, '#statusSub', /Will record the picture/);
+    await press(dock, '#actions .btn.rec');
+    await waitText(dock, '#statusText', /^REC/, 15000);
+    const sub = await text(dock, '#statusSub');
+    expect(!/can’t be caught|no quality loss/.test(sub), 'nothing untrue about it', { sub });
+    const [s] = await sessionsOf(env);
+    expect(s.method === 'rec', 'it is filmed', s);
+    await playTo(page, 6);
+    await press(dock, '#actions .btn:not(.primary)');
+    await waitText(dock, '#actions', /Continue recording/, 15000);
+    await press(dock, '#howSwitch');
+    await waitText(dock, '#statusSub', /Will catch/);
+    await until(async () => /^Record$/.test((await text(dock, '#actions')).trim()), { timeout: 8000, what: 'a fresh Record for catching' });
+    await startCatching(dock);
+    const methods = (await sessionsOf(env)).map((x) => x.method).sort();
+    expect(methods.join() === 'catch,rec', 'both are kept apart', { methods });
+    return { sub, methods };
+  },
+
+  async catchpart(env) {
+    // Skipping ahead leaves a gap; Go fill catches it; a part saved by Trim's
+    // range comes out of what was caught.
+    const page = await openPlayer(env, '/player.html?set=mp4&goal=5');
+    const dock = await activate(env, page);
+    await startCatching(dock);
+    await vid(page, () => (document.querySelector('video').currentTime = 28));
+    await waitText(dock, '#covText', /· 1 gap|2 gaps/, 20000);
+    await playTo(page, 30);
+    const holes = await text(dock, '#gaps');
+    const [{ id }] = await sessionsOf(env);
+    const since = Date.now();
+    await dock.evaluate((sessionId) => chrome.runtime.sendMessage({ to: 'sw', op: 'save', sessionId, range: { from: 2, to: 7 } }), id);
+    const part = analyze((await newDownload(env, since)).file);
+    checkFile(part, { duration: 5 });
+    await press(dock, '#gaps li button');
+    await waitText(dock, '#covText', /0:3\d of 0:40|0:40 of 0:40/, 40000);
+    return { holes, part: part.duration, after: await text(dock, '#covText') };
+  },
+
+  async catchad(env) {
+    // Record pressed during an ad: it moves over to the video by itself. A
+    // second ad in the middle stays out of the file.
+    const page = await openPlayer(env, '/player.html?set=mp4&first=ad');
+    const dock = await activate(env, page);
+    const since = Date.now();
+    await startCatching(dock);
+    await playTo(page, 3);
+    await vid(page, () => void window.play('mp4'));
+    await until(async () => (await sessionsOf(env)).some((x) => x.duration > 30 && x.recorded > 5), { timeout: 20000, what: 'the recording moved to the video' });
+    const kept = (await sessionsOf(env)).length;
+    await playTo(page, 4);
+    await vid(page, () => void window.play('ad'));
+    await waitText(dock, '#statusText', /different clip/, 10000);
+    await playTo(page, 3);
+    await vid(page, () => void window.play('mp4'));
+    await playTo(page, 2);
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    expect(kept === 1, 'nothing of the ad is kept', { kept });
+    return { duration: a.duration, sync: a.syncMedian };
+  },
+
+  async asleep(env) {
+    // In a tab nobody is looking at the dock holds its animations; back in
+    // front it goes on at once. The recording is not touched.
+    const page = await openPlayer(env, '/play.html?src=sync30.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 2);
+    const state = () => dock.evaluate(() => ({ asleep: document.documentElement.classList.contains('asleep'), running: document.getAnimations().filter((x) => x.playState === 'running').length }));
+    const front = await state();
+    const other = await env.ctx.newPage();
+    await other.goto(`${env.base}/play.html?src=sync20.mp4`);
+    await until(async () => (await state()).asleep, { timeout: 10000, what: 'the dock to rest' });
+    const away = await state();
+    const t0 = await vid(page, () => document.querySelector('video').currentTime);
+    await sleep(3000);
+    await page.bringToFront();
+    await until(async () => !(await state()).asleep, { timeout: 10000, what: 'the dock to wake' });
+    expect(away.running === 0, 'nothing moves in a tab out of sight', { front, away });
+    // Whether a hidden tab draws at all is background.mjs's business (this
+    // harness is never granted the capture); here it only has to go on.
+    const back = await vid(page, () => document.querySelector('video').currentTime);
+    const s = await until(async () => (await sessionsOf(env)).find((x) => x.attached && x.recorded > t0 + 2), { timeout: 10000, what: 'the recording to go on' });
+    return { front, away, t0, back, recorded: s.recorded };
+  },
+
+  async adfirst(env) {
+    // The same with a plain file, which is filmed.
+    const page = await openPlayer(env, '/play.html?src=half20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 2);
+    await startRecording(dock);
+    await playTo(page, 5);
+    await vid(page, () => {
+      const v = document.querySelector('video');
+      v.src = '/media/sync30.mp4';
+      return v.play();
+    });
+    await until(async () => (await sessionsOf(env)).some((x) => x.duration > 29 && x.recorded > 3), { timeout: 20000, what: 'the recording moved to the video' });
+    const list = (await sessionsOf(env)).map((x) => x.duration);
+    expect(list.length === 1, 'the ad’s recording is gone', { list });
+    return { list };
+  },
+
+  async catchnot(env) {
+    // Pieces placed by the browser cannot be read with their times: filmed.
+    const page = await openPlayer(env, '/player.html?set=mp4&place=1');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await waitText(dock, '#statusSub', /this site can’t be caught/, 15000);
+    const [s] = await sessionsOf(env);
+    expect(s.method === 'rec', 'filmed instead', s);
+    return { says: await text(dock, '#statusSub') };
+  },
+
   async inlinead(env) {
     const page = await openPlayer(env, '/play.html?src=sync30.mp4');
     const dock = await activate(env, page);

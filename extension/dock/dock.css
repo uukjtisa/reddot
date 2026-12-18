@@ -208,6 +208,7 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .open-pop .caret { transform: rotate(180deg); }
 .link { border: 0; background: none; padding: 0; color: var(--c-textDim); cursor: pointer; text-decoration: underline; font-size: var(--f-s); }
 .link:hover { color: var(--c-text); }
+#howSwitch { display: block; margin-top: 2px; } /* own line both ways, so Record stays put when switched */
 
 /* ------------------------------------------------------------ cards */
 
@@ -385,6 +386,7 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 
 /* ------------------------------------------------------------ animations setting */
 
+html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state: paused !important; transition: none !important; }
 html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; }
 html.motion-reduced { --m-med: 120ms; --m-slow: 160ms; --e-spring: var(--e-out); }
 html.motion-reduced .pill.rec::before, html.motion-reduced .logo.live::after, html.motion-reduced .jbar i { animation: none !important; }

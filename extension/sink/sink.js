@@ -10,6 +10,7 @@
 import { applyTokens } from '../kit/tokens.js';
 import { getSession } from '../background/store.js';
 import { muxSession } from './mux.js';
+import { muxCaught } from './mux-caught.js';
 import { downloadHls, downloadDash, downloadFile, downloadPair } from './fastpath.js';
 import { outputName, partSuffix } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
@@ -85,7 +86,7 @@ async function save(job) {
   if (!session) throw new Error('That recording is gone');
   progress(job, 'building', 0);
   let last = 0;
-  const result = await muxSession(session, {
+  const result = await (session.method === 'catch' ? muxCaught : muxSession)(session, {
     range: job.range || null,
     signal: controllers.get(job.jobId)?.signal,
     onProgress: (p) => {

@@ -56,7 +56,7 @@
           <span id="statusText" class="status-text"></span>
           <button id="trimBtn" class="gbtn trimbtn" hidden title="Save only part of the recording"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="3" cy="3.2" r="1.6"/><circle cx="3" cy="8.8" r="1.6"/><path d="M4.4 4.1L10.5 9.5M4.4 7.9L10.5 2.5"/></svg>Trim</button>
         </div>
-        <div id="statusSub" class="sub" hidden></div>
+        <div id="statusRow" class="sub" hidden><span id="statusSub"></span> <button id="howSwitch" class="link" hidden></button></div>
 
         <div id="coverage" class="coverage" hidden>
           <div id="trimwrap" class="trimwrap">
@@ -97,6 +97,7 @@
             <button data-rate="1" class="on">1x</button>
             <button data-rate="1.5">1.5x</button>
             <button data-rate="2">2x</button>
+            <button data-rate="max" title="Loads the video as fast as the site sends it, muted, then puts you back where you were. Only while catching.">Max</button>
           </div>
           <label class="label" for="size">Output</label>
           <div class="stack">
