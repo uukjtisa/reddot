@@ -153,6 +153,7 @@ export function parseMpd(text, mpdUrl) {
 
   let encrypted = false;
   const pick = { video: null, audio: null };
+  const files = []; // every representation that is one whole file
   for (const set of kids(period, 'AdaptationSet')) {
     const type = setType(set);
     if (!type) continue;
@@ -160,6 +161,7 @@ export function parseMpd(text, mpdUrl) {
     const reps = repsOf(set, setBase);
     const protectedSet = kids(set, 'ContentProtection').length > 0 || reps.some((r) => kids(r.el, 'ContentProtection').length > 0);
     for (const rep of reps) {
+      if (![period, set, rep.el].some((el) => kid(el, 'SegmentTemplate') || kid(el, 'SegmentList'))) files.push(rep.base);
       const better = !pick[type] || (type === 'video'
         ? rep.height > pick[type].rep.height || (rep.height === pick[type].rep.height && rep.bandwidth > pick[type].rep.bandwidth)
         : rep.bandwidth > pick[type].rep.bandwidth);
@@ -187,6 +189,7 @@ export function parseMpd(text, mpdUrl) {
     live,
     encrypted,
     duration: periodDuration ?? total,
+    files,
     video: describe(pick.video),
     audio: describe(pick.audio),
   };

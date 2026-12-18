@@ -92,6 +92,13 @@ export async function downloadFile(url, onProgress, signal) {
   return blob;
 }
 
+// A copy of a video that has sound must have it too. Failing says what to do
+// next; a silent file would only be noticed much later.
+function needSound(tracks, sound) {
+  if (!tracks.some((t) => t.type === 'video')) throw new Error('This copy is only the sound of a video, so it was not saved. Record the video instead.');
+  if (sound && !tracks.some((t) => t.type === 'audio')) throw new Error('This copy came without its sound, so it was not saved. Record the video instead.');
+}
+
 async function bestTracks(input) {
   const videos = await input.getVideoTracks({
     sortBy: async (t) => [-(await t.getDisplayHeight()), -((await t.getBitrate()) || 0)],
@@ -112,13 +119,18 @@ async function bestTracks(input) {
 // A copy that reports no progress for STALL_MS fails as not answering.
 const STALL_MS = 120000;
 
-export async function downloadHls(url, onProgress, signal) {
+// audioUrl: the sound's own playlist, when the two were found separately.
+export async function downloadHls(url, onProgress, signal, { audioUrl = null, sound = false } = {}) {
   const fetchFn = (input, init = {}) => fetch(input, { ...init, signal: signal && init.signal ? AbortSignal.any([signal, init.signal]) : signal || init.signal });
-  const input = new Input({
-    source: new UrlSource(url, { requestInit: FETCH, fetchFn, parallelism: 4 }),
-    formats: ALL_FORMATS,
-    formatOptions: { hls: { offsetTimestampsByDateTime: false } },
-  });
+  const [input, other] = [url, audioUrl].map(
+    (u) =>
+      u &&
+      new Input({
+        source: new UrlSource(u, { requestInit: FETCH, fetchFn, parallelism: 4 }),
+        formats: ALL_FORMATS,
+        formatOptions: { hls: { offsetTimestampsByDateTime: false } },
+      }),
+  );
   let stall;
   let fail;
   const stopped = new Promise((_, reject) => {
@@ -131,8 +143,10 @@ export async function downloadHls(url, onProgress, signal) {
   };
   poke();
   const work = (async () => {
-    const tracks = await bestTracks(input);
+    let tracks = await bestTracks(input);
     if (!tracks.length) throw new Error('No playable tracks in this stream');
+    if (other) tracks = [tracks[0], await other.getPrimaryAudioTrack()].filter(Boolean);
+    needSound(tracks, sound);
     poke();
     const duration = (await input.getDurationFromMetadata(tracks).catch(() => null)) || null;
     return remuxToMp4(tracks, {
@@ -150,6 +164,7 @@ export async function downloadHls(url, onProgress, signal) {
   } finally {
     clearTimeout(stall);
     input.dispose?.();
+    other?.dispose?.();
   }
 }
 
@@ -179,7 +194,43 @@ async function dashTrackBlob(rep, onBytes, signal) {
   return fetchAll(urls, onBytes, 4, signal);
 }
 
-export async function downloadDash(url, onProgress, signal) {
+// The picture and the sound as two blobs, put into one MP4.
+async function joinBlobs(blobs, { onProgress, duration, sound }) {
+  const inputs = blobs.map((b) => new Input({ source: new BlobSource(b), formats: [MP4, WEBM, MATROSKA] }));
+  try {
+    const video = await inputs[0].getPrimaryVideoTrack();
+    if (!video) throw new Error('The video could not be read');
+    const tracks = [video, inputs[1] && (await inputs[1].getPrimaryAudioTrack())].filter(Boolean);
+    needSound(tracks, sound || inputs.length > 1);
+    return await remuxToMp4(tracks, { onProgress, duration });
+  } finally {
+    inputs.forEach((i) => i.dispose?.());
+  }
+}
+
+// A clip its site serves as two files (TikTok, Instagram).
+export async function downloadPair(url, onProgress, signal, { audioUrl, sound = true } = {}) {
+  let got = 0;
+  let total = 0;
+  const one = (u) => {
+    let known = false;
+    return fetchBody(u, {
+      signal,
+      onBytes: (n, size) => {
+        if (!known && size) {
+          known = true;
+          total += size;
+        }
+        got += n;
+        if (total) onProgress?.(Math.min(0.9, (got / total) * 0.9));
+      },
+    });
+  };
+  const parts = await Promise.all([one(url), one(audioUrl)]);
+  return joinBlobs(parts.map((p) => p.blob), { onProgress: (p) => onProgress?.(0.9 + p * 0.1), sound });
+}
+
+export async function downloadDash(url, onProgress, signal, { sound = false } = {}) {
   let manifest;
   try {
     manifest = await fetchBody(url, { signal });
@@ -197,18 +248,5 @@ export async function downloadDash(url, onProgress, signal) {
     onProgress?.(Math.min(0.9, (done / totalSegs) * 0.9));
   };
   const blobs = await Promise.all(reps.map((r) => dashTrackBlob(r, onBytes, signal)));
-  const inputs = blobs.map((b) => new Input({ source: new BlobSource(b), formats: [MP4, WEBM, MATROSKA] }));
-  try {
-    const tracks = [];
-    const v = await inputs[0].getPrimaryVideoTrack();
-    if (!v) throw new Error('Video segments could not be read');
-    tracks.push(v);
-    if (inputs[1]) {
-      const a = await inputs[1].getPrimaryAudioTrack();
-      if (a) tracks.push(a);
-    }
-    return await remuxToMp4(tracks, { onProgress: (p) => onProgress?.(0.9 + p * 0.1), duration: mpd.duration });
-  } finally {
-    inputs.forEach((i) => i.dispose?.());
-  }
+  return joinBlobs(blobs, { onProgress: (p) => onProgress?.(0.9 + p * 0.1), duration: mpd.duration, sound });
 }

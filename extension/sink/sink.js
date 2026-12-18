@@ -10,7 +10,7 @@
 import { applyTokens } from '../kit/tokens.js';
 import { getSession } from '../background/store.js';
 import { muxSession } from './mux.js';
-import { downloadHls, downloadDash, downloadFile } from './fastpath.js';
+import { downloadHls, downloadDash, downloadFile, downloadPair } from './fastpath.js';
 import { outputName, partSuffix } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { getHandle, writeInto } from '../kit/fs-store.js';
@@ -109,8 +109,8 @@ async function fastpath(job) {
   progress(job, 'downloading', 0);
   const onProgress = (p) => progress(job, 'downloading', p);
   const signal = controllers.get(job.jobId)?.signal;
-  const get = { dash: downloadDash, hls: downloadHls, file: downloadFile }[job.kind] || downloadHls;
-  const blob = await get(job.url, onProgress, signal);
+  const get = { dash: downloadDash, hls: downloadHls, file: job.audioUrl ? downloadPair : downloadFile }[job.kind] || downloadHls;
+  const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound });
   progress(job, 'writing', 1);
   await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '' });
 }

@@ -5,6 +5,7 @@
 
 import { videoKey, dHash } from '../kit/names.js';
 import { CLIP_PATH, classify } from '../kit/shapes.js';
+import { idTokens, mediaId } from '../kit/media-id.js';
 import { tokens } from '../kit/tokens.js';
 import { siteName, stripSite } from './site-names.js';
 
@@ -300,6 +301,64 @@ export function fingerprint(src) {
   }
 }
 
+// ------------------------------------------------------------ proof
+
+// What ties a stream to this video and no other (kit/match.js): the clip's id
+// on a known site, the id-like parts of every address the player carries, and
+// when the video was first seen with its length known.
+const proofs = new WeakMap(); // video -> { sig, at, mid, ids }
+const readies = new WeakMap(); // video -> { sig, at }
+const PROOF_MS = 3000;
+const IDS_MAX = 60;
+
+const covers = (a, b) => {
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 && w * h >= b.width * b.height * 0.5;
+};
+
+function proofOf(v) {
+  const sig = `${v.currentSrc}|${v.poster}|${location.href}`;
+  const hit = proofs.get(v);
+  if (hit && hit.sig === sig && Date.now() - hit.at < PROOF_MS) return hit;
+  const urls = [v.currentSrc, v.poster, ...[...v.querySelectorAll('source')].map((s) => s.src)];
+  const own = v.getBoundingClientRect();
+  let node = v;
+  for (let depth = 0; depth < 6; depth++) {
+    node = up(node);
+    if (!node || node === document.body || node === document.documentElement || holdsOthers(node)) break;
+    // Players keep their stream's address on their own element (Reddit's, a
+    // data-src, a background picture).
+    for (const a of node.attributes || []) if (a.value.length < 4000) urls.push(...(a.value.match(/https?:\/\/[^\s"'()<>\\]+/g) || []));
+    // The still picture shown before it plays lies right over the video; a
+    // picture elsewhere in the post may be another clip's.
+    for (const img of [...(node.querySelectorAll?.('img[src]') || [])].slice(0, 12)) if (own.width && covers(img.getBoundingClientRect(), own)) urls.push(img.currentSrc || img.src);
+  }
+  const mids = urls.map(mediaId).filter(Boolean);
+  const out = { sig, at: Date.now(), mid: mids[0] || '', ids: [...new Set(urls.flatMap(idTokens))].slice(0, IDS_MAX) };
+  proofs.set(v, out);
+  return out;
+}
+
+function readyAt(v) {
+  if (v.readyState < 1) return 0;
+  const sig = `${v.currentSrc}|${Math.round(v.duration)}`;
+  const hit = readies.get(v);
+  if (hit?.sig === sig) return hit.at;
+  readies.set(v, { sig, at: Date.now() });
+  return readies.get(v).at;
+}
+
+// Whether it has sound, from what the browser decoded (muted or not): known
+// to have some, or known to have played a while without any.
+function soundOf(v) {
+  const heard = v.webkitAudioDecodedByteCount;
+  if (heard > 0) return { sound: true, quiet: false };
+  let played = 0;
+  for (let i = 0; i < v.played.length; i++) played += v.played.end(i) - v.played.start(i);
+  return { sound: false, quiet: heard === 0 && played >= 2 && v.webkitVideoDecodedByteCount > 0 };
+}
+
 // ------------------------------------------------------------ describe
 
 export function describeAll(recordingOf) {
@@ -339,6 +398,10 @@ export function describeAll(recordingOf) {
       srcKind: !src ? 'none' : src.startsWith('blob:') ? 'stream' : /^https?:/.test(src) ? 'file' : 'other',
       src: /^https?:/.test(src) ? src : null,
       drm: !!v.mediaKeys,
+      mid: proofOf(v).mid,
+      ids: proofOf(v).ids,
+      readyAt: readyAt(v),
+      ...soundOf(v),
       sessionId: recordingOf(v),
       ...nameInfo(v),
       link: linkOf(v),

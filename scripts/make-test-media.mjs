@@ -46,6 +46,9 @@ clip('half20.mp4', 20, ['-movflags', '+faststart'], { half: true });
 // No B-frames: with a composition delay, Chrome and ffmpeg disagree about
 // where fragmented audio starts (46 ms), which would muddy the sync reference.
 clip('frag24.mp4', 24, ['-bf', '0', '-movflags', 'frag_keyframe+empty_moov+default_base_moof']);
+// What stream.html plays: as long as the streams it asks for (hls/, dash/),
+// since a copy is only offered for a video of its own length.
+clip('frag16.mp4', 16, ['-bf', '0', '-movflags', 'frag_keyframe+empty_moov+default_base_moof']);
 
 const hlsDir = join(OUT, 'hls');
 if (!existsSync(join(hlsDir, 'master.m3u8'))) {
@@ -60,5 +63,41 @@ if (!existsSync(join(dashDir, 'manifest.mpd'))) {
   mkdirSync(dashDir, { recursive: true });
   ff([...sources(16), ...H264, ...AAC, '-map', '0:v', '-map', '1:a', '-f', 'dash', '-seg_duration', '4', '-use_template', '1', '-use_timeline', '1', 'manifest.mpd'], dashDir);
   console.log('made dash/');
+}
+// A feed like X's: each clip has a master playlist, and its picture and its
+// sound as separate playlists, all under the clip's id. Lengths are close on
+// purpose (10.0, 10.1 and 14 s): a length alone must not decide. Clip 4004
+// has no master, as when the page asked for it before RedDot was listening.
+// 5001/5002 are TikTok's way: one clip as two plain files, one as a single
+// file. One frame rate and one 'half' picture tell the clips apart.
+for (const [id, seconds, opts] of [
+  ['40010000001', 10, {}],
+  ['40020000002', 10.1, { half: true }],
+  ['40030000003', 14, {}],
+  ['40040000004', 12, { half: true }],
+]) {
+  const dir = join(OUT, 'ext_tw_video', id, 'pu', 'pl');
+  if (existsSync(join(dir, 'video.m3u8'))) continue;
+  mkdirSync(dir, { recursive: true });
+  const hls = (name) => ['-f', 'hls', '-hls_time', '3', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', `${name}-init.mp4`, '-hls_segment_filename', join(dir, `${name}%03d.m4s`), join(dir, `${name}.m3u8`)];
+  ff([...sources(seconds, '1280x720', opts), '-map', '0:v', ...H264, '-bf', '0', ...hls('video'), '-map', '1:a', ...AAC, ...hls('audio')], dir);
+  if (id !== '40040000004') {
+    writeFileSync(
+      join(dir, 'master.m3u8'),
+      '#EXTM3U\n#EXT-X-MEDIA:NAME="Audio",TYPE=AUDIO,GROUP-ID="a",AUTOSELECT=YES,URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="mp4a.40.2,avc1.64001f",AUDIO="a"\nvideo.m3u8\n',
+    );
+  }
+  // What the page plays: the whole clip, fragmented, for Media Source.
+  ff([...sources(seconds, '1280x720', opts), ...H264, '-bf', '0', ...AAC, '-movflags', 'frag_keyframe+empty_moov+default_base_moof', join(OUT, `feed-${id}.m4s.mp4`)]);
+  console.log('made feed clip', id);
+}
+const tos = join(OUT, 'video', 'tos', 'eu', 'bucket');
+if (!existsSync(join(tos, 'pairClipAAAAAA5001', 'media-video-avc1.mp4'))) {
+  for (const id of ['pairClipAAAAAA5001', 'wholeClipBBBBB5002']) mkdirSync(join(tos, id), { recursive: true });
+  ff([...sources(11), '-map', '0:v', ...H264, '-movflags', '+faststart', join(tos, 'pairClipAAAAAA5001', 'media-video-avc1.mp4'), '-map', '1:a', ...AAC, '-movflags', '+faststart', join(tos, 'pairClipAAAAAA5001', 'media-audio-und-mp4a.mp4')]);
+  ff([...sources(13, '1280x720', { half: true }), ...H264, ...AAC, '-movflags', '+faststart', join(tos, 'wholeClipBBBBB5002', 'clip.mp4')]);
+  ff([...sources(11), ...H264, '-bf', '0', ...AAC, '-movflags', 'frag_keyframe+empty_moov+default_base_moof', join(OUT, 'feed-5001.m4s.mp4')]);
+  ff([...sources(13, '1280x720', { half: true }), ...H264, '-bf', '0', ...AAC, '-movflags', 'frag_keyframe+empty_moov+default_base_moof', join(OUT, 'feed-5002.m4s.mp4')]);
+  console.log('made tos/');
 }
 console.log('media ready in', OUT);

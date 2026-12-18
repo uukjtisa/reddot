@@ -70,7 +70,8 @@ pause doesn't end up in the file. When you save, you get an MP4.
 - **All of it or a part** - Save now at any point, or Trim: pick a start and an end on the recorded
   bar and save just that part, as many parts as you like.
 - **Direct copies** - when a page serves the video as a plain file or a stream (HLS, DASH), RedDot
-  offers to copy it as it is, without recording.
+  offers to copy it as it is, without recording. Each video is offered only its own copy, and picture
+  and sound sent apart are put back together.
 - **Hover tool** - hover mode catches previews (feeds, thumbnails that play on hover) into the dock,
   holds them playing and records them. Alt+Shift+D grabs the video under the pointer. On a phone:
   press and hold.

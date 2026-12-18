@@ -37,7 +37,7 @@ export function setJob(jobId, patch, { quiet = false } = {}) {
       if (ENDED.has(was.phase) && patch.phase && !ENDED.has(patch.phase)) return;
       jobs[jobId] = { ...was, ...patch, jobId, at: now };
       await chrome.storage.session.set({ jobs });
-      if (ENDED.has(jobs[jobId].phase) && jobs[jobId].rule != null) dropRules([jobs[jobId].rule]);
+      if (ENDED.has(jobs[jobId].phase) && jobs[jobId].rules?.length) dropRules(jobs[jobId].rules);
       if (!quiet) broadcast({ type: 'job', ...jobs[jobId] });
     })
     .catch((e) => console.warn('[RedDot] job', e));
@@ -76,7 +76,21 @@ export async function listJobs() {
 // auto: the recorder's own save when the bar fills. It is skipped when a
 // direct copy of the same video (same tab, same length) is already running
 // or done: that is the duplicate the user would otherwise cancel by hand.
-export async function startSave(sessionId, { finish = false, auto = false, range = null } = {}) {
+// One running save per recording (and per part): asking again returns the
+// running one instead of building it again from the start next to it (two
+// builds of the same recording halved each other's speed and looked like a
+// stall, then a restart). Finishing is a different ask from saving so far.
+const starting = new Map(); // what is asked -> its promise, until it has a row
+
+export function startSave(sessionId, opts = {}) {
+  const what = saveKey(sessionId, opts);
+  if (!starting.has(what)) starting.set(what, beginSave(sessionId, { ...opts, what }).finally(() => starting.delete(what)));
+  return starting.get(what);
+}
+
+const saveKey = (sessionId, { finish = false, range = null }) => JSON.stringify([sessionId, !!finish && !range, range]);
+
+async function beginSave(sessionId, { what, finish = false, auto = false, range = null } = {}) {
   await settle(sessionId, 5000);
   const jobId = crypto.randomUUID();
   if (auto) {
@@ -91,8 +105,11 @@ export async function startSave(sessionId, { finish = false, auto = false, range
       return jobId;
     }
   }
+  // A save silent for 2 minutes counts as dead.
+  const running = Object.values(await jobsNow()).find((j) => j.what === what && !ENDED.has(j.phase) && Date.now() - (j.at || 0) < 120000);
+  if (running) return running.jobId;
   await ensureSink();
-  await setJob(jobId, { sessionId, phase: 'start', pct: 0, kind: range ? 'part' : 'recording', range: range || null });
+  await setJob(jobId, { sessionId, what, phase: 'start', pct: 0, kind: range ? 'part' : 'recording', range: range || null });
   broadcast({ to: 'sink', op: 'save', jobId, sessionId, finish: range ? false : finish, range: range || null });
   return jobId;
 }
@@ -102,18 +119,22 @@ export async function startSave(sessionId, { finish = false, auto = false, range
 // referrer: the address of the page (frame) playing it, sent as Referer on
 // the copy's requests, because many video hosts refuse a download that does
 // not come from their own page.
-export async function startFastpath(candidate, { title, tabId = null, duration = null, referrer = '' } = {}) {
+// sound: the video is known to have sound, so a copy without any is refused
+// instead of saved.
+export async function startFastpath(candidate, { title, tabId = null, duration = null, referrer = '', sound = false } = {}) {
   const running = Object.values(await jobsNow()).find((j) => j.candKey === candidate.key && !ENDED.has(j.phase));
   if (running) return running.jobId;
   const jobId = crypto.randomUUID();
-  const rule = await sendReferrer(candidate.url, referrer).catch(() => null);
+  // The picture and the sound can come from two hosts: one rule each.
+  const rules = [];
+  for (const url of [candidate.url, candidate.audioUrl].filter(Boolean)) rules.push(await sendReferrer(url, referrer).catch(() => null));
   const site = hostOf(referrer || candidate.url);
-  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', rule, site };
+  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', rules: rules.filter((id) => id != null), site };
   const set = await getSettings();
   // A plain file goes to the browser's downloads as it is, unless a folder
   // was chosen (Save to): then it is fetched here and written there.
   const toFolder = !!set.save.folder && !set.save.ask;
-  if (candidate.kind === 'file' && !toFolder) {
+  if (candidate.kind === 'file' && !toFolder && !candidate.audioUrl) {
     const ext = copyExt({ ...candidate, kind: 'file' });
     await setJob(jobId, { ...base, phase: 'downloading', pct: 0 });
     const filename = outputName(title, { ext, format: set.save.fileName, site, folder: set.save.phFolder || 'RedDot' });
@@ -122,7 +143,7 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
   }
   await ensureSink();
   await setJob(jobId, { ...base, phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: candidate.url, title, ext: copyExt(candidate), site });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), title, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
   return jobId;
 }
 

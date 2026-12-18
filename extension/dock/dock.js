@@ -15,10 +15,12 @@ import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme, watchSystem } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, withDefaults } from '../kit/settings.js';
 import { clock, sameVideo, streamKey, titleFromUrl, safeTitle, copyExt, partSuffix } from '../kit/names.js';
-import { classify, listed } from '../kit/shapes.js';
+import { classify, listed, meaningful } from '../kit/shapes.js';
 import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
 import { coarse, coarsePoints } from '../kit/ranges.js';
+import { copyKey, requestKind } from '../kit/media-id.js';
+import { assignStreams } from '../kit/match.js';
 import { createWindow } from './window.js';
 
 const tabId = Number(new URL(location.href).searchParams.get('tab'));
@@ -27,7 +29,6 @@ const FRAME_STALE_MS = 2500;
 const STATUS_STALE_MS = 3000;
 const JOB_SHOW_MS = 60000;
 const SHOT_GAP_MS = 1500;
-const SAME_LENGTH = 1.5;
 const FORGET_NAME_MS = 4000; // a playback gone this long takes its typed name with it
 const GRAB_WAIT_MS = 1500; // a grab waits this long for a direct copy before it records
 const TRIMS_KEY = 'trims';
@@ -380,16 +381,27 @@ async function refreshKeep() {
 
 async function refreshCandidates() {
   const extra = [];
+  const pages = {};
+  const vids = [];
   for (const [frameId, f] of S.frames) {
-    for (const u of f.manifests || []) extra.push({ url: u, kind: /\.mpd/i.test(u) ? 'dash' : 'hls', frameId });
-    for (const v of f.videos || []) if (v.src) extra.push({ url: v.src, kind: 'file', frameId });
+    pages[frameId] = f.frameUrl || '';
+    for (const m of f.manifests || []) extra.push({ ...m, frameId });
+    for (const v of (f.videos || []).filter(meaningful)) {
+      vids.push({ mid: v.mid, ids: v.ids });
+      // A browser that plays playlists itself has one as the video's address.
+      if (v.src) extra.push({ url: v.src, kind: /^(hls|dash)$/.test(requestKind(v.src)) ? requestKind(v.src) : 'file', frameId });
+    }
   }
-  const sig = JSON.stringify(extra.map((e) => streamKey(e.url)).sort());
-  if (sig === S.candSig && Date.now() - S.candAt < 15000) return;
+  // Asked again when something new is on the page, and soon while the open
+  // card has no copy yet (its stream may only just be loading).
+  const sig = JSON.stringify([extra.map((e) => copyKey(e.url)).sort(), vids.map((v) => v.mid)]);
+  const open = openCard();
+  const wait = open?.v && !open.cands.length ? 2500 : 15000;
+  if (sig === S.candSig && Date.now() - S.candAt < wait) return;
   S.candSig = sig;
   S.candAt = Date.now();
   try {
-    S.cands = (await toSw({ op: 'candidates', tabId, extra })) || [];
+    S.cands = (await toSw({ op: 'candidates', tabId, extra, videos: vids, pages })) || [];
   } catch {
     S.cands = [];
   }
@@ -491,33 +503,25 @@ function buildModel() {
     if (c.sessionId) S.sessCard.set(c.sessionId, c.key);
     c.cands = [];
   });
-  assignCandidates(list);
+  assignCandidates(list, all);
   nameCards(list);
   followNames(list);
   forgetGoneNames(list);
   return { list, shape, more: Math.max(0, more), total: all.length };
 }
 
-// Which playback a direct copy belongs to: a plain file by its address; a
-// stream by the frame that requested it and its length; failing both, the
-// only stream player in that frame, else the page's main player.
-function assignCandidates(list) {
-  const vids = list.filter((c) => c.v);
-  if (!vids.length) return;
-  const main = vids.find((c) => c.v.main) || [...vids].sort((a, b) => b.v.area - a.v.area)[0];
-  for (const cand of S.cands) {
-    if (!cand.ok && cand.why !== 'encrypted' && cand.why !== 'live') continue;
-    let target = null;
-    if (cand.kind === 'file') target = vids.find((c) => c.v.src && streamKey(c.v.src) === cand.key);
-    if (!target) {
-      const streams = vids.filter((c) => c.v.srcKind === 'stream' && (cand.frameId == null || c.frameId === cand.frameId));
-      target =
-        (cand.duration && streams.find((c) => c.v.duration && Math.abs(c.v.duration - cand.duration) <= SAME_LENGTH)) ||
-        (streams.length === 1 ? streams[0] : null);
-    }
-    (target || main).cands.push(cand);
-  }
-  for (const c of vids) c.cands.sort((a, b) => Number(b.ok) - Number(a.ok) || (b.height || 0) - (a.height || 0) || a.key.localeCompare(b.key));
+// Which playback a direct copy belongs to (kit/match.js). Every real video of
+// the page takes part, not only the ones with a card: a clip scrolled just
+// off screen claims its own stream instead of leaving it to its neighbour.
+function assignCandidates(list, all) {
+  const keyOfVideo = (v) => `v:${v.frameId}:${v.id}`;
+  const cards = new Map(list.filter((c) => c.v).map((c) => [c.key, c]));
+  const real = all.filter((v) => meaningful(v) || cards.has(keyOfVideo(v)));
+  const found = assignStreams(
+    real.map((v) => ({ ...v, key: keyOfVideo(v), srcKey: v.src ? copyKey(v.src) : null })),
+    S.cands,
+  );
+  for (const [key, cands] of found) if (cards.has(key)) cards.get(key).cands = cands;
 }
 
 const usable = (c) => !!c.st || !!c.w || (!!c.v && c.v.width > 0 && !c.v.drm);
@@ -1259,7 +1263,7 @@ function renderNotes(c) {
 
 const candLabel = (x, c) => {
   const len = x.duration || (x.kind === 'file' ? c.v?.duration : null);
-  return [x.kind === 'file' ? 'Video file' : x.label || x.kind.toUpperCase(), len ? clock(len) : ''].filter(Boolean).join(' · ');
+  return [x.label || (x.kind === 'file' ? 'Video file' : x.kind.toUpperCase()), len ? clock(len) : '', x.sound === false ? 'no sound' : ''].filter(Boolean).join(' · ');
 };
 const hostOf = (url) => {
   try {
@@ -1273,7 +1277,7 @@ const runningCopy = (key) => [...S.jobs.values()].find((j) => j.candKey === key 
 async function startCopy(c, cand) {
   // The page playing it is the Referer the video's host expects.
   const referrer = S.frames.get(cand.frameId ?? c.frameId)?.frameUrl || S.frames.get(0)?.frameUrl || '';
-  const res = await toSw({ op: 'fastpath', candidate: cand, title: cardName(c), tabId, duration: cand.duration || c.v?.duration || null, referrer });
+  const res = await toSw({ op: 'fastpath', candidate: cand, title: cardName(c), tabId, duration: cand.duration || c.v?.duration || null, referrer, sound: !!c.v?.sound });
   if (!res?.jobId) return;
   S.jobCard.set(res.jobId, c.key);
   if (!S.jobs.has(res.jobId)) S.jobs.set(res.jobId, { jobId: res.jobId, candKey: cand.key, direct: true, phase: 'start', started: Date.now(), seenAt: Date.now() });

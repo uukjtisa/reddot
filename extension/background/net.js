@@ -85,15 +85,16 @@ export async function allowReading(tabId, origin) {
 }
 
 // The page's address as Referer on the extension's own requests (downloads,
-// the sink's fetches) to the video's host.
-export async function sendReferrer(url, referrer) {
+// the sink's fetches) to the video's host. kind keeps a probe's rule apart
+// from a running copy's, so ending one never takes it from the other.
+export async function sendReferrer(url, referrer, kind = 'referer') {
   const host = hostOf(url);
   if (!host || !/^https?:/.test(referrer || '')) return null;
   // Referer only: the page's own video element sends no Origin on a GET,
   // and an unexpected one can get a request refused.
   const headers = [{ header: 'Referer', operation: 'set', value: referrer }];
   return addRule(
-    { tabId: chrome.tabs.TAB_ID_NONE, kind: 'referer', host, value: referrer },
+    { tabId: chrome.tabs.TAB_ID_NONE, kind, host, value: referrer },
     {
       action: { type: 'modifyHeaders', requestHeaders: headers },
       condition: { requestDomains: [host], tabIds: [chrome.tabs.TAB_ID_NONE] },

@@ -15,7 +15,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './server.mjs';
-import { analyze } from './analyze.mjs';
+import { analyze, flashes } from './analyze.mjs';
 import { sleep, until, dockOf, activate, frames2, settle, press, pressLoc, openCardNamed, sessionsOf, pressUntil, text, waitText, startRecording, vid, playTo } from './drive.mjs';
 
 const EXT = fileURLToPath(new URL('../../extension/', import.meta.url)).replace(/[\\/]$/, '');
@@ -993,6 +993,12 @@ const scenarios = {
     }, since);
     const lag = shown - ended;
     expect(ended && lag < 1500, `"Saved" showed ${lag} ms after the file was written`, { shown, ended });
+    // Save pressed twice: one build, not two. Finishing is its own ask.
+    const ids = await dock.evaluate(async (id) => {
+      const save = (finish) => chrome.runtime.sendMessage({ to: 'sw', op: 'save', sessionId: id, finish }).then((r) => r.jobId);
+      return Promise.all([save(false), save(false), save(true)]);
+    }, (await sessionsOf(env))[0].id);
+    expect(ids[0] && ids[0] === ids[1] && ids[2] && ids[2] !== ids[0], 'one running save per ask', { ids });
     return { lagMs: lag };
   },
 
@@ -1238,6 +1244,39 @@ const scenarios = {
     const a = analyze(file);
     checkFile(a, { duration: 16 });
     return { title, rows: rows.map((r) => r.replace(/\s+/g, ' ').slice(0, 40)), duration: a.duration };
+  },
+
+  // A feed that loads every clip's streams (X, TikTok): each card is offered
+  // its own clip's copy and nothing else, a clip whose stream was never seen
+  // is offered none, and every copy has its sound although the site sends
+  // picture and sound apart.
+  async feedcopies(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/xfeed.html`);
+    await until(() => vid(page, () => [...document.querySelectorAll('video')].filter((v) => v.readyState >= 2).length === 6), { what: 'six clips playing' });
+    const dock = await activate(env, page);
+    const want = { 'Alpha post': [/^HLS 720p · 0:10$/, 10, 0], 'Bravo post': [/^HLS 720p · 0:10$/, 10.1, 0.5], 'Delta post': [/^HLS 720p · 0:12$/, 12, 0.5], 'Echo post': [/^MP4 720p · 0:11$/, 11, 0], 'Foxtrot post': [/^MP4 720p · 0:13$/, 13, 0.5] };
+    const facts = {};
+    for (const [name, [label, duration, phase]] of Object.entries(want)) {
+      await openCardNamed(dock, name);
+      const title = await waitText(dock, '#dcTitle', label, 20000);
+      const since = Date.now();
+      await press(dock, '#dcGo');
+      await waitText(dock, '#jobs', /Saved/, 60000);
+      const { file } = await newDownload(env, since);
+      const a = analyze(file);
+      // The first flash tells which picture it is: whole seconds or halves.
+      const first = flashes(file)[0] % 1;
+      expect(a.streams.some((s) => s.type === 'audio') && a.beeps > 5, `${name}: the copy has its sound`, { a });
+      expect(Math.abs(a.duration - duration) < 0.3 && Math.abs(first - phase) < 0.1, `${name}: the copy is its own clip`, { duration: a.duration, first, want: duration });
+      facts[name] = `${title} -> ${a.duration.toFixed(1)}s`;
+      await sleep(1200);
+    }
+    await openCardNamed(dock, 'Hotel post');
+    await sleep(4000);
+    const none = await dock.evaluate(() => document.getElementById('dc').hidden);
+    expect(none, 'a clip whose stream was not seen is offered no other', { title: await text(dock, '#dcTitle') });
+    return facts;
   },
 
   async fastdash(env) {

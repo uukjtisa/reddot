@@ -32,8 +32,11 @@ export function parseM3u8(text, baseUrl) {
     endList: false,
     encrypted: false,
     live: false,
+    map: null, // { url, range } of the init segment
+    first: null, // { url, range } of the first segment
   };
   let inf = null;
+  let range = null;
   for (const line of lines) {
     if (line.startsWith('#EXT-X-STREAM-INF:')) {
       inf = parseAttrs(line.slice(18));
@@ -48,6 +51,11 @@ export function parseM3u8(text, baseUrl) {
       const d = parseFloat(line.slice(8));
       if (Number.isFinite(d)) res.duration += d;
       res.segments += 1;
+    } else if (line.startsWith('#EXT-X-MAP:')) {
+      const a = parseAttrs(line.slice(11));
+      if (a.URI && !res.map) res.map = { url: resolve(a.URI, baseUrl), range: a.BYTERANGE || null };
+    } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      range = line.slice(17);
     } else if (line === '#EXT-X-ENDLIST') {
       res.endList = true;
     } else if (!line.startsWith('#') && inf) {
@@ -61,6 +69,8 @@ export function parseM3u8(text, baseUrl) {
         audioGroup: inf.AUDIO || null,
       });
       inf = null;
+    } else if (!line.startsWith('#') && !res.first) {
+      res.first = { url: resolve(line, baseUrl), range };
     }
   }
   if (!res.master) res.live = !res.endList;

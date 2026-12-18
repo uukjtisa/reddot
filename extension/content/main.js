@@ -17,10 +17,10 @@ import { Sight } from './sight.js';
 import { HoverTool } from './hover.js';
 import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, thumbNow, thumbsFor, fingerprint, forgetNames } from './describe.js';
 import { sameVideo, hamming } from '../kit/names.js';
+import { requestKind } from '../kit/media-id.js';
 import { getSettings, onSettings, withDefaults } from '../kit/settings.js';
 
 const IS_TOP = window === window.top;
-const MANIFEST = /\.(m3u8|mpd)(\?|#|$)/i;
 // A different clip must stay in the element this long before the recording
 // lets go of it (a source switch blinks through "no duration" first).
 const OTHER_GRACE_MS = 1000;
@@ -114,9 +114,9 @@ const send = (msg) => {
 function report() {
   const manifests = performance
     .getEntriesByType('resource')
-    .map((e) => e.name)
-    .filter((u) => MANIFEST.test(u))
-    .slice(-20);
+    .map((e) => ({ url: e.name, kind: requestKind(e.name), at: Math.round(performance.timeOrigin + e.startTime) }))
+    .filter((e) => e.kind)
+    .slice(-60);
   const { videos, shape } = describeAll(sessionOf);
   const waiting = wants
     .filter((w) => !recs.has(w.sessionId))

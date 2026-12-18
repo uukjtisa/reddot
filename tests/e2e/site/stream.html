@@ -26,7 +26,7 @@
   v.src = URL.createObjectURL(ms);
   ms.addEventListener('sourceopen', async () => {
     const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
-    const buf = await (await fetch('/media/frag24.mp4')).arrayBuffer();
+    const buf = await (await fetch('/media/frag16.mp4')).arrayBuffer();
     sb.addEventListener('updateend', () => ms.endOfStream(), { once: true });
     sb.appendBuffer(buf);
   });

@@ -469,9 +469,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'keep-state':
         return keepState(msg.tabId);
       case 'candidates':
-        return candidates(msg.tabId, msg.extra || []);
+        return candidates(msg.tabId, msg.extra || [], { videos: msg.videos || [], pages: msg.pages || {} });
       case 'fastpath':
-        return { jobId: await startFastpath(msg.candidate, { title: msg.title, tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '' }) };
+        return { jobId: await startFastpath(msg.candidate, { title: msg.title, tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '', sound: !!msg.sound }) };
       case 'allow-reading': {
         // A page agent found its video unreadable (served from another site
         // without CORS): answer for that host so a reload can read it.

@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Home / Feed</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 14px system-ui; }
+  #feed { display: grid; grid-template-columns: repeat(3, 430px); }
+  article { height: 320px; padding: 8px; box-sizing: border-box; }
+  h3 { margin: 0 0 6px; }
+  video { display: block; width: 400px; height: 225px; background: #000; }
+</style>
+<div id="feed"></div>
+<script>
+  // A feed as X and TikTok build one: every clip plays from Media Source (a
+  // blob: address), and the page asks for the streams of all of them, the
+  // ones already scrolled away included, before any is on screen.
+  const X = (id, file) => `/media/ext_tw_video/${id}/pu/pl/${file}.m3u8`;
+  const T = (file) => `/media/video/tos/eu/bucket/${file}.mp4`;
+  const CLIPS = [
+    { name: 'Alpha post', id: '40010000001', asks: ['master', 'video', 'audio'].map((f) => X('40010000001', f)), poster: true },
+    // Its own thumbnail: nothing on the page names the stream's id.
+    { name: 'Bravo post', id: '40020000002', asks: ['master', 'video', 'audio'].map((f) => X('40020000002', f)) },
+    { name: 'Gone post', id: '40030000003', asks: ['master', 'video', 'audio'].map((f) => X('40030000003', f)), gone: true },
+    { name: 'Delta post', id: '40040000004', asks: ['audio', 'video'].map((f) => X('40040000004', f)), poster: true },
+    { name: 'Echo post', id: '5001', asks: [T('pairClipAAAAAA5001/media-video-avc1'), T('pairClipAAAAAA5001/media-audio-und-mp4a')] },
+    { name: 'Foxtrot post', id: '5002', asks: [T('wholeClipBBBBB5002/clip')] },
+    // Its stream was never seen: it must be offered nothing, whatever else
+    // the page has loaded.
+    { name: 'Hotel post', id: '40030000003', asks: [], other: '40999999999' },
+  ];
+  (async () => {
+    for (const c of [...CLIPS].reverse()) for (const u of c.asks) await fetch(u).then((r) => r.arrayBuffer());
+    for (const c of CLIPS.filter((x) => !x.gone)) {
+      const a = document.createElement('article');
+      const thumb = c.poster || c.other ? `/media/ext_tw_video_thumb/${c.other || c.id}/pu/img/still.jpg` : '/media/custom-still.jpg';
+      a.innerHTML = `<h3>${c.name}</h3><video muted loop autoplay playsinline poster="${thumb}"></video><a href="/u/status/${c.id}">open post</a>`;
+      document.getElementById('feed').append(a);
+      const v = a.querySelector('video');
+      const ms = new MediaSource();
+      v.src = URL.createObjectURL(ms);
+      ms.addEventListener('sourceopen', async () => {
+        const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
+        const buf = await (await fetch(`/media/feed-${c.id}.m4s.mp4`)).arrayBuffer();
+        sb.addEventListener('updateend', () => ms.endOfStream(), { once: true });
+        sb.appendBuffer(buf);
+      }, { once: true });
+    }
+  })();
+</script>
