@@ -5,6 +5,11 @@
 //   node tests/e2e/run.mjs                (all scenarios)
 //   node tests/e2e/run.mjs timeline speed (some)
 //   set HEADED=1 to watch it
+//   set REDDOT_GPU=1 to draw with the graphics card
+//
+// It draws in software by default: on a PC with a virtual display (remote
+// desktop), the browser itself drops about a frame a second with the graphics
+// card, with no extension loaded at all, and the frame checks fail for it.
 //
 // Uses Playwright's Chromium build: branded Chrome 137+ ignores
 // --load-extension, so it cannot be driven this way.
@@ -34,7 +39,7 @@ async function setup() {
     headless: !process.env.HEADED,
     acceptDownloads: true,
     viewport: { width: 1400, height: 900 },
-    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required'],
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, ...(process.env.REDDOT_GPU ? [] : ['--disable-gpu']), '--autoplay-policy=no-user-gesture-required'],
   });
   const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 20000 }));
   const logs = [];
@@ -269,6 +274,159 @@ const scenarios = {
     await press(dock, '#nameUndo');
     const back = await until(() => dock.locator('#name').inputValue().then((v) => (v === detected ? v : null)), { what: 'the detected name back after ↺' });
     return { detected, kept, copy, recording: rec, back };
+  },
+
+  // A video the page gives no name: its file is named by parts (site, date,
+  // time to the millisecond, length), the same in the box, under "Saves as"
+  // and on disk. Settings reorders them with arrows; a named one has its own list.
+  async autoname(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4&title=Home');
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /Video file/, 20000);
+    const box = () => dock.locator('#name').inputValue();
+    const FIRST = /^127\.0\.0\.1 · (\d{4}-\d\d-\d\d) · (\d\d\.\d\d\.\d\d\.\d{3}) · 20s$/;
+    const name = await until(() => box().then((v) => (FIRST.test(v) ? v : null)), { what: 'a name made of parts in the box' });
+    const card = await text(dock, '.card-name');
+    expect(/^(Main player|Video 1)$/.test(card), 'the card keeps its short label', { card });
+    await sleep(2500);
+    expect((await box()) === name, 'the name holds still', { name, now: await box() });
+    expect((await text(dock, '#dcSaveAs b')) === `${name}.mp4`, 'Saves as shows the same name', { shown: await text(dock, '#dcSaveAs b') });
+    const copied = async () => {
+      const before = await askedName(env);
+      await press(dock, '#dcGo');
+      return until(async () => { const n = await askedName(env); return n !== before && n; }, { timeout: 60000, what: 'the copy saved' });
+    };
+    const file1 = await copied();
+    expect(file1 === `${name}.mp4`, 'the copy is saved under that name', { file1, name });
+
+    // Settings: Date moved left with its arrow, Quality added from the menu,
+    // which stays open, then Time taken out from the same menu.
+    const id = new URL(env.sw.url()).host;
+    const hub = await env.ctx.newPage();
+    await hub.goto(`chrome-extension://${id}/hub/hub.html#set/g-save`);
+    const row = '[data-names="unnamed"]';
+    const chips = () => hub.locator(`${row} .npart b`).allTextContents();
+    await until(async () => (await chips()).join() === 'Site,Date,Time,Length', { what: 'the parts in their default order' });
+    expect(await hub.locator(`${row} [data-p="site"] [data-m="-1"]`).isDisabled(), 'the first one has nowhere left to go', {});
+    await hub.click(`${row} [data-p="date"] [data-m="-1"]`);
+    await hub.click(`${row} [data-add]`);
+    await hub.click('.pop [data-act="quality"]');
+    await hub.click('.pop [data-act="time"]');
+    expect((await chips()).join() === 'Date,Site,Length,Quality', 'the parts in their new order', { chips: await chips() });
+    const example = await hub.locator(`${row} .nex b`).textContent();
+    expect(/^\d{4}-\d\d-\d\d · x\.com · 1m12s · 1080p\.mp4$/.test(example), 'the example follows', { example });
+    // With a name: Date after it. Name itself can't be taken out.
+    expect((await hub.locator('[data-names="named"] [data-p="name"] .x').count()) === 0, 'Name stays in a named one', {});
+    await hub.keyboard.press('Escape');
+    await hub.click('[data-names="named"] [data-add]');
+    await hub.click('.pop [data-act="date"]');
+    await hub.close();
+    await page.bringToFront();
+    const day = FIRST.exec(name)[1];
+    const second = `${day} · 127.0.0.1 · 20s · 720p`;
+    await until(() => box().then((v) => v === second), { what: `the box to read ${second}` });
+
+    // A recording of it, then a typed name.
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 3);
+    await vid(page, () => document.querySelector('video').pause());
+    const save = async () => {
+      const before = await env.sw.evaluate(async () => Object.values((await chrome.storage.session.get('jobs')).jobs || {}).length);
+      await press(dock, '#actions .btn.primary');
+      return until(
+        () => env.sw.evaluate(async (n) => { const jobs = Object.values((await chrome.storage.session.get('jobs')).jobs || {}).sort((a, b) => b.started - a.started); return jobs.length > n && jobs[0].phase === 'saved' && jobs[0].filename.split('/').pop(); }, before),
+        { timeout: 60000, what: 'the recording saved' },
+      );
+    };
+    const file2 = await save();
+    expect(file2 === `${second} (partial).mp4` || file2 === `${second}.mp4`, 'the recording is saved under that name', { file2, second });
+    expect(/^(Main player|Video 1)$/.test(await text(dock, '.card-name')), 'a recording card keeps its short label too', { card: await text(dock, '.card-name') });
+    await dock.locator('#name').fill('Pasta');
+    await sleep(900);
+    const file3 = await save();
+    expect(file3.startsWith(`Pasta · ${day}`), 'a typed name uses the list for named ones', { file3 });
+    await press(dock, '#nameUndo');
+    await until(() => box().then((v) => v === second), { what: 'the made name back' });
+
+    // Two videos that show up in the same instant still differ by their time.
+    await vid(page, () => {
+      for (const id of ['x1', 'x2']) document.body.append(Object.assign(document.createElement('video'), { id, src: '/media/sync25.mp4', controls: true }));
+      return 1;
+    });
+    const times = await until(
+      () => dock.evaluate(() => { const l = (globalThis.__reddotDock.model?.list || []).filter((c) => c.v).map((c) => c.v.seen); return l.length === 3 && l; }),
+      { timeout: 20000, what: 'three videos listed' },
+    );
+    expect(new Set(times).size === 3, 'no two videos share a time', { times });
+    return { file1, file2, file3, example };
+  },
+
+  // A save that runs on after its video has left the page is still listed:
+  // in the dock's Processing strip, in another tab's dock, and on the hub's
+  // Active tab. A failed one stays until tried again or dismissed.
+  async processing(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/stream.html?manifest=/slow/hls/master.m3u8`);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /HLS 720p/, 20000);
+    expect(await dock.evaluate(() => document.getElementById('proc').hidden), 'no strip while nothing runs', {});
+    await press(dock, '#dcGo');
+    await waitText(dock, '#procList .prow', /Downloading/);
+    await vid(page, () => document.querySelector('video').remove());
+    await until(async () => (await dock.locator('.card').count()) === 0, { what: 'the card gone with its video' });
+    const row = await waitText(dock, '#procList .prow', /Downloading/);
+    expect(await dock.locator('#procList .prow').isVisible(), 'the copy is still listed', { row });
+    // Folded, it is one line that says how far it is.
+    await press(dock, '#procHead');
+    const folded = await waitText(dock, '#procSum', /%|running/);
+    await until(async () => (await dock.evaluate(() => document.getElementById('procBody').offsetHeight)) < 2, { what: 'the strip folded' });
+    await press(dock, '#procHead');
+
+    // Another tab's dock, and the hub. Its video is on a host of its own.
+    let far = await serve();
+    const hostDown = () => new Promise((r) => far.server.close(r));
+    const other = await openPlayer(env, `/play.html?src=${encodeURIComponent(`http://127.0.0.1:${far.port}/media/sync25.mp4`)}`);
+    const dock2 = await activate(env, other);
+    const there = await waitText(dock2, '#procList .prow', /Downloading/);
+    expect(/127\.0\.0\.1/.test(there), 'it says which site it is from', { there });
+    const id = new URL(env.sw.url()).host;
+    const hub = await env.ctx.newPage();
+    await hub.goto(`chrome-extension://${id}/hub/hub.html#now`);
+    const tab = (await hub.locator('.tab[data-tab="now"]').textContent()).trim();
+    expect(/^Active/.test(tab), 'the tab is called Active', { tab });
+    const down = await until(async () => { const t = await hub.locator('#downList .prow').first().textContent(); return /Downloading/.test(t) && t; }, { what: 'the copy under Downloading' });
+    expect(!(await hub.locator('#secLive').isVisible()) && !(await hub.locator('#secBuild').isVisible()), 'empty sections are hidden', {});
+    await hub.evaluate(() => (location.hash = 'hist'));
+    await until(() => hub.locator('#saving').isVisible(), { what: 'the small strip on the other tabs' });
+    await hub.evaluate(() => (location.hash = 'now'));
+    await page.bringToFront();
+    const saved = await waitText(dock, '#procList .prow', /✓ Saved/, 60000);
+
+    // A copy that fails because its host is down. With the host back, Try
+    // again saves it; one that failed again is dismissed with ✕.
+    await other.bringToFront();
+    await waitText(dock2, '#dcTitle', /Video file/, 20000);
+    const port = far.port;
+    await hostDown();
+    await press(dock2, '#dcGo');
+    const failed = dock2.locator('#procList .prow.failed');
+    await until(async () => (await failed.count()) === 1, { timeout: 40000, what: 'the failed copy listed' });
+    const why = await text(dock2, '#procList .prow.failed .pwhat');
+    far = await serve(port);
+    const since = Date.now();
+    await pressLoc(dock2, failed.locator('.btn'), 'Try again');
+    const { bytes } = await newDownload(env, since);
+    expect(bytes === statSync(fileURLToPath(new URL('./media/sync25.mp4', import.meta.url))).size, 'trying again saves the whole file', { bytes });
+    await until(async () => (await failed.count()) === 0 && /✓ Saved/.test((await dock2.locator('#procList').textContent()) || ''), { what: 'the failed row gone, the new one saved' });
+    await hostDown();
+    await press(dock2, '#dcGo');
+    await until(async () => (await failed.count()) === 1, { timeout: 40000, what: 'a second failed copy' });
+    await pressLoc(dock2, failed.locator('.pdrop'), 'Dismiss');
+    await until(async () => (await failed.count()) === 0, { what: 'the failed copy dismissed' });
+    const left = await env.sw.evaluate(() => chrome.storage.session.get('jobs').then((r) => Object.values(r.jobs || {}).filter((j) => j.phase === 'error').length));
+    expect(left === 0, 'it is gone for every tab', { left });
+    return { row, folded, there, down, saved, why };
   },
 
   // A phone-sized screen (360 px wide, touch, a phone's user agent): the dock
@@ -579,6 +737,7 @@ const scenarios = {
     await waitText(dock, '#statusSub', /Will catch the site’s own video/);
     await playTo(page, 5);
     const since = Date.now();
+    const from = await vid(page, () => document.querySelector('video').currentTime);
     await startCatching(dock);
     const early = await text(dock, '#covText');
     const t0 = Date.now();
@@ -589,7 +748,9 @@ const scenarios = {
     checkFile(a, { duration: 40 });
     const back = await vid(page, () => { const v = document.querySelector('video'); return { t: v.currentTime, muted: v.muted, paused: v.paused }; });
     const p = probe(file).streams.find((x) => x.type === 'video');
-    expect(back.t < 16 && !back.muted && !back.paused, 'the player is given back as it was', back);
+    // It plays on from where it was, so the spot depends on how long this took.
+    const on = from + (Date.now() - since) / 1000;
+    expect(back.t < on + 1 && back.t < 30 && !back.muted && !back.paused, 'the player is given back as it was', { ...back, from, on });
     expect(took < 25, 'faster than playing it', { took });
     return { early, took, duration: a.duration, sync: a.syncMedian, video: `${p.codec} ${p.width}x${p.height}`, back: back.t };
   },
@@ -1752,6 +1913,9 @@ const scenarios = {
     for (const [name, [label, duration, phase]] of Object.entries(want)) {
       await openCardNamed(dock, name);
       const title = await waitText(dock, '#dcTitle', label, 20000);
+      // The list has followed the card as it opened: its copy can be pressed
+      // without scrolling, with the finished ones listed in the strip below.
+      await until(() => dock.evaluate(() => document.getElementById('dcGo').getBoundingClientRect().bottom <= document.getElementById('scroll').getBoundingClientRect().bottom), { timeout: 3000, what: `${name}: its Download button in view` });
       const since = Date.now();
       await press(dock, '#dcGo');
       await waitText(dock, '#jobs', /Saved/, 60000);

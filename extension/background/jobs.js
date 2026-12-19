@@ -8,30 +8,34 @@
 import { caps } from './caps.js';
 import * as store from './store.js';
 import { Timeline } from '../content/timeline.js';
-import { outputName, copyExt } from '../kit/names.js';
+import { outputName, copyExt, legacyBase } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { attached, broadcast, settle, ensureSink, sessionValue } from './state.js';
 import { sendReferrer, dropRules } from './net.js';
 import { howToFetch } from './manifests.js';
+import { ENDED } from '../kit/processing.js';
 
 const JOB_KEEP_MS = 10 * 60 * 1000;
+const FAILED_KEEP_MS = 24 * 60 * 60 * 1000; // listed until tried again or dismissed
+const SILENT_KEEP_MS = 60 * 60 * 1000; // a running one that says nothing
+const BEAT_MS = 20000; // a running save's row is written at least this often
 // A direct copy this close in length to a recording counts as the same video.
 const SAME_LENGTH = 1.5;
-const ENDED = new Set(['saved', 'error', 'cancelled', 'skipped']);
 const HISTORY_MAX = 500;
 const DL = (id) => `dl:${id}`;
 
 // ---------------------------------------------------------------- job table
 
 let jobWrite = Promise.resolve();
-const lastPhase = new Map(); // jobId -> phase|pct bucket, to skip needless writes
+const lastPhase = new Map(); // jobId -> { bucket, at }: phase and tenth last written, to skip needless writes
+const keepFor = (j) => (j.phase === 'error' ? FAILED_KEEP_MS : ENDED.has(j.phase) ? JOB_KEEP_MS : SILENT_KEEP_MS);
 
 export function setJob(jobId, patch, { quiet = false } = {}) {
   jobWrite = jobWrite
     .then(async () => {
       const jobs = await sessionValue('jobs', {});
       const now = Date.now();
-      for (const [id, j] of Object.entries(jobs)) if (now - j.at > JOB_KEEP_MS) delete jobs[id];
+      for (const [id, j] of Object.entries(jobs)) if (now - j.at > keepFor(j)) delete jobs[id];
       const was = jobs[jobId] || { jobId };
       // An ended save stays ended: a progress message still in flight when
       // it was cancelled must not bring it back to life.
@@ -48,11 +52,13 @@ export function setJob(jobId, patch, { quiet = false } = {}) {
 }
 
 // Progress the sink broadcasts reaches the docks directly; it is stored here
-// only when the phase (or a tenth of progress) changes.
+// only when the phase (or a tenth of progress) changes, and now and then in
+// between: a row that looks silent counts as a dead save (beginSave).
 export function noteSinkJob(msg) {
   const bucket = `${msg.phase}|${Math.floor((msg.pct || 0) * 10)}`;
-  if (lastPhase.get(msg.jobId) === bucket) return;
-  lastPhase.set(msg.jobId, bucket);
+  const last = lastPhase.get(msg.jobId);
+  if (last?.bucket === bucket && Date.now() - last.at < BEAT_MS) return;
+  lastPhase.set(msg.jobId, { bucket, at: Date.now() });
   const { type, ...rest } = msg;
   setJob(msg.jobId, rest, { quiet: true });
   if ((msg.phase === 'error' || msg.phase === 'cancelled') && msg.sessionId) tellHolder(msg.sessionId, { op: 'save-ended' });
@@ -96,8 +102,8 @@ const saveKey = (sessionId, { finish = false, range = null }) => JSON.stringify(
 async function beginSave(sessionId, { what, finish = false, auto = false, range = null } = {}) {
   await settle(sessionId, 5000);
   const jobId = crypto.randomUUID();
+  const s = await store.getSession(sessionId);
   if (auto) {
-    const s = await store.getSession(sessionId);
     const len = s?.key?.duration;
     const copy = Object.values(await jobsNow()).find(
       (j) => j.direct && j.tabId === s?.tabId && j.phase !== 'error' && j.phase !== 'cancelled' && len && j.duration && Math.abs(j.duration - len) <= SAME_LENGTH,
@@ -112,9 +118,53 @@ async function beginSave(sessionId, { what, finish = false, auto = false, range 
   const running = Object.values(await jobsNow()).find((j) => j.what === what && !ENDED.has(j.phase) && Date.now() - (j.at || 0) < 120000);
   if (running) return running.jobId;
   await ensureSink();
-  await setJob(jobId, { sessionId, what, phase: 'start', pct: 0, kind: range ? 'part' : 'recording', range: range || null });
+  await setJob(jobId, {
+    sessionId,
+    what,
+    phase: 'start',
+    pct: 0,
+    kind: range ? 'part' : 'recording',
+    range: range || null,
+    started: Date.now(),
+    ...rowOf(s),
+    again: { finish: !!finish, range: range || null },
+  });
   broadcast({ to: 'sink', op: 'save', jobId, sessionId, finish: range ? false : finish, range: range || null });
   return jobId;
+}
+
+// What its row in the Processing list shows (kit/processing.js): the save is
+// listed by itself, so it can't look these up on a card that may be gone.
+const rowOf = (s) => ({ name: s?.name || s?.title || '', site: s?.key?.host || '', thumb: s?.thumb || '', from: s?.tabId ?? null });
+
+// A failed save asked for again: the same recording and part, or the same
+// copy from the same page. The failed row goes.
+export async function retryJob(jobId) {
+  const job = (await jobsNow())[jobId];
+  if (!job?.again || !ENDED.has(job.phase)) return { error: 'That save can’t be started again.' };
+  let next;
+  if (job.direct) next = await startFastpath(job.again.candidate, { ...job.again, thumb: job.thumb });
+  else {
+    if (!(await store.getSession(job.sessionId))) return { error: 'That recording is gone.' };
+    next = await startSave(job.sessionId, job.again);
+  }
+  await dropJob(jobId);
+  return { jobId: next };
+}
+
+// Dismissed (or tried again): the row of a save that has ended goes.
+export async function dropJob(jobId) {
+  jobWrite = jobWrite
+    .then(async () => {
+      const jobs = await sessionValue('jobs', {});
+      if (!jobs[jobId] || !ENDED.has(jobs[jobId].phase)) return;
+      delete jobs[jobId];
+      await chrome.storage.session.set({ jobs });
+      broadcast({ type: 'job-gone', jobId });
+    })
+    .catch((e) => console.warn('[RedDot] job', e));
+  await jobWrite;
+  return { ok: true };
 }
 
 // One running copy per stream: asking again returns the running one instead
@@ -124,13 +174,15 @@ async function beginSave(sessionId, { what, finish = false, auto = false, range 
 // not come from their own page.
 // sound: the video is known to have sound, so a copy without any is refused
 // instead of saved.
-export async function startFastpath(candidate, { title, tabId = null, duration = null, referrer = '', sound = false } = {}) {
+// file: the file's name as the dock shows it (Settings > File name).
+export async function startFastpath(candidate, { title, file = '', tabId = null, duration = null, referrer = '', sound = false, thumb = '' } = {}) {
   const running = Object.values(await jobsNow()).find((j) => j.candKey === candidate.key && !ENDED.has(j.phase));
   if (running) return running.jobId;
   const jobId = crypto.randomUUID();
   const site = hostOf(referrer || candidate.url);
-  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', site };
-  await setJob(jobId, { ...base, phase: 'downloading', pct: 0 });
+  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', site, file, name: title || '', thumb, from: tabId };
+  const again = { candidate, title, file, tabId, duration, referrer, sound };
+  await setJob(jobId, { ...base, phase: 'downloading', pct: 0, started: Date.now(), again });
   // RedDot fetches a plain file itself. A browser download can't name the page
   // it comes from, and what it gets then is the site's error page, saved as a
   // tiny .htm. (Asking "would the browser get it?" first is no use: while the
@@ -148,14 +200,14 @@ export async function startFastpath(candidate, { title, tabId = null, duration =
   const toFolder = !!set.save.folder && !set.save.ask;
   if (single && !toFolder && how.way === 'plain' && how.size > HUGE) {
     const ext = copyExt({ ...candidate, kind: 'file' });
-    const filename = outputName(title, { ext, format: set.save.fileName, site, folder: set.save.phFolder || 'RedDot' });
+    const filename = outputName(file || legacyBase(set.save, title, site), { ext, folder: set.save.phFolder || 'RedDot' });
     await download({ jobId, sessionId: null, direct: true, title, url: candidate.url, filename, ext, site, external: true, referrer, size: how.size });
     return jobId;
   }
   const rule = how.way === 'named' ? await sendReferrer(how.urls, referrer).catch(() => null) : null;
   await ensureSink();
   await setJob(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' ? 'sound' : null, title, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
   return jobId;
 }
 
@@ -167,7 +219,7 @@ async function fetchInstead(job) {
   const rule = await sendReferrer(job.url, job.referrer).catch(() => null);
   await ensureSink();
   await setJob(job.jobId, { phase: 'downloading', pct: 0, downloadId: null, fellBack: true, rules: rule == null ? [] : [rule] });
-  broadcast({ to: 'sink', op: 'fastpath', jobId: job.jobId, kind: 'file', url: job.url, title: job.title, ext: job.ext || 'mp4', site: job.site || '' });
+  broadcast({ to: 'sink', op: 'fastpath', jobId: job.jobId, kind: 'file', url: job.url, title: job.title, file: job.file || '', ext: job.ext || 'mp4', site: job.site || '' });
 }
 
 const hostOf = (url) => {

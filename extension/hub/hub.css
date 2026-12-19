@@ -1,5 +1,5 @@
 /* RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md) */
-/* The hub page: Recording now, Unfinished, History, Settings (About inside).
+/* The hub page: Active, Unfinished, History, Settings (About inside).
    Every colour, size and font comes from kit/tokens.js and the Appearance
    settings (kit/theme.js) through CSS variables. The look is the approved
    round-B mock (docs/mocks/round-b.html, "Hub page" and "Phone hub").
@@ -113,7 +113,33 @@ input[type=range] { accent-color: var(--c-accent); width: 160px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes cardIn { from { opacity: 0; transform: translateY(6px); } }
 
-/* Recording now */
+/* Active: a heading per section, the recordings' cards, then one row per save */
+.asec { margin-bottom: 20px; }
+.asec h3 { margin: 0 0 8px; font-size: var(--f-s); color: var(--c-textDim); letter-spacing: .06em; text-transform: uppercase; }
+.plist { border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surfaceRaised); padding: 2px 12px; }
+/* one save: as in dock/dock.css, with more room */
+.prow { display: flex; align-items: center; gap: 12px; padding: 10px 0; animation: cardIn var(--m-slow) var(--e-out) both; }
+.prow + .prow { border-top: 1px solid var(--c-line); }
+.pshot { flex: none; width: 80px; height: 45px; border-radius: 7px; background: var(--c-button) center / cover no-repeat; }
+.pmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ptop, .pline { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.pname { flex: 1; min-width: 0; font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.psite { flex: none; max-width: 40%; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .pct { flex: none; min-width: 4ch; text-align: right; font-family: var(--f-mono); font-size: var(--f-s); }
+.pline { min-height: 26px; }
+.pwhat { flex: 0 1 auto; min-width: 0; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pline .jbar { flex: 1; min-width: 40px; }
+.pline .btn.small { margin-left: auto; }
+.pdrop { width: 26px; height: 26px; }
+.prow.done .pwhat { color: var(--c-covered); }
+.prow.failed .pwhat { flex: 1; color: var(--c-danger); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+.prow.stuck .pwhat { color: var(--c-stall); }
+.jbar { position: relative; height: 4px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.jbar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: var(--r-pill); background: var(--c-accent); transition: width .5s linear; }
+.jbar.busy i { width: 30% !important; animation: slide var(--m-slide) ease-in-out infinite; }
+@keyframes slide { from { left: -30%; } to { left: 100%; } }
+.prow.stuck .jbar i { background: var(--c-stall); }
+
 .live-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .lcard { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--c-line); border-left: 3px solid var(--c-rec); border-radius: 12px; background: var(--c-surfaceRaised); animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(var(--i, 0) * 45ms); }
 .lcard.paused { border-left-color: var(--c-stall); }
@@ -184,7 +210,22 @@ button.sw.custom.on { border-color: var(--c-accent); }
   background: linear-gradient(125deg, color-mix(in srgb, var(--c-accent) 22%, var(--c-scrim)), var(--c-scrim) 55%, color-mix(in srgb, var(--c-rec) 18%, var(--c-scrim)));
 }
 
-/* Saves running now, above every tab (the dock shows them only in its own tab) */
+/* The file name's parts: a chip each, moved with its arrows */
+.srow.stack { flex-direction: column; align-items: stretch; gap: 8px; }
+.nparts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.npl { display: contents; }
+.npart { display: inline-flex; align-items: center; height: 28px; padding: 0 3px; border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-surface); }
+.npart b { padding: 0 4px; font-size: var(--f-s); font-weight: var(--f-medium); white-space: nowrap; }
+.npart button { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--c-textDim); cursor: pointer; display: grid; place-items: center; transition: background var(--m-fast), color var(--m-fast); }
+.npart button:hover { background: var(--c-button); color: var(--c-text); }
+.npart button:disabled { opacity: .3; background: transparent; cursor: default; }
+.npart button.x:hover { color: var(--c-danger); }
+.nex b { color: var(--c-text); font-family: var(--f-mono); font-weight: var(--f-medium); overflow-wrap: anywhere; }
+.opt.tick i { width: 14px; height: 14px; flex: none; border: 1.5px solid var(--c-lineStrong); border-radius: 4px; }
+.opt.tick.on i { border-color: var(--c-accent); background: var(--c-accent); box-shadow: inset 0 0 0 2px var(--c-surfaceRaised); }
+.opt:disabled { opacity: .5; cursor: default; }
+
+/* Saves running now, above every other tab (Active lists them in full) */
 .saving { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised); }
 .saving h3 { margin: 0 0 8px; font-size: var(--f-s); color: var(--c-textDim); letter-spacing: .06em; text-transform: uppercase; }
 .sjob { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 6px 0; }
@@ -230,9 +271,8 @@ button.sw.custom.on { border-color: var(--c-accent); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .toast i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 10px var(--c-accent); flex: none; }
 
-/* who sees what: a phone hides the computer's rows; Recording now is computer-only */
+/* who sees what: a phone hides the computer's rows */
 html.mobile .pc-only, html:not(.mobile) .ph-only { display: none !important; }
-html.mobile [data-tab="now"] { display: none !important; }
 
 /* ------------------------------------------------------------ narrow: the phone hub */
 
@@ -283,6 +323,10 @@ html.narrow #setBody .group { display: none; margin: 0; animation: slideIn var(-
 html.narrow #setBody .group.open { display: block; }
 html.narrow .group h3, html.narrow .group .gsub { display: none; }
 html.narrow .srow { flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px; }
+html.narrow .srow.stack { flex-wrap: nowrap; }
+html.narrow .npart { height: 36px; }
+html.narrow .npart button { width: 32px; height: 32px; }
+html.narrow .pshot { width: 64px; height: 36px; }
 html.narrow .srow .txt { min-width: 62%; }
 html.narrow .srow .ctl { flex-wrap: wrap; }
 html.narrow .lookrow { flex-direction: column; align-items: stretch; }
@@ -294,6 +338,6 @@ html.narrow .toast { bottom: 80px; }
 /* ------------------------------------------------------------ animations setting */
 
 html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; }
-html.motion-reduced .pane, html.motion-reduced .lcard, html.motion-reduced .urow, html.motion-reduced .hitem { animation: none; }
+html.motion-reduced .pane, html.motion-reduced .prow, html.motion-reduced .lcard, html.motion-reduced .urow, html.motion-reduced .hitem { animation: none; }
 html.motion-reduced .hitem:hover { transform: none; }
 .lcard.still, .urow.still { animation: none; }

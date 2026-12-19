@@ -236,11 +236,11 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .card-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .card-meta .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chev { flex: none; color: var(--c-textDim); font-size: var(--f-s); transition: transform var(--m-med) var(--e-out); }
-.card.open .chev, .loose.open .chev { transform: rotate(90deg); }
+.card.open .chev, .loose.open .chev, .proc.open .chev { transform: rotate(90deg); }
 .mini { position: relative; height: 3px; background: var(--c-missing); overflow: hidden; }
 .mini i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
 .cb { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--m-med) var(--e-emph); }
-.card.open .cb, .loose.open .cb { grid-template-rows: 1fr; }
+.card.open .cb, .loose.open .cb, .proc.open .cb { grid-template-rows: 1fr; }
 .cb > div { overflow: hidden; min-height: 0; }
 
 .card-body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-top: 1px solid var(--c-line); }
@@ -281,18 +281,16 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .trow .label { width: 34px; }
 .tin { width: 62px; height: 26px; border-radius: 6px; border: 1px solid var(--c-line); background: var(--c-button); padding: 0 6px; font-family: var(--f-mono); font-size: var(--f-s); text-align: center; outline: none; user-select: text; }
 .tin:focus { border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accentSoft); }
-.tsave { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsave b { color: var(--c-text); font-weight: var(--f-medium); }
 .parts { display: flex; gap: 5px; flex-wrap: wrap; }
 .parts:empty { display: none; }
 .part { display: inline-flex; align-items: center; gap: 4px; font: 550 10.5px var(--f-mono); padding: 2px 7px; border-radius: 999px; background: var(--c-coveredSoft); color: var(--c-covered); animation: pillIn var(--m-med) var(--e-spring); }
 .part::before { content: '\2713'; }
 
 /* Re-pass (optional): rough parts of a recording */
-.rough { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--c-stall); border-radius: var(--r-s); background: var(--c-stallSoft); animation: drop var(--m-med) var(--e-out); }
+.rough-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--c-stall); border-radius: var(--r-s); background: var(--c-stallSoft); animation: drop var(--m-med) var(--e-out); }
 .rough-t { display: flex; align-items: center; gap: 6px; color: var(--c-stall); font-size: var(--f-s); }
 .rough-i { width: 8px; height: 8px; border-radius: 2px; flex: none; background: repeating-linear-gradient(135deg, var(--c-stall) 0 2px, var(--c-roughLine) 2px 4px); }
-.rough .actions { gap: 6px; }
+.rough-box .actions { gap: 6px; }
 
 .grid { display: grid; grid-template-columns: 52px 1fr; gap: var(--s-2); align-items: center; }
 .label { color: var(--c-textDim); }
@@ -316,8 +314,8 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .nm:focus { border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accentSoft); }
 .undo { position: absolute; right: 3px; width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--c-textDim); cursor: pointer; font-size: var(--f-l); }
 .undo:hover { background: var(--c-buttonHover); color: var(--c-text); }
-.detected, .saveas { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.saveas b { color: var(--c-text); font-weight: var(--f-medium); }
+.detected { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saveas b, .tsave b { color: var(--c-text); font-weight: var(--f-medium); overflow-wrap: anywhere; }
 .card-name.flash { animation: nameflash .6s ease-out; }
 @keyframes nameflash { from { color: var(--c-accent); } to { color: inherit; } }
 
@@ -380,6 +378,33 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .ur-top { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .ur-acts { display: flex; align-items: center; gap: 6px; }
 .ur-acts .sp { flex: 1; }
+
+/* ------------------------------------------------------------ the Processing strip, above the footer */
+
+.proc { flex: none; display: flex; flex-direction: column; padding: 6px var(--s-3); border-top: 1px solid var(--c-line); background: var(--c-surface); animation: drop var(--m-med) var(--e-out); }
+.proc .fold { min-height: 22px; }
+.proc .fold .sub { margin-left: auto; font-family: var(--f-mono); }
+.proc .fold .sub:empty + .chev { margin-left: auto; }
+.proc .fold .sub:not(:empty) + .chev { margin-left: 0; }
+.proc-l { visibility: hidden; transition: visibility var(--m-med); }
+.proc.open .proc-l { visibility: visible; max-height: min(176px, 18vh); overflow-y: auto; scrollbar-width: thin; }
+/* one save: as in hub/hub.css */
+.prow { display: flex; align-items: center; gap: var(--s-2); padding: 6px var(--s-1); animation: cardIn var(--m-slow) var(--e-out) both; }
+.prow + .prow { border-top: 1px solid var(--c-line); }
+.pshot { flex: none; width: 48px; height: 27px; border-radius: 4px; background: var(--c-button) center / cover no-repeat; }
+.pmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ptop, .pline { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.pname { flex: 1; min-width: 0; font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.psite { flex: none; max-width: 40%; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pline { min-height: 24px; }
+.pwhat { flex: 0 1 auto; min-width: 0; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pline .jbar { flex: 1; min-width: 32px; }
+.pline .btn.small { height: 22px; margin-left: auto; }
+.pdrop { width: 22px; height: 22px; }
+.prow.done .pwhat { color: var(--c-covered); }
+.prow.failed .pwhat { flex: 1; color: var(--c-danger); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+.prow.stuck .pwhat { color: var(--c-stall); }
+.prow.stuck .jbar i { background: var(--c-stall); }
 
 /* ------------------------------------------------------------ menu */
 

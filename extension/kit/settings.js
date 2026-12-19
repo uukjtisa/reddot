@@ -5,6 +5,7 @@
 // onSettings(). Writes go through setSetting(path, value), which merges, so
 // two pages changing different settings never undo each other.
 
+import { cleanParts } from './names.js';
 import { tokens } from './tokens.js';
 
 export const DEFAULTS = {
@@ -13,7 +14,10 @@ export const DEFAULTS = {
     ask: false, // the browser's Save as dialog for each file (PC)
     folder: null, // label of the folder picked with Choose folder (PC), or null for Downloads > RedDot
     phFolder: 'RedDot', // the folder inside Downloads (phones, and the PC fallback name)
-    fileName: 'n', // n: name, s: name + site, d: name + date
+    // File name parts, in order (kit/names.js): for videos with a name, and
+    // for videos without one.
+    named: ['name'],
+    unnamed: ['site', 'date', 'time', 'length'],
   },
   rec: {
     size: 'source', // default output size
@@ -52,7 +56,13 @@ function merge(base, over) {
 }
 
 export function withDefaults(stored) {
-  return merge(DEFAULTS, stored || {});
+  const out = merge(DEFAULTS, stored || {});
+  // Before 1.2.14 the file name was a switch: name, name + site, name + date.
+  const old = stored?.save?.fileName;
+  if (!Array.isArray(stored?.save?.named) && (old === 's' || old === 'd')) out.save.named = ['name', old === 's' ? 'site' : 'date'];
+  out.save.named = cleanParts(out.save.named, true);
+  out.save.unnamed = cleanParts(out.save.unnamed, false);
+  return out;
 }
 
 export async function getSettings() {

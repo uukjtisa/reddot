@@ -1,8 +1,8 @@
 # Design standard
 
 RedDot has three surfaces: the dock (a floating window on the page), the
-sight (the highlight on a video), and the hub page (Recording now,
-Unfinished, History, Settings). Everything they look like comes from one
+sight (the highlight on a video), and the hub page (Active, Unfinished,
+History, Settings). Everything they look like comes from one
 place, so a new control looks like the rest without anyone remembering how.
 The visual reference is the approved round-B mock, `docs/mocks/round-b.html`.
 
@@ -58,12 +58,15 @@ setting's subject, so they stay on under Reduced.
 | Status pill | `.pill` (`.rec`, `.pause`, `.held`, `.rough`, `.ready`, `.done`, `.fast`, `.caught`) | Tinted background in the state's colour, `f-xs` bold caps. State first, then DIRECT. |
 | Thumbnail | `.thumbwrap`, `.thumb`, `.dur` | `tokens.thumb` size (phone 60 × 34), length badge bottom-right in mono. |
 | Coverage bar | `.bar`, `.scale`, `.gaps` | 8 px pill; gaps listed with "go fill". With Trim on: two handles, the selection, typed times, Set to now, Save part, part chips. |
-| Rough parts | `.rough` | Amber box: what looks rough, and that a re-pass is optional. |
+| Rough parts | `.rough-box` | Amber box: what looks rough, and that a re-pass is optional. |
 | Direct-copy box | `.dc` | Dashed, accent wash, inside the card it copies. |
 | Folding block | `.loose` (`.open`), `.fold`, `.cb` | A section label that opens and closes its list: label, count, the cards' arrow. Opens with the cards' grid-rows motion. Folding is kept once the user has chosen. |
 | Found-copy row | `.list li.ur`, `.thumb.q`, `.pill` (`.maybe`) | A direct copy no video could be matched to: first frame (or ♪, ▶, ? when there is none), length and quality in bold, one pill saying what is off about it, its site. Amber only for "may not be a video". Its save row sits under it. |
 | Record button | `.btn.rec`, `.btn.rec.catch`, `.swap` | Starts a recording. Red with a dot when it films the picture ("Record"); violet with a ring and dot when it catches the site's own video ("Catch video"). The label and colour follow the way it will record, and swap with `popIn` when the user switches. |
 | Save row | `.job` (`.stuck`, `.done`, `.failed`) | One per save inside its card; % while measurable, sliding bar while not; amber when stuck. |
+| Processing row | `.prow` (`.stuck`, `.done`, `.failed`), `.pshot`, `.ptop`, `.pline` | A save by itself, whatever tab it is from: picture, name and % on top, then what it is doing, its bar and one button (Cancel, Show, or Try again with ✕ beside it). Built by `kit/processing.js` for the dock and the hub alike, updated in place. Saved stays a minute; failed stays until tried again or dismissed. |
+| Processing strip | `.proc` (`.open`), `.fold` | The dock's list of processing rows, pinned between the list and the footer and hidden when empty. Folds to one line that says how far it is; at most 176 px or 18% of the dock tall, then it scrolls, so the open card keeps the room. |
+| Hub section | `.asec`, `.plist` | A heading with a count over a box of rows (the Active tab). Not shown when it has nothing in it. |
 | Compact button | `.gbtn`, `.btn.small` (`.acc`, `.primary`) | Replaces underlined text links. |
 | Chip | `.chip` (`.on`) | A setting you flip in place (Hold, Auto-record) or a filter. |
 | Menu | `.pop`, `.pop-h`, `.opt`, `.pop-sep`, `.paste` | Scales in from its anchor; a dim heading, one row per choice (bold label, dim address), an optional paste-a-link row. Only when there is more than one choice. |
@@ -71,6 +74,7 @@ setting's subject, so they stay on under Reduced.
 | Sight | `reddot-outline` (`.hl`, `s-*`, `a-*`) | Style × animation, every pair valid. Dashed inner frame on by default, no dimming by default, a tag above (inside when there is no room). |
 | Hub frame | `.hub`, `.hub-top`, `.tabs`, `.tabline`, `.pane` | Computer: tabs with a sliding underline. Under 720 px: a title bar with a back arrow, tabs evenly spaced at the bottom, settings as a list you tap into. |
 | Setting row | `.group`, `.srow`, `.txt`, `.ctl`, `.tg`, `.seg`, `.select` | Title, one dim line, the control on the right. Additive switches are toggles; one-of choices are segmented. |
+| Name-part chip | `.srow.stack`, `.nparts`, `.npart`, `.nex` | An ordered list the user builds: one chip per part, ‹ and › move it a place (greyed at the ends, focus stays on the arrow), ✕ takes it out, + Add opens a menu of every part with a tick on the ones in use. The menu stays open while picking. A live example sits under the chips. Never by dragging. |
 | Signature About | `vendor/signature-about` | The maker's card, ported unchanged from the skill; RedDot maps its palette into the card's nine variables and never restyles it. |
 
 ## The checker

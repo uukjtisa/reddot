@@ -13,7 +13,7 @@ import { muxSession } from './mux.js';
 import { muxCaught } from './mux-caught.js';
 import { downloadHls, downloadDash, downloadFile, downloadPair } from './fastpath.js';
 import { firstFrame } from './peek.js';
-import { outputName, partSuffix } from '../kit/names.js';
+import { legacyBase, outputName, partSuffix } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { getHandle, writeInto } from '../kit/fs-store.js';
 
@@ -58,15 +58,18 @@ function progress(job, phase, pct, extra = {}) {
 // folder when there is one and the browser still allows writing to it (no
 // Save as dialog asked for), else Downloads > the RedDot folder. The worker
 // hears which, so the dock can say when it fell back.
-async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '' } = {}) {
+// file: the name the dock showed; a recording from before names had parts
+// has none, and gets one from its title.
+async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', file = '' } = {}) {
   const set = await getSettings();
-  const parts = { partial: !!extra.partial, suffix: partSuffix(job.range), format: set.save.fileName, site, ext };
+  const parts = { partial: !!extra.partial, suffix: partSuffix(job.range), ext };
+  const base = file || legacyBase(set.save, title, site);
   let fellBack = false;
   if (set.save.folder && !set.save.ask) {
     try {
       const dir = await getHandle('save');
       if (dir && (await dir.queryPermission({ mode: 'readwrite' })) === 'granted') {
-        const name = await writeInto(dir, outputName(title, { ...parts, folder: '' }), blob);
+        const name = await writeInto(dir, outputName(base, { ...parts, folder: '' }), blob);
         chrome.runtime.sendMessage({ to: 'sw', op: 'saved-direct', jobId: job.jobId, sessionId: job.sessionId || null, path: `${set.save.folder}/${name}`, bytes: blob.size, ...extra }).catch(() => {});
         return;
       }
@@ -76,7 +79,7 @@ async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '' }
       fellBack = true;
     }
   }
-  const filename = outputName(title, { ...parts, folder: set.save.phFolder || 'RedDot' });
+  const filename = outputName(base, { ...parts, folder: set.save.phFolder || 'RedDot' });
   const url = URL.createObjectURL(blob);
   urls.add(url);
   chrome.runtime.sendMessage({ to: 'sw', op: 'download', jobId: job.jobId, sessionId: job.sessionId || null, url, filename, bytes: blob.size, fellBackFolder: fellBack, ...extra }).catch(() => {});
@@ -103,7 +106,7 @@ async function save(job) {
     result.blob,
     session.title,
     { recorded: result.recorded, partial: result.partial, finish: !!job.finish, part: !!job.range },
-    { site: session.key?.host || '' },
+    { site: session.key?.host || '', file: session.file || '' },
   );
 }
 
@@ -114,7 +117,7 @@ async function fastpath(job) {
   const get = { dash: downloadDash, hls: downloadHls, file: job.audioUrl ? downloadPair : downloadFile }[job.kind] || downloadHls;
   const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, only: job.only || null, from: job.from || null });
   progress(job, 'writing', 1);
-  await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '' });
+  await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '', file: job.file || '' });
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {

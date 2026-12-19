@@ -77,6 +77,12 @@ pause doesn't end up in the file. When you save, you get an MP4.
   offers to copy it as it is, without recording. Each video is offered only its own copy, and picture
   and sound sent apart are put back together. Copies it can't match to a video are listed under **Also
   found**, each with its first frame.
+- **You see what's running** - every download and build is listed at the bottom of the dock and on the
+  hub's **Active** tab, from every tab, until it's saved. A clip you scrolled past or a tab you closed
+  doesn't take its download with it.
+- **File names you choose** - a video with no name is saved as its site, date, time and length instead of
+  "Video 1". Pick the parts and their order in Settings, with one list for videos that have a name and
+  one for those that don't.
 - **Hover tool** - hover mode catches previews (feeds, thumbnails that play on hover) into the dock,
   holds them playing and records them. Alt+Shift+D grabs the video under the pointer. On a phone:
   press and hold.
@@ -121,22 +127,31 @@ copy</b> of the stream the page plays, part way through
 
 <p align="center">
   <img src="docs/screenshots/pill.png" width="49%" alt="The dock minimised to its pill in the corner of the page while it records: REC, the recorded time and a ring for how much is recorded">
-  <img src="docs/screenshots/hub-history.png" width="49%" alt="The hub page's History: saved recordings and direct copies as a grid, each with its length, size and when it was saved">
+  <img src="docs/screenshots/hub-active.png" width="49%" alt="The hub page's Active tab: a file being built at 41%, a download at 62%, and one that failed, with Try again">
 </p>
 
 <p align="center"><sub>
-<b>Minimised</b> to a pill that keeps counting &middot; the <b>hub</b>, with the history of
-everything saved
+<b>Minimised</b> to a pill that keeps counting &middot; the hub's <b>Active</b> tab: everything
+being built and downloaded, from every tab
 </sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/phone-dock.png" width="24%" alt="The dock on a phone, recording the video above it">
-  <img src="docs/screenshots/phone-appearance.png" width="24%" alt="Appearance on a phone: theme, palette, and the highlight's style, animation, colour and thickness with a live preview">
+  <img src="docs/screenshots/hub-history.png" width="49%" alt="The hub page's History: saved recordings and direct copies as a grid, each with its length, size and when it was saved">
   <img src="docs/screenshots/about.png" width="49%" alt="About: the RedDot card, Support, Report a problem, Source, Licence, the libraries it is built on, and the version with the update check">
 </p>
 
 <p align="center"><sub>
-On a <b>phone</b>: the dock and the hub's settings &middot; <b>About</b>, with the update check
+<b>History</b> of everything saved &middot; <b>About</b>, with the update check
+</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/phone-dock.png" width="24%" alt="The dock on a phone, recording the video above it">
+  <img src="docs/screenshots/phone-active.png" width="24%" alt="The hub's Active tab on a phone: a build, a download and a failed one">
+  <img src="docs/screenshots/phone-appearance.png" width="24%" alt="Appearance on a phone: theme, palette, and the highlight's style, animation, colour and thickness with a live preview">
+</p>
+
+<p align="center"><sub>
+On a <b>phone</b>: the dock, the Active tab and the settings
 </sub></p>
 
 <p align="center"><sub>

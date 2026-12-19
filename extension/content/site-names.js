@@ -13,6 +13,24 @@ const text = (el) => clean(el?.textContent);
 
 // "Some title | Messenger" -> "Some title"; "(3) Inbox" -> "Inbox".
 const SITE_SUFFIX = /\s*[|\-–—•·/]\s*(YouTube|TikTok|X|Twitter|Facebook|Instagram|Messenger|Reddit|Vimeo|Twitch|Dailymotion|Bilibili)\s*$/i;
+// A page title that names the site, not a video: the bare name, the name
+// with its slogan ("TikTok - Make Your Day"), or a feed's own title (a feed
+// is titled for itself, whatever it is playing). TikTok never titles the page
+// for the clip on screen in a feed, and its address already reads like the
+// clip's own; the caption is what names those.
+const SITE_ONLY = /^(youtube|tiktok|x|twitter|facebook|instagram|reddit|vimeo|twitch|dailymotion|bilibili|home|watch|explore|for you|following)$/i;
+const SITE_LED = /^([a-z]+)\s*[|\-–—•·:]\s/i;
+const FEED_HOST = /(^|\.)(youtube|twitter|x|facebook|instagram|reddit)\.com$/;
+const FEED_PATH = /^\/(home|explore|foryou|following|reels|shorts|feed\/[a-z]+|watch|r\/(all|popular))?\/?$/i;
+export function siteTitle(title, { hostname = '', pathname = '', search = '' } = {}) {
+  const t = clean(title);
+  if (SITE_ONLY.test(t)) return true;
+  const led = SITE_LED.exec(t)?.[1].toLowerCase();
+  if (led && hostname.split('.').slice(0, -1).includes(led)) return true;
+  if (/(^|\.)tiktok\.com$/.test(hostname)) return true;
+  return FEED_HOST.test(hostname) && FEED_PATH.test(pathname) && !/[?&]v=/.test(search);
+}
+
 export const stripSite = (t) => clean(String(t || '').replace(/^\(\d+\+?\)\s*/, '').replace(SITE_SUFFIX, ''));
 
 // A caption made short enough for a file name: trailing hashtags and

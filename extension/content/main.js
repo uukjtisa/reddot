@@ -16,7 +16,7 @@ import { Strip } from './strip.js';
 import { DockHost } from './dock-host.js';
 import { Sight } from './sight.js';
 import { HoverTool } from './hover.js';
-import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, thumbNow, thumbsFor, fingerprint, forgetNames } from './describe.js';
+import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, seenAt, thumbNow, thumbsFor, fingerprint, forgetNames } from './describe.js';
 import { sameVideo, hamming } from '../kit/names.js';
 import { requestKind } from '../kit/media-id.js';
 import { getSettings, onSettings, withDefaults } from '../kit/settings.js';
@@ -220,7 +220,7 @@ async function startRecording(v, opts = {}) {
     rec = make(how === 'catch' ? Catcher : Recorder);
     // An embedded player's own address is a bare player; continuing should
     // open the page around it (the worker fills that in from the tab).
-    const begin = { ...opts, name: opts.name || nameOf(v), link: linkOf(v) || (IS_TOP ? location.href : ''), thumb: thumbNow(v) };
+    const begin = { ...opts, name: opts.name || nameOf(v), seen: seenAt(v), link: linkOf(v) || (IS_TOP ? location.href : ''), thumb: thumbNow(v) };
     try {
       await rec.start(begin);
     } catch (e) {
@@ -450,7 +450,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       break;
     case 'record': {
       const v = findVideo(msg.videoId);
-      if (v) startRecording(v, { fresh: !!msg.fresh, size: msg.size || 'source', sessionId: msg.sessionId || null, name: msg.name || '', max: !!msg.max, how: msg.how || null });
+      if (v) startRecording(v, { fresh: !!msg.fresh, size: msg.size || 'source', sessionId: msg.sessionId || null, name: msg.name || '', file: msg.file || '', unnamed: !!msg.unnamed, max: !!msg.max, how: msg.how || null });
       break;
     }
     case 'stop': {

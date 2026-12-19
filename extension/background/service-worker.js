@@ -18,7 +18,7 @@ import { fromB64 } from '../kit/b64.js';
 import { sameVideo } from '../kit/names.js';
 import { Timeline } from '../content/timeline.js';
 import { attached, enqueue, broadcast, settle, liveTabs, filmedTabs, sessionValue } from './state.js';
-import { startSave, startFastpath, cancelJob, handOff, listJobs, noteSinkJob, savedDirect } from './jobs.js';
+import { startSave, startFastpath, cancelJob, retryJob, dropJob, handOff, listJobs, noteSinkJob, savedDirect } from './jobs.js';
 import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup } from './extras.js';
 import { checkUpdate } from './updates.js';
 import { allowReading, dropTabRules } from './net.js';
@@ -192,6 +192,8 @@ async function openSession(msg, port, tabId) {
     if (holder && holder.port !== port && holder.tabId !== tabId) return { error: 'busy', message: 'This video is being recorded in another tab.' };
     const patch = { state: 'recording', tabId, closedAt: null, links: noteLinks(s.links, seenLinks(port, tab.url, msg.link)) };
     if (!s.thumb && msg.thumb) patch.thumb = msg.thumb;
+    if (!s.file && msg.file) patch.file = msg.file;
+    if (!s.seen && msg.seen) patch.seen = msg.seen;
     await store.patchSession(s.id, patch);
     broadcast({ type: 'sessions-changed' });
     return { session: { ...s, ...patch }, resumed: true };
@@ -206,6 +208,9 @@ async function openSession(msg, port, tabId) {
     // page title alone would give every recording the same name.
     title: msg.name || tab.title || msg.pageTitle || msg.key.host || 'video',
     name: msg.name || '',
+    file: msg.file || '', // the file's name as the dock showed it (Settings > File name)
+    unnamed: !!msg.unnamed, // the page gave it no name: `name` is made of its parts
+    seen: msg.seen || Date.now(), // when the video showed up: the Time in its name
     link: msg.link || tab.url || msg.key.url,
     pageUrl: tab.url || msg.key.url,
     links: noteLinks(null, seenLinks(port, tab.url, msg.link, true)),
@@ -277,6 +282,9 @@ async function summaries() {
         title: s.title,
         name: s.name || '',
         typed: !!s.typed,
+        file: s.file || '',
+        unnamed: !!s.unnamed,
+        seen: s.seen || s.created || 0,
         key: s.key,
         method: s.method || 'rec',
         link: s.link || s.pageUrl || s.key?.url || null,
@@ -495,7 +503,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'rename': {
         const name = String(msg.name || '').replace(/\s+/g, ' ').trim().slice(0, 140);
         if (!name || !msg.sessionId) return { ok: false };
-        await enqueue(msg.sessionId, () => store.patchSession(msg.sessionId, { name, title: name, typed: !!msg.typed }));
+        await enqueue(msg.sessionId, () => store.patchSession(msg.sessionId, { name, title: name, typed: !!msg.typed, unnamed: !!msg.unnamed, ...(msg.file ? { file: String(msg.file).slice(0, 200) } : {}) }));
         broadcast({ type: 'sessions-changed' });
         return { ok: true };
       }
@@ -510,7 +518,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'peek':
         return peek(msg.candidate, msg.referrer || '');
       case 'fastpath':
-        return { jobId: await startFastpath(msg.candidate, { title: msg.title, tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '', sound: !!msg.sound }) };
+        return { jobId: await startFastpath(msg.candidate, { title: msg.title, file: msg.file || '', tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '', sound: !!msg.sound, thumb: msg.thumb || '' }) };
       case 'allow-reading': {
         // A page agent found its video unreadable (served from another site
         // without CORS): answer for that host so a reload can read it.
@@ -520,6 +528,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       }
       case 'cancel-job':
         return cancelJob(msg.jobId);
+      case 'retry-job':
+        return retryJob(msg.jobId);
+      case 'drop-job':
+        return dropJob(msg.jobId);
       case 'reload':
         // "reload extension": reopen a fresh dock in this tab afterwards,
         // as if the user had closed it and clicked the icon again.

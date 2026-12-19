@@ -14,13 +14,14 @@
 import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme, watchSystem } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, withDefaults } from '../kit/settings.js';
-import { clock, sameVideo, streamKey, titleFromUrl, safeTitle, copyExt, partSuffix } from '../kit/names.js';
+import { clock, sameVideo, streamKey, titleFromUrl, copyExt, partSuffix, fileBase, siteOf } from '../kit/names.js';
 import { classify, listed, meaningful } from '../kit/shapes.js';
 import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
 import { coarse, coarsePoints } from '../kit/ranges.js';
 import { copyKey, requestKind } from '../kit/media-id.js';
 import { assignStreams, leftOver } from '../kit/match.js';
+import { processing, running, paintRows, watchStill, ENDED } from '../kit/processing.js';
 import { createLoose } from './loose.js';
 import { createWindow } from './window.js';
 
@@ -35,7 +36,7 @@ const GRAB_WAIT_MS = 1500; // a grab waits this long for a direct copy before it
 const TRIMS_KEY = 'trims';
 const MAX_KEY = 'catchMax'; // Max was on when the last catch was left
 const HOW_KEY = 'recordHow'; // 'rec': film it, even where it could be caught
-const ENDED = new Set(['saved', 'error', 'cancelled', 'skipped']);
+const FOLD_KEY = 'procFold'; // the Processing strip, folded to one line
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -67,7 +68,7 @@ const S = {
   cands: [],
   candSig: '',
   candAt: 0,
-  jobs: new Map(), // jobId -> job (+ seenAt)
+  jobs: new Map(), // jobId -> job (+ seenAt), of every tab
   jobCard: new Map(), // jobId -> card key or `u:${sessionId}` (an Unfinished row)
   sessCard: new Map(), // sessionId -> card key it was last shown on
   moved: new Map(), // jobId -> { pct, at }: when its progress last changed
@@ -83,7 +84,8 @@ const S = {
   kept: new Map(), // the video's link or source -> its typed name (storage.local, survives a reload)
   typedOwner: new Map(), // card key -> name keys typed on it
   seen: new Map(), // card key -> last time it was on the page
-  renamed: new Map(), // sessionId -> the detected name last sent to it
+  renamed: new Map(), // sessionId -> the name last sent to it
+  firsts: new Map(), // card key and source -> when the dock first saw it
   settings: withDefaults(null),
   hover: false,
   caught: new Map(), // card key -> { at, name }
@@ -179,10 +181,16 @@ function forgetGoneNames(list) {
   }
 }
 
-// The best detected name, before it is made unique.
+// What a card is called when nothing on the page names its video. Its file
+// gets a name made of parts instead (autoName).
+const NO_NAME = /^(Embedded player|Main player|Recording|Video \d+)( · .*)?$/;
+
+// The best detected name, before it is made unique. Says on the card
+// (c.unnamed) when there was none to find.
 function detectedName(c) {
   const v = c.v;
   const s = c.sessionId ? sessionById(c.sessionId) : null;
+  c.unnamed = false;
   if (v) {
     const own = v.from && v.from !== 'page' ? v.name : '';
     if (own) return own;
@@ -194,7 +202,9 @@ function detectedName(c) {
     if (v.who) return v.who;
   }
   const n = c.w?.name || (s && !s.typed ? s.name : '') || c.st?.name || '';
-  if (n) return n;
+  const made = !!(s?.unnamed || c.st?.unnamed) || NO_NAME.test(n);
+  if (n && !(v && made)) return n;
+  c.unnamed = true;
   if (!v) return s?.title || 'Recording';
   if (c.frameId !== 0) return 'Embedded player';
   return v.main ? 'Main player' : `Video ${c.index}`;
@@ -225,6 +235,45 @@ function nameCards(list) {
     }
   }
 }
+
+// ---- what its file is called (Settings > File name)
+
+// For what has no time of its own: a found copy, or a video whose page still
+// runs an older RedDot's script.
+function firstSeen(key) {
+  if (!S.firsts.has(key)) S.firsts.set(key, Math.max(Date.now(), 1 + Math.max(0, ...S.firsts.values())));
+  return S.firsts.get(key);
+}
+
+function nameInfo(c) {
+  const v = c.v || c.facts || {};
+  const s = c.sessionId ? sessionById(c.sessionId) : null;
+  return {
+    site: siteOf(S.frames.get(0)?.frameUrl || ''),
+    at: s?.seen || v.seen || firstSeen(`${c.key}|${v.src || ''}`),
+    duration: v.duration,
+    width: v.width,
+    height: v.height,
+    who: v.who,
+    page: S.pageTitle || '',
+  };
+}
+// A name made of parts, for a video the page says nothing about.
+const autoName = (c) => fileBase(S.settings.save.unnamed, nameInfo(c));
+// The name box's text until something is typed in it.
+const untypedName = (c) => (c.unnamed && (c.v || c.facts) ? autoName(c) : c.detected || '');
+const boxName = (c) => typedFor(c) || untypedName(c);
+// The file's name, without its ending.
+function fileOf(c) {
+  const typed = typedFor(c);
+  if (!typed && c.unnamed && (c.v || c.facts)) return autoName(c);
+  if (!c.v && !c.facts) {
+    const s = c.sessionId ? sessionById(c.sessionId) : null;
+    if (s?.file && !typed) return s.file;
+  }
+  return fileBase(S.settings.save.named, { ...nameInfo(c), name: typed || c.detected });
+}
+const namesOf = (c) => ({ name: boxName(c), file: fileOf(c), unnamed: !!c.unnamed });
 
 // ------------------------------------------------------------ messaging
 
@@ -258,6 +307,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     case 'job':
       noteJob(msg);
       break;
+    case 'job-gone':
+      S.jobs.delete(msg.jobId);
+      break;
     case 'sessions-changed':
       if (msg.gone) S.discarding.add(msg.gone);
       refreshSessions();
@@ -284,6 +336,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         S.open = key;
         S.openByUser = true;
         if (win?.min) win.restore();
+        scrollToCard(key);
         toast(`Grabbed · ${msg.name || 'video'}`);
       } else if (fresh && !msg.quiet) {
         toast(`Caught · ${msg.name || 'preview'}${msg.auto ? ' · recording' : ''}`);
@@ -319,14 +372,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   render();
 });
 
-function jobIsMine(job) {
-  if (S.jobs.has(job.jobId) || S.jobCard.has(job.jobId)) return true;
-  if (job.tabId === tabId) return true;
-  return !!job.sessionId && (S.sessCard.has(job.sessionId) || S.sessions.some((s) => s.id === job.sessionId));
-}
-
 function noteJob(job) {
-  if (!jobIsMine(job)) return;
   const was = S.jobs.get(job.jobId);
   if (was && ENDED.has(was.phase) && job.phase && !ENDED.has(job.phase)) return;
   const next = { ...was, ...job, seenAt: Date.now() };
@@ -345,7 +391,7 @@ function noteJob(job) {
   if (ENDED.has(job.phase) && was?.phase !== job.phase) refreshSessions();
 }
 
-const activeJob = (j) => !!j && !ENDED.has(j.phase);
+const activeJob = running;
 
 async function pollJobs() {
   if (![...S.jobs.values()].some(activeJob)) return;
@@ -628,21 +674,26 @@ function cardName(c) {
 }
 
 // A recording that nobody named follows the detected name as it improves
-// (a caption that loads after the video, say); a typed one never changes.
+// (a caption that loads after the video, say), and every recording's file
+// follows the parts picked in Settings; a typed name never changes.
 function followNames(list) {
   for (const c of list) {
-    if (!c.sessionId || typedFor(c)) continue;
+    if (!c.sessionId || !c.v || renameTimers.has(c.sessionId)) continue;
     const s = sessionById(c.sessionId);
-    if (!s || s.typed || s.name === c.detected || S.renamed.get(c.sessionId) === c.detected) continue;
-    S.renamed.set(c.sessionId, c.detected);
-    toSw({ op: 'rename', sessionId: c.sessionId, name: c.detected, typed: false }).catch(() => {});
+    if (!s) continue;
+    const want = namesOf(c);
+    if (s.name === want.name && s.file === want.file) continue;
+    const sig = `${want.name}|${want.file}`;
+    if (S.renamed.get(c.sessionId) === sig) continue;
+    S.renamed.set(c.sessionId, sig);
+    toSw({ op: 'rename', sessionId: c.sessionId, ...want, typed: !!typedFor(c) }).catch(() => {});
   }
 }
 
 const renameTimers = new Map();
 function setTyped(c, name) {
   const clean = name.replace(/\s+/g, ' ').trim();
-  const typed = clean && clean !== c.detected ? clean : '';
+  const typed = clean && clean !== untypedName(c) ? clean : '';
   const keys = [videoNameKey(c), sessionNameKey(c)].filter(Boolean);
   for (const k of keys) {
     if (typed) S.typed.set(k, typed);
@@ -661,7 +712,13 @@ function setTyped(c, name) {
     const sid = c.sessionId;
     S.renamed.delete(sid);
     clearTimeout(renameTimers.get(sid));
-    renameTimers.set(sid, setTimeout(() => toSw({ op: 'rename', sessionId: sid, name: typed || c.detected, typed: !!typed }).catch(() => {}), 300));
+    renameTimers.set(
+      sid,
+      setTimeout(() => {
+        renameTimers.delete(sid);
+        toSw({ op: 'rename', sessionId: sid, ...namesOf(c), typed: !!typed }).catch(() => {});
+      }, 300),
+    );
   }
 }
 
@@ -778,6 +835,7 @@ function makeCard(key) {
     S.open = S.open === key ? null : key;
     S.openByUser = true;
     render();
+    if (S.open === key) scrollToCard(key);
   };
   e.head.onmouseenter = () => {
     if (e.model?.v && !touch()) toFrame(e.model.frameId, { type: 'highlight', videoId: e.model.v.id, name: cardName(e.model) });
@@ -931,9 +989,35 @@ function eligibleForAll(m) {
   return m.list.filter((c) => c.v && !c.st && !c.v.paused && c.v.vis >= 0.3 && c.v.width > 0 && !c.v.drm && !c.v.live);
 }
 
+// Brings a card into view and stays with it while it unfolds: its buttons are
+// in the part that is still closed when it is opened. A card taller than the
+// list shows its top.
+const FOLLOW_MS = 900;
+let following = 0;
 function scrollToCard(key) {
-  requestAnimationFrame(() => cardEls.get(key)?.root.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  const me = ++following;
+  const list = $('scroll');
+  const t0 = performance.now();
+  const still = document.documentElement.classList.contains('motion-off');
+  const step = () => {
+    const root = cardEls.get(key)?.root;
+    const age = performance.now() - t0;
+    if (me !== following || age > FOLLOW_MS) return;
+    if (root?.isConnected) {
+      const edge = parseFloat(getComputedStyle(list).paddingTop) || 0;
+      const box = list.getBoundingClientRect();
+      const at = root.getBoundingClientRect();
+      const head = at.top - edge - box.top; // above the list's edge when negative
+      const foot = at.bottom + edge - box.bottom;
+      const by = head < 0 ? head : Math.max(0, Math.min(foot, head));
+      if (by) list.scrollTop += still || Math.abs(by) < 3 ? by : by * 0.3;
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
+// The user's own scrolling wins.
+for (const ev of ['wheel', 'touchstart', 'pointerdown']) $('scroll').addEventListener(ev, () => (following += 1), { passive: true, capture: true });
 
 // ------------------------------------------------------------ open card body
 
@@ -1163,7 +1247,7 @@ function renderTrim(c) {
   for (const i of [$('tinS'), $('tinE')]) if (document.activeElement !== i) i.value = clock(t[i.dataset.h]);
   const missing = missingIn(cardSummary(c), t.s, t.e);
   setText($('tsum'), `Part is ${clock(t.e - t.s)} long · ${missing > 0.5 ? `${clock(missing)} of it not recorded yet` : 'all of it recorded'}`);
-  setText($('tsave').querySelector('b'), `${safeTitle(cardName(c))}${partSuffix({ from: t.s, to: t.e })}.mp4`);
+  setText($('tsave').querySelector('b'), `${fileOf(c)}${partSuffix({ from: t.s, to: t.e })}.mp4`);
   const html = t.parts.join('|');
   if ($('parts').dataset.h !== html) {
     $('parts').dataset.h = html;
@@ -1205,13 +1289,13 @@ function renderName(c) {
   const typed = typedFor(c);
   // Never overwrite what is being typed.
   if (document.activeElement !== box) {
-    const want = typed || c.detected || '';
+    const want = boxName(c);
     if (box.value !== want) box.value = want;
   }
-  box.placeholder = c.detected || 'Name';
+  box.placeholder = untypedName(c) || 'Name';
   show($('nameUndo'), !!typed);
   show($('nameDetected'), !!typed);
-  setText($('nameDetected'), `detected: ${c.detected || 'nothing yet'}`);
+  setText($('nameDetected'), `${c.unnamed ? 'without a name' : 'detected'}: ${untypedName(c) || 'nothing yet'}`);
 }
 
 function renderControls(c) {
@@ -1266,7 +1350,7 @@ function renderActions(c) {
         S.errors.delete(`${c.frameId}:${v.id}`);
         S.open = c.key;
         S.openByUser = true;
-        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, name: cardName(c), max: S.max, how: howFor(v) });
+        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), max: S.max, how: howFor(v) });
       };
       box.replaceChildren(go);
     }
@@ -1277,7 +1361,7 @@ function renderActions(c) {
     if (row.dataset.id !== `${c.key}|${cont.id}`) {
       row.dataset.id = `${c.key}|${cont.id}`;
       const over = el('button', { className: 'link', textContent: 'start over instead' });
-      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, name: cardName(c), max: S.max, how: howFor(v) });
+      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), max: S.max, how: howFor(v) });
       row.replaceChildren('An unfinished recording of this video exists. ', over);
     }
   } else {
@@ -1362,13 +1446,31 @@ const hostOf = (url) => {
 };
 const runningCopy = (key) => [...S.jobs.values()].find((j) => j.candKey === key && activeJob(j)) || null;
 
+// A card's picture, for the save's own row: kept with the save, so it has to
+// be the picture itself and not this dock's link to it.
+async function pictureOf(c) {
+  const url = c.thumb || (c.v ? S.thumbs.get(`${c.frameId}:${c.v.id}`)?.url : '') || '';
+  if (!url.startsWith('blob:')) return url;
+  try {
+    const blob = await (await fetch(url)).blob();
+    return await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = reject;
+      r.readAsDataURL(blob);
+    });
+  } catch {
+    return '';
+  }
+}
+
 async function startCopy(c, cand) {
   // The page playing it is the Referer the video's host expects.
   const referrer = S.frames.get(cand.frameId ?? c.frameId)?.frameUrl || S.frames.get(0)?.frameUrl || '';
-  const res = await toSw({ op: 'fastpath', candidate: cand, title: cardName(c), tabId, duration: cand.duration || c.v?.duration || null, referrer, sound: !!c.v?.sound });
+  const res = await toSw({ op: 'fastpath', candidate: cand, title: boxName(c), file: fileOf(c), tabId, duration: cand.duration || c.v?.duration || null, referrer, sound: !!c.v?.sound, thumb: await pictureOf(c) });
   if (!res?.jobId) return;
   S.jobCard.set(res.jobId, c.key);
-  if (!S.jobs.has(res.jobId)) S.jobs.set(res.jobId, { jobId: res.jobId, candKey: cand.key, direct: true, phase: 'start', started: Date.now(), seenAt: Date.now() });
+  if (!S.jobs.has(res.jobId)) S.jobs.set(res.jobId, { jobId: res.jobId, candKey: cand.key, direct: true, name: boxName(c), phase: 'start', started: Date.now(), seenAt: Date.now() });
   S.moved.set(res.jobId, { pct: 0, phase: 'start', at: Date.now() });
   render();
 }
@@ -1384,7 +1486,7 @@ function renderDirect(c) {
   if (box.hidden) return;
   // The file a copy is saved as: the card's name (the name box).
   show($('dcSaveAs'), ok.length > 0);
-  if (ok.length) setText($('dcSaveAs').querySelector('b'), `${safeTitle(cardName(c))}.${copyExt(ok[0])}`);
+  if (ok.length) setText($('dcSaveAs').querySelector('b'), `${fileOf(c)}.${copyExt(ok[0])}`);
   const go = $('dcGo');
   const rows = $('dcRows');
   if (unread) {
@@ -1542,6 +1644,44 @@ function updateJobRow(node, j, c) {
   show(node.note, !!note);
 }
 
+// ---- the Processing strip: every save going on, from any tab. A card's own
+// save row goes when its video leaves the page; this one stays.
+
+const stillFor = watchStill(tokens.stuckMs);
+async function actJob(what, j) {
+  if (what === 'show') chrome.downloads.show(j.downloadId);
+  if (what === 'cancel') await toSw({ op: 'cancel-job', jobId: j.jobId });
+  if (what === 'drop') await toSw({ op: 'drop-job', jobId: j.jobId });
+  if (what === 'again') {
+    const res = await toSw({ op: 'retry-job', jobId: j.jobId });
+    if (res?.error) toast(res.error);
+    else if (S.jobCard.has(j.jobId)) S.jobCard.set(res.jobId, S.jobCard.get(j.jobId));
+  }
+  await pollJobs();
+  render();
+}
+
+function renderProcessing() {
+  const rows = processing(S.jobs.values());
+  const box = $('proc');
+  const was = box.hidden;
+  show(box, rows.length > 0);
+  if (!rows.length) return;
+  if (was) void box.offsetWidth; // it arrives unfolded, not folding open
+  box.classList.toggle('open', !S.procFold);
+  $('procHead').setAttribute('aria-expanded', String(!S.procFold));
+  setText($('procN'), `· ${rows.length}`);
+  const on = rows.filter(activeJob);
+  const failed = rows.filter((j) => j.phase === 'error').length;
+  const one = on.length === 1 && Number.isFinite(on[0].pct) ? `${Math.round(on[0].pct * 100)}%` : on.length ? `${on.length} running` : '';
+  setText($('procSum'), S.procFold ? [one, failed ? `${failed} failed` : '', !on.length && !failed ? 'saved' : ''].filter(Boolean).join(' · ') : '');
+  paintRows($('procList'), rows, actJob, (j) => ({
+    still: stillFor(j),
+    site: j.from != null && j.from !== tabId ? j.site : '', // only where it isn't this page's
+    thumb: j.sessionId ? sessionById(j.sessionId)?.thumb : '',
+  }));
+}
+
 function renderJobs(c) {
   keyedChildren($('jobs'), jobsFor(c).map((j) => ({ key: j.jobId, j })), makeJobRow, (node, r) => updateJobRow(node, r.j, c));
 }
@@ -1577,7 +1717,7 @@ function runGrab() {
   }
   if (Date.now() - g.at < GRAB_WAIT_MS) return;
   S.grab = null;
-  if (!c.st && c.v.width && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: S.settings.rec.size || 'source', name: cardName(c), how: S.how === 'rec' ? 'rec' : null });
+  if (!c.st && c.v.width && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: S.settings.rec.size || 'source', ...namesOf(c), how: S.how === 'rec' ? 'rec' : null });
 }
 
 // ------------------------------------------------------------ other blocks
@@ -1697,7 +1837,7 @@ function renderUnfinished() {
         const res = await toSw({ op: 'save', sessionId: id, finish: s?.state === 'stopped' });
         if (res?.jobId) {
           S.jobCard.set(res.jobId, `u:${id}`);
-          S.jobs.set(res.jobId, { jobId: res.jobId, sessionId: id, phase: 'start', started: Date.now(), seenAt: Date.now() });
+          S.jobs.set(res.jobId, { jobId: res.jobId, sessionId: id, name: s?.name || s?.title || '', phase: 'start', started: Date.now(), seenAt: Date.now() });
           render();
         }
       };
@@ -1820,6 +1960,7 @@ function render() {
   renderLoose(S.leftOver || [], !!openCard()?.cands.some((x) => x.ok));
   renderOthers();
   renderUnfinished();
+  renderProcessing();
   renderHoverBar();
   renderPill();
   renderFoot();
@@ -1963,6 +2104,11 @@ function wire() {
     toTab({ type: 'release-caught', all: true });
     render();
   };
+  $('procHead').onclick = () => {
+    S.procFold = !S.procFold;
+    chrome.storage.local.set({ [FOLD_KEY]: S.procFold }).catch(() => {});
+    render();
+  };
   $('trimBtn').onclick = () => {
     const c = openCard();
     if (c) toggleTrim(c);
@@ -2048,7 +2194,7 @@ function wire() {
     const c = openCard();
     if (!c) return;
     setTyped(c, '');
-    $('name').value = c.detected || '';
+    $('name').value = untypedName(c);
     render();
   };
   // Reload, then the worker reopens a fresh dock here (as ✕ and the icon would).
@@ -2075,7 +2221,7 @@ function wire() {
     render();
   };
   $('recordAll').onclick = () => {
-    for (const c of eligibleForAll(S.model)) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: $('size').value, name: cardName(c), how: howFor(c.v) });
+    for (const c of eligibleForAll(S.model)) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: $('size').value, ...namesOf(c), how: howFor(c.v) });
   };
   const now = () => {
     scan();
@@ -2131,7 +2277,8 @@ async function init() {
   applyTheme(document.documentElement, S.settings);
   await loadTyped();
   try {
-    const got = await chrome.storage.local.get([TRIMS_KEY, MAX_KEY, HOW_KEY, 'update']);
+    const got = await chrome.storage.local.get([TRIMS_KEY, MAX_KEY, HOW_KEY, FOLD_KEY, 'update']);
+    S.procFold = !!got[FOLD_KEY];
     S.max = !!got[MAX_KEY];
     S.how = got[HOW_KEY] || 'catch';
     for (const [id, t] of Object.entries(got[TRIMS_KEY] || {})) S.trims.set(id, { ...t, on: false });

@@ -77,7 +77,7 @@
           <ul id="gaps" class="gaps"></ul>
         </div>
 
-        <div id="rough" class="rough" hidden>
+        <div id="rough" class="rough-box" hidden>
           <div class="rough-t"><span class="rough-i"></span><b id="roughT"></b></div>
           <div id="roughSub" class="sub"></div>
           <div class="actions"><button id="repass" class="btn small acc">Re-pass them</button><button id="keepAsIs" class="btn small" hidden>Keep as is</button></div>
@@ -154,6 +154,12 @@
         <ul id="unfinishedList" class="list"></ul>
       </section>
     </div>
+
+    <!-- Saves going on now, from every tab: always in view, above the footer. -->
+    <section id="proc" class="proc open" hidden>
+      <button id="procHead" class="sec fold" aria-expanded="true" aria-controls="procBody" title="Files being built and direct copies being downloaded, from every tab"><span class="sec-t">Processing</span><span id="procN" class="sec-t n"></span><span id="procSum" class="sub"></span><span class="chev">▶</span></button>
+      <div id="procBody" class="cb"><div id="procList" class="proc-l"></div></div>
+    </section>
 
     <footer id="foot" class="foot">
       <button id="version" class="vbtn" title="About RedDot"><span id="vt" class="vt"></span><span id="upd" class="upd"></span></button>

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { titleFromUrl, outputName } from '../../extension/kit/names.js';
-import { stripSite, shortCaption } from '../../extension/content/site-names.js';
+import { stripSite, shortCaption, siteTitle } from '../../extension/content/site-names.js';
 import { fitSize } from '../../extension/content/recorder.js';
 
 test('a file name that reads like a title is one; CDN ids and stream words are not', () => {
@@ -37,4 +37,20 @@ test('output size: the source is the default', () => {
 
 test('a typed name becomes the file name', () => {
   assert.equal(outputName('My test name'), 'RedDot/My test name.mp4');
+});
+
+test('a page title that names the site is not a video’s name', () => {
+  const at = (url) => new URL(url);
+  const site = (title, url) => siteTitle(stripSite(title), at(url));
+  assert.equal(site('TikTok - Make Your Day', 'https://www.tiktok.com/foryou'), true);
+  assert.equal(site('Watch trending videos for you | TikTok', 'https://www.tiktok.com/@ana/video/7301'), true);
+  assert.equal(site('YouTube', 'https://www.youtube.com/'), true);
+  assert.equal(site('Home / X', 'https://x.com/home'), true);
+  assert.equal(site('Reddit - The heart of the internet', 'https://www.reddit.com/r/all/'), true);
+  assert.equal(site('Vimeo: the video platform', 'https://vimeo.com/'), true);
+  // Real names stay names, even when they begin with a site's name.
+  assert.equal(site('Pasta night - YouTube', 'https://www.youtube.com/watch?v=abc'), false);
+  assert.equal(site('TikTok - the documentary', 'https://films.example.com/watch/12'), false);
+  assert.equal(site('Lecture 3 · Laplace', 'https://school.example.com/'), false);
+  assert.equal(site('Pasta night', 'https://www.reddit.com/r/pasta/comments/1/pasta_night/'), false);
 });

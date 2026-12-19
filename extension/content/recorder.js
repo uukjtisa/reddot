@@ -260,7 +260,7 @@ export class Recorder {
   // ------------------------------------------------------------ lifecycle
 
   // The worker opens (or reopens) the recording this one adds to.
-  async open({ sessionId = null, fresh = false, name = '', link = '', thumb = null, method }) {
+  async open({ sessionId = null, fresh = false, name = '', file = '', unnamed = false, seen = null, link = '', thumb = null, method }) {
     this.connect();
     const res = await this.request({
       op: 'open',
@@ -270,6 +270,9 @@ export class Recorder {
       key: this.keyOf(this.v),
       pageTitle: document.title,
       name,
+      file,
+      unnamed,
+      seen,
       link: link || location.href,
       thumb,
     });
@@ -281,7 +284,7 @@ export class Recorder {
     this.timeline = new Timeline(this.session);
   }
 
-  async start({ sessionId = null, fresh = false, size = 'source', name = '', link = '', thumb = null, repass = false } = {}) {
+  async start({ sessionId = null, fresh = false, size = 'source', name = '', file = '', unnamed = false, seen = null, link = '', thumb = null, repass = false } = {}) {
     const v = this.v;
     // Coming back to re-pass a finished recording: it is complete, so it must
     // not save itself again before its rough parts are cut (repass()).
@@ -295,7 +298,7 @@ export class Recorder {
     if (!readable(v) && !(await unlock(v))) throw new RecError('tainted', TAINTED);
 
     this.size = size;
-    await this.open({ sessionId, fresh, name, link, thumb, method: 'rec' });
+    await this.open({ sessionId, fresh, name, file, unnamed, seen, link, thumb, method: 'rec' });
 
     this.out = this.session.out || fitSize(v.videoWidth, v.videoHeight, size);
     this.canvas = new OffscreenCanvas(this.out.w, this.out.h);
@@ -1057,6 +1060,7 @@ export class Recorder {
       sessionId: this.session?.id || null,
       title: this.session?.title || document.title,
       name: this.session?.name || '',
+      unnamed: !!this.session?.unnamed,
       at: this.v.currentTime,
       state: this.closed ? 'stopped' : reason ? 'paused' : 'recording',
       reason,

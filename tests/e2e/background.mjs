@@ -94,6 +94,7 @@ const proc = spawn(
     '--no-default-browser-check',
     `--disable-extensions-except=${extDir}`,
     `--load-extension=${extDir}`,
+    ...(process.env.REDDOT_GPU ? [] : ['--disable-gpu']), // see run.mjs
     `--allowlisted-extension-id=${id}`,
     '--autoplay-policy=no-user-gesture-required',
     '--window-size=1200,800',

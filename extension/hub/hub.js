@@ -1,19 +1,20 @@
 // RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md)
-// The hub page: Recording now (computer only), Unfinished, History and
-// Settings, with About (the signature card, credits, the update check) as
+// The hub page: Active (what is recording, building and downloading now, in
+// every tab), Unfinished, History and Settings, with About (the signature card, credits, the update check) as
 // Settings' last group. Opened from the dock (grid button, Open hub, the
 // version in its footer), the toolbar icon's right-click menu, and the
 // browser's extension options.
 //
 // Addresses: #now, #unf, #hist, #set, #set/<group> (for example #set/g-about).
 // A narrow window (a phone) gets the phone layout: a title bar with a back
-// arrow, three tabs at the bottom, settings as a list you tap into.
+// arrow, the tabs at the bottom, settings as a list you tap into.
 
 import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme, isLight } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, get } from '../kit/settings.js';
 import { getHandle, setHandle, dropHandle, canPickFolders, folderState } from '../kit/fs-store.js';
-import { outputName, clock } from '../kit/names.js';
+import { clock, fileBase, cleanParts, NAME_PARTS } from '../kit/names.js';
+import { processing, running, paintRows, watchStill, ENDED } from '../kit/processing.js';
 import { platform } from '../kit/platform.js';
 import { SIGHT_CSS } from '../content/sight.js';
 import { RELEASES, newer } from '../background/updates.js';
@@ -32,6 +33,7 @@ const S = {
   tab: 'unf',
   group: null, // the settings group open on a phone
   sessions: [],
+  jobs: new Map(), // jobId -> save, of every tab
   history: [],
   exists: new Map(), // downloadId -> the file is still there
   filter: 'all',
@@ -162,7 +164,7 @@ function openPop(anchor, html, onAct) {
 
 // ------------------------------------------------------------ layout and routing
 
-const TITLES = { now: 'Recording now', unf: 'Unfinished', hist: 'History', set: 'Settings' };
+const TITLES = { now: 'Active', unf: 'Unfinished', hist: 'History', set: 'Settings' };
 const GROUPS = [
   ['g-save', 'Saving', '<path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"/>'],
   ['g-rec', 'Recording', '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/>'],
@@ -184,8 +186,7 @@ function layout() {
 
 function route() {
   const [tab, group] = location.hash.replace(/^#/, '').split('/');
-  let t = TITLES[tab] ? tab : PLAT.mobile ? 'unf' : 'now';
-  if (t === 'now' && PLAT.mobile) t = 'unf';
+  const t = TITLES[tab] ? tab : PLAT.mobile ? 'unf' : 'now';
   S.tab = t;
   S.group = t === 'set' && group && GROUPS.some((g) => g[0] === group) ? group : null;
   closePop();
@@ -233,6 +234,7 @@ function paintPane() {
   if (S.tab === 'unf') paintUnf();
   if (S.tab === 'hist') paintHist();
   if (S.tab === 'set') paintSettings();
+  paintSaving();
 }
 
 // ------------------------------------------------------------ sessions
@@ -292,11 +294,13 @@ function paintCounts() {
     e.textContent = v;
     e.classList.toggle('live', !!isLive);
   };
-  n('nNow', live, true);
+  const now = live + [...S.jobs.values()].filter((j) => running(j) || j.phase === 'error').length;
+  n('nNow', now, live > 0);
   n('nUnf', unf);
   n('nHist', S.history.length);
-  n('bNow', live, true);
+  n('bNow', now, live > 0);
   n('bUnf', unf);
+  placeTabline(); // a count makes its tab wider
   $('brandLogo').classList.toggle('live', live > 0);
   $('phLogo').classList.toggle('live', live > 0);
 }
@@ -304,9 +308,37 @@ function paintCounts() {
 let myWindow = null;
 chrome.windows?.getCurrent().then((w) => (myWindow = w.id)).catch(() => {});
 
+// The Active tab: recordings, then files being built from them, then direct
+// copies. A section with nothing in it is not shown.
 function paintNow() {
   const live = liveOf(S.sessions);
-  $('nowEmpty').hidden = live.length > 0;
+  const jobs = processing(S.jobs.values());
+  const down = jobs.filter((j) => j.direct);
+  const build = jobs.filter((j) => !j.direct);
+  for (const [sec, count, n] of [['secLive', 'cLive', live.length], ['secBuild', 'cBuild', build.length], ['secDown', 'cDown', down.length]]) {
+    $(sec).hidden = !n;
+    $(count).textContent = n ? `· ${n}` : '';
+  }
+  $('nowEmpty').hidden = live.length + jobs.length > 0;
+  const about = (j) => ({ still: stillFor(j), site: j.site, thumb: S.sessions.find((s) => s.id === j.sessionId)?.thumb });
+  paintRows($('buildList'), build, actJob, about);
+  paintRows($('downList'), down, actJob, about);
+  paintLive(live);
+}
+
+const stillFor = watchStill(tokens.stuckMs);
+async function actJob(what, j) {
+  if (what === 'show') chrome.downloads.show(j.downloadId);
+  if (what === 'cancel') await toSw({ op: 'cancel-job', jobId: j.jobId });
+  if (what === 'drop') await toSw({ op: 'drop-job', jobId: j.jobId });
+  if (what === 'again') {
+    const r = await toSw({ op: 'retry-job', jobId: j.jobId });
+    toast(r?.jobId ? `Trying again · ${j.name || j.title || 'that save'}` : r?.error || 'Could not start it again');
+  }
+  refreshJobs();
+}
+
+function paintLive(live) {
   const grid = $('liveGrid');
   const ids = live.map((s) => s.id).join('|');
   if (grid._ids === ids) {
@@ -565,8 +597,87 @@ function paintControls() {
   $('hlOwn').value = s.hl.own || tokens.ownHighlight;
   $('ownCol').value = s.look.own || tokens.ownAccent;
   for (const b of $$('button.sw')) b.classList.toggle('on', b.dataset.p === s.look.palette);
-  const sample = 'Pasta in 30 seconds';
-  $('fnameEx').textContent = outputName(sample, { format: s.save.fileName, site: 'videos.example.com', folder: '' });
+  paintNames();
+}
+
+// ------------------------------------------------------------ settings: the file name's parts
+
+// The same made-up video for both examples; its time is when Settings opened.
+const SAMPLE = { name: 'Pasta in 30 seconds', site: 'x.com', at: Date.now(), duration: 72, width: 1080, height: 1920, who: '@kitchen', page: 'Home / X' };
+const PART_NAME = Object.fromEntries(NAME_PARTS);
+const ARROW = (d) => `<svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const partsOf = (which) => S.set.save[which];
+
+function paintNames() {
+  for (const row of $$('[data-names]')) {
+    const which = row.dataset.names;
+    const parts = partsOf(which);
+    row.querySelector('.nex').innerHTML = `Example: <b>${esc(fileBase(parts, which === 'named' ? SAMPLE : { ...SAMPLE, name: '' }))}.mp4</b>`;
+    const box = row.querySelector('.npl');
+    const sig = parts.join('|');
+    if (box.dataset.sig === sig) continue;
+    box.dataset.sig = sig;
+    const from = new Map($$('.npart', box).map((n) => [n.dataset.p, n.getBoundingClientRect()]));
+    const held = document.activeElement?.closest?.('.npart');
+    const focus = held && box.contains(held) ? [held.dataset.p, document.activeElement.dataset.m] : null;
+    box.innerHTML = parts
+      .map((p, i) => {
+        const t = PART_NAME[p];
+        const keep = p === 'name' || parts.length === 1; // a name needs its Name, and never nothing
+        return `<span class="npart" data-p="${p}"><button data-m="-1" title="Move ${t} left" aria-label="Move ${t} left"${i ? '' : ' disabled'}>${ARROW('M6.5 1.5L3 5l3.5 3.5')}</button><b>${t}</b><button data-m="1" title="Move ${t} right" aria-label="Move ${t} right"${i < parts.length - 1 ? '' : ' disabled'}>${ARROW('M3.5 1.5L7 5 3.5 8.5')}</button>${keep ? '' : `<button class="x" data-m="0" title="Remove ${t}" aria-label="Remove ${t}">${ARROW('M2 2l6 6M8 2L2 8')}</button>`}</span>`;
+      })
+      .join('');
+    // A part that changed places slides there, so the eye can follow it.
+    if (!root.classList.contains('motion-off') && !root.classList.contains('motion-reduced')) {
+      for (const n of $$('.npart', box)) {
+        const was = from.get(n.dataset.p);
+        const is = n.getBoundingClientRect();
+        if (was && (was.left !== is.left || was.top !== is.top)) n.animate([{ transform: `translate(${was.left - is.left}px, ${was.top - is.top}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+      }
+    }
+    if (focus) {
+      const chip = box.querySelector(`[data-p="${focus[0]}"]`);
+      (chip?.querySelector(`[data-m="${focus[1]}"]:not(:disabled)`) || chip?.querySelector('button:not(:disabled)'))?.focus();
+    }
+  }
+}
+
+function setParts(which, parts) {
+  S.set.save[which] = cleanParts(parts, which === 'named');
+  paintNames();
+  setSetting(`save.${which}`, S.set.save[which]);
+}
+
+for (const row of $$('[data-names]')) {
+  const which = row.dataset.names;
+  row.addEventListener('click', (e) => {
+    const b = e.target.closest('.npart button');
+    if (!b) return;
+    const p = b.closest('.npart').dataset.p;
+    const parts = [...partsOf(which)];
+    const i = parts.indexOf(p);
+    const move = Number(b.dataset.m);
+    parts.splice(i, 1);
+    if (move) parts.splice(i + move, 0, p);
+    setParts(which, parts);
+  });
+  // Every part with a tick on the ones in use; it stays open, so several can
+  // be put in (or taken out) at once.
+  row.querySelector('[data-add]').addEventListener('click', (e) => {
+    const list = () =>
+      NAME_PARTS.filter(([p]) => p !== 'name')
+        .map(([p, t]) => {
+          const on = partsOf(which).includes(p);
+          return `<button class="opt tick${on ? ' on' : ''}" data-act="${p}"${on && partsOf(which).length === 1 ? ' disabled' : ''}><i></i><span class="ot"><b>${t}</b><span>${esc(fileBase([p], { ...SAMPLE, name: '' }))}</span></span></button>`;
+        })
+        .join('');
+    const body = () => `<div class="pop-h">Parts of the name</div>${list()}`;
+    openPop(e.currentTarget, body(), (act, pop) => {
+      const parts = partsOf(which);
+      setParts(which, parts.includes(act) ? parts.filter((x) => x !== act) : [...parts, act]);
+      pop.innerHTML = body();
+    });
+  });
 }
 
 document.addEventListener('click', (e) => {
@@ -944,14 +1055,40 @@ addEventListener('resize', () => {
   if (was !== narrow()) showTab();
 });
 
-// Saves running now, shown above every tab: the dock shows a save only in
-// the tab it came from, so a save started from elsewhere (or several at
-// once) had no progress anywhere. Asked of the worker once a second.
-const JOB_DONE = /saved|done|fail|error|cancel|skipped/;
-async function paintSaving() {
-  const jobs = ((await chrome.runtime.sendMessage({ to: 'sw', op: 'jobs' }).catch(() => null)) || []).filter((j) => j.phase && !JOB_DONE.test(j.phase));
-  $('saving').hidden = !jobs.length;
-  if (!jobs.length) return;
+// Saves running now. Asked of the worker once a second, and told by the
+// saver in between. The Active tab lists them in full; the other tabs show
+// the running ones in a small strip above.
+async function refreshJobs() {
+  const list = await toSw({ op: 'jobs' });
+  if (!Array.isArray(list)) return;
+  const was = S.jobs;
+  S.jobs = new Map(list.map((j) => [j.jobId, j]));
+  // The worker writes progress a tenth at a time: never back from what the
+  // saver itself has said.
+  for (const [id, j] of S.jobs) {
+    const w = was.get(id);
+    if (w && w.phase === j.phase && w.pct > j.pct) j.pct = w.pct;
+  }
+  paintJobs();
+}
+function noteJob(msg) {
+  const was = S.jobs.get(msg.jobId);
+  if (!was) return refreshJobs();
+  if (ENDED.has(was.phase) && !ENDED.has(msg.phase)) return;
+  S.jobs.set(msg.jobId, { ...was, ...msg });
+  paintJobs();
+  if (ENDED.has(msg.phase)) refreshSessions();
+}
+function paintJobs() {
+  paintCounts();
+  if (S.tab === 'now') paintNow();
+  paintSaving();
+}
+
+function paintSaving() {
+  const jobs = [...S.jobs.values()].filter(running);
+  $('saving').hidden = !jobs.length || S.tab === 'now';
+  if ($('saving').hidden) return;
   $('savingList').innerHTML = jobs
     .map((j) => {
       const s = S.sessions.find((x) => x.id === j.sessionId);
@@ -961,12 +1098,11 @@ async function paintSaving() {
     })
     .join('');
 }
-setInterval(paintSaving, 1000);
-paintSaving();
-
 chrome.runtime.onMessage.addListener((msg) => {
   if (!msg?.type) return;
-  if (msg.type === 'sessions-changed' || msg.type === 'job' || msg.type === 'keep') refreshSessions();
+  if (msg.type === 'sessions-changed' || msg.type === 'keep') refreshSessions();
+  if (msg.type === 'job') noteJob(msg);
+  if (msg.type === 'job-gone') refreshJobs();
 });
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local') return;
@@ -1013,6 +1149,9 @@ async function init() {
   S.linked = await hasFolder();
   await Promise.all([refreshSessions(), refreshHistory()]);
   route();
+  // Only now: what is shown of the saves depends on the tab.
+  refreshJobs();
+  setInterval(refreshJobs, 1000);
   paintUpd();
   // A check older than a day refreshes when About is opened.
   if (S.tab === 'set' && S.group === 'g-about' && (!S.update || Date.now() - (S.update.checkedAt || 0) > 86400000)) checkNow();

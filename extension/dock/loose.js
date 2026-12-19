@@ -3,8 +3,6 @@
 // shown with its first frame, so the user can tell what it is, and says what
 // is off about it: no sound, only sound, or perhaps no video at all.
 
-import { fileClock } from '../kit/names.js';
-
 const SHOWN = 6; // newest first; the rest behind "Show all"
 
 const hostOf = (url) => {
@@ -56,14 +54,15 @@ export function createLoose(S, ui) {
     const label = x.label || (known.media && known.video && tall ? `MP4 ${tall}p` : '');
     const title = [len ? clock(len) : '', sound ? '' : label].filter(Boolean).join(' · ') || (sound ? 'Sound' : fileOf(x.url));
     const pill = maybe ? ['maybe', 'MAY NOT BE A VIDEO'] : sound ? ['', 'SOUND ONLY'] : x.sound === false ? ['', 'NO SOUND'] : null;
-    return { maybe, sound, len, title, pill, thumb: known.thumb || '', glyph: maybe ? '?' : sound ? '♪' : '▶' };
+    return { maybe, sound, len, width: x.width || known.width || 0, height: tall, title, pill, thumb: known.thumb || '', glyph: maybe ? '?' : sound ? '♪' : '▶' };
   }
 
   function cardOf(x) {
     const f = facts(x);
     const c = cards.get(x.key) || { key: `x:${x.key}`, v: null, frameId: x.frameId ?? 0 };
-    const name = [S.pageTitle || hostOf(x.url) || 'video', f.len ? fileClock(f.len) : ''].filter(Boolean).join(' ');
-    Object.assign(c, { detected: name, cands: [{ ...x, ok: true, kind: x.kind === 'hls' || x.kind === 'dash' ? x.kind : 'file', loose: f.sound ? 'sound' : null }] });
+    // No video to take a name from: its file is named like any unnamed one
+    // (site, date, time, length), and the time is when it was found.
+    Object.assign(c, { detected: 'Found copy', unnamed: true, thumb: f.thumb, facts: { src: x.key, duration: f.len || null, width: f.width || f.height, height: f.height }, cands: [{ ...x, ok: true, kind: x.kind === 'hls' || x.kind === 'dash' ? x.kind : 'file', loose: f.sound ? 'sound' : null }] });
     cards.set(x.key, c);
     return c;
   }

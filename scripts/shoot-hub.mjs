@@ -44,6 +44,14 @@ const HISTORY = [
   thumb: thumb(a, b),
 }));
 
+const JOBS = Object.fromEntries(
+  [
+    { name: 'Lecture 4 · Fourier series', site: 'videos.example.com', phase: 'building', pct: 0.41, thumb: thumb('#13304a', '#0f2a3a') },
+    { name: 'videos.example.com · 2026-12-19 · 14.32.05.123 · 1m12s', site: 'videos.example.com', phase: 'downloading', direct: true, pct: 0.62, thumb: thumb('#2a123a', '#5a1b7a') },
+    { name: 'Night drive loop', site: 'videos.example.com', phase: 'error', direct: true, message: 'the site refused the copy', again: {}, thumb: thumb('#3b0f4a', '#c2185b') },
+  ].map((j, i) => [`demo-job-${i}`, { jobId: `demo-job-${i}`, sessionId: null, kind: j.direct ? 'direct' : 'recording', started: now + i, at: now + 60000, ...j }]),
+);
+
 const userDataDir = mkdtempSync(join(tmpdir(), 'reddot-shoot-'));
 const ctx = await chromium.launchPersistentContext(userDataDir, {
   executablePath: CHROME,
@@ -65,16 +73,19 @@ try {
   const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 20000 }));
   const id = new URL(sw.url()).host;
   await sw.evaluate((h) => chrome.storage.local.set({ history: h }), HISTORY);
+  // Saves going on, for the Active tab.
+  await sw.evaluate((jobs) => chrome.storage.session.set({ jobs }), JOBS);
   // A fresh update check (on the latest release), so About shows the version
   // row as a user sees it, without a check toast over it.
   await sw.evaluate((v) => chrome.storage.local.set({ update: { checkedAt: Date.now(), current: v, latest: v, available: false, page: 'https://github.com/uukjtisa/reddot/releases/latest' } }), JSON.parse(readFileSync(join(EXT, 'manifest.json'), 'utf8')).version);
   const shots = [
-    ['hub-now', 'now', 1400, 900],
+    ['hub-active', 'now', 1400, 900],
     ['hub-unfinished', 'unf', 1400, 900],
     ['hub-history', 'hist', 1400, 820],
     ['hub-settings', 'set', 1400, 820],
     ['hub-settings-all', 'set', 1400, 2600],
     ['about', 'set/g-about', 900, 860],
+    ['phone-active', 'now', 412, 915],
     ['phone-unfinished', 'unf', 412, 915],
     ['phone-history', 'hist', 412, 915],
     ['phone-settings', 'set', 412, 915],
@@ -86,8 +97,8 @@ try {
     page.on('console', (m) => m.type() === 'error' && errors.push(`${name}: ${m.text()}`));
     page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
     await page.setViewportSize({ width: w, height: h });
-    // Phone shots are a phone: its user agent and touch, so the hub drops
-    // Recording now as it does on a real one (a narrow window keeps it).
+    // Phone shots are a phone: its user agent and touch, so the hub hides
+    // what only a computer has, as it does on a real one.
     if (name.startsWith('phone-')) {
       const cdp = await ctx.newCDPSession(page);
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -97,6 +108,7 @@ try {
       });
     }
     await page.goto(`chrome-extension://${id}/hub/hub.html#${hash}`);
+    await page.waitForSelector('[data-tab].on', { state: 'attached', timeout: 15000 });
     await page.waitForTimeout(1400);
     await page.screenshot({ path: join(OUT, `${name}.png`), fullPage: false });
     await page.close();

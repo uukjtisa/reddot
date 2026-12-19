@@ -5,12 +5,14 @@ const ILLEGAL = /[<>:"/\\|?*\u0000-\u001f]+/g;
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 
 export const FOLDER = 'RedDot';
+const NAME_MAX = 120;
+const SEP = ' · ';
 
 export function safeTitle(title, fallback = 'video') {
   let t = String(title || '').replace(ILLEGAL, ' ').replace(/\s+/g, ' ').trim();
   t = t.replace(/[. ]+$/g, '');
   if (!t || RESERVED.test(t)) t = fallback;
-  if (t.length > 120) t = t.slice(0, 120).trim();
+  if (t.length > NAME_MAX) t = t.slice(0, NAME_MAX).trim();
   return t;
 }
 
@@ -41,19 +43,110 @@ export function fileClock(s) {
 // Trim's Save part: "name (0.12 → 0.40)".
 export const partSuffix = (range) => (range ? ` (${fileClock(range.from)} → ${fileClock(range.to)})` : '');
 
-// The saved file's path inside Downloads.
-//   format: 'n' name, 's' name + site, 'd' name + date (Settings, File name)
-//   folder: the folder inside Downloads ('' for none)
-export function outputName(title, { partial = false, ext = 'mp4', suffix = '', format = 'n', site = '', date = null, folder = FOLDER } = {}) {
-  let base = safeTitle(title);
-  if (format === 's' && site) base = `${base} · ${safeTitle(site, '')}`.trim();
-  if (format === 'd') {
-    const d = date ? new Date(date) : new Date();
-    base = `${base} · ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-  const file = `${base}${suffix}${partial ? ' (partial)' : ''}.${ext}`;
+// The saved file's path inside Downloads. base: the name, already built by
+// fileBase(); folder: the folder inside Downloads ('' for none).
+export function outputName(base, { partial = false, ext = 'mp4', suffix = '', folder = FOLDER } = {}) {
+  const file = `${safeTitle(base)}${suffix}${partial ? ' (partial)' : ''}.${ext}`;
   return folder ? `${safeFolder(folder)}/${file}` : file;
 }
+
+// ------------------------------------------------------------ name parts
+// Settings > File name: two ordered lists of parts, one for videos with a
+// name (it must hold 'name') and one for videos without (it never does).
+
+export const NAME_PARTS = [
+  ['name', 'Name'],
+  ['site', 'Site'],
+  ['date', 'Date'],
+  ['time', 'Time'],
+  ['length', 'Length'],
+  ['quality', 'Quality'],
+  ['who', 'Uploader'],
+  ['page', 'Page title'],
+];
+export const NAMED_PARTS = ['name'];
+export const UNNAMED_PARTS = ['site', 'date', 'time', 'length'];
+const KNOWN = new Set(NAME_PARTS.map(([k]) => k));
+
+// A stored list made valid: known parts, once each; 'name' kept first-found
+// in the named list and never in the other; never empty.
+export function cleanParts(list, named) {
+  let out = [...new Set(Array.isArray(list) ? list.filter((p) => KNOWN.has(p)) : [])];
+  if (named && !out.includes('name')) out.unshift('name');
+  if (!named) out = out.filter((p) => p !== 'name');
+  return out.length ? out : [...(named ? NAMED_PARTS : UNNAMED_PARTS)];
+}
+
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+export const siteOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+// A length in a file name: 7s, 1m12s, 1h02m05s.
+export function lengthText(s) {
+  s = Math.round(Number(s));
+  if (!Number.isFinite(s) || s <= 0) return '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  const r = s % 60;
+  return h ? `${h}h${pad(m)}m${pad(r)}s` : m ? `${m}m${pad(r)}s` : `${r}s`;
+}
+
+function partText(part, i) {
+  const d = new Date(i.at || Date.now());
+  switch (part) {
+    case 'name':
+      return i.name;
+    case 'site':
+      return i.site;
+    case 'date':
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    case 'time': // dots: Windows refuses ':' in a file name
+      return `${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+    case 'length':
+      return lengthText(i.duration);
+    case 'quality': {
+      const q = Math.min(Number(i.width) || 0, Number(i.height) || 0);
+      return q > 0 ? `${q}p` : '';
+    }
+    case 'who':
+      return i.who;
+    case 'page':
+      return String(i.page || '').slice(0, 60);
+    default:
+      return '';
+  }
+}
+
+// A file's name from its parts, in order, joined with ' · '. A part with
+// nothing to say is left out, and one that repeats another is said once.
+// info: { name, site, at (when the video showed up), duration, width,
+// height, who, page }.
+export function fileBase(parts, info = {}) {
+  const bits = [];
+  for (const part of parts) {
+    const text = safeTitle(partText(part, info) || '', '');
+    if (text && !bits.some((b) => b.text === text)) bits.push({ part, text });
+  }
+  // Too long for a file name: the words give way, never the date or time.
+  let over = bits.reduce((n, b) => n + b.text.length, 0) + SEP.length * (bits.length - 1) - NAME_MAX;
+  for (const part of ['page', 'name', 'who']) {
+    const b = over > 0 && bits.find((x) => x.part === part);
+    if (!b) continue;
+    const was = b.text.length;
+    b.text = safeTitle(b.text.slice(0, Math.max(12, was - over)), '');
+    over -= was - b.text.length;
+  }
+  return safeTitle(bits.map((b) => b.text).join(SEP), safeTitle(info.name || '', '') || 'video');
+}
+
+// The name a save gets when RedDot has no file name for it from the dock
+// (recordings made before names had parts): the named list, from its title.
+export const legacyBase = (save, title, site) => fileBase(cleanParts(save?.named, true), { name: title, site });
 
 // A direct copy's file name, when it reads like a title a person gave it
 // ("week-3_lecture.mp4" -> "week 3 lecture"). CDN names are not titles:

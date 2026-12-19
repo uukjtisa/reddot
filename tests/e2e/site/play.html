@@ -9,4 +9,5 @@
   const src = q.get('src') || 'sync30.mp4';
   v.src = src.includes('://') ? src : '/media/' + src; // a full address: another site's video
   if (q.has('autoplay')) v.autoplay = true;
+  if (q.has('title')) document.title = q.get('title');
 </script>

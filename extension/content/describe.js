@@ -7,7 +7,7 @@ import { videoKey, dHash } from '../kit/names.js';
 import { CLIP_PATH, classify } from '../kit/shapes.js';
 import { idTokens, mediaId } from '../kit/media-id.js';
 import { tokens } from '../kit/tokens.js';
-import { siteName, stripSite } from './site-names.js';
+import { siteName, siteTitle, stripSite } from './site-names.js';
 
 const ids = new WeakMap();
 let nextId = 1;
@@ -76,6 +76,20 @@ const named = (s) => !!s && s.length > 3 && !GENERIC.test(s) && !uiOnly(s);
 const UI_PARTS = '[aria-hidden="true"], [hidden], [role="menu"], [role="menubar"], [role="dialog"], [role="toolbar"], [role="listbox"], [role="tooltip"]';
 const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest(UI_PARTS);
 
+// When RedDot first saw this video play this source: the Time in a file name
+// (Settings > File name), fixed for the video so the name never shifts. Two
+// found in the same instant are a millisecond apart, so their names differ.
+const seen = new WeakMap();
+let lastSeen = 0;
+export function seenAt(v) {
+  const src = v.currentSrc || '';
+  const was = seen.get(v);
+  if (was && was.src === src) return was.at;
+  lastSeen = Math.max(Date.now(), lastSeen + 1);
+  seen.set(v, { src, at: lastSeen });
+  return lastSeen;
+}
+
 // The name and, when the site shows one, who posted it (a handle: what tells
 // two clips apart when their names match). Site rules first, then the
 // generic search: the player's own label, then the nearest heading or
@@ -115,14 +129,13 @@ function genericName(v) {
     // A title that is only the site's name ("YouTube" on its home page)
     // names nothing.
     const title = stripSite(document.title);
-    if (named(title) && !SITE_ONLY.test(title)) return { name: title, from: 'page' };
+    if (named(title) && !siteTitle(title, location)) return { name: title, from: 'page' };
     const og = ogTitle();
-    return { name: named(og) ? og : SITE_ONLY.test(title) ? '' : title, from: 'page' };
+    if (named(og) && !siteTitle(og, location)) return { name: og, from: 'page' };
+    return { name: siteTitle(title, location) ? '' : title, from: 'page' };
   }
   return { name: '', from: '' };
 }
-
-const SITE_ONLY = /^(youtube|tiktok|x|twitter|facebook|instagram|reddit|vimeo|twitch|dailymotion|bilibili|home|watch|explore|for you|following)$/i;
 
 // og:title is written once, when the page first loads: a single-page site
 // keeps the first page's after moving on. Only trusted while og:url (when
@@ -404,6 +417,7 @@ export function describeAll(recordingOf) {
       ...soundOf(v),
       sessionId: recordingOf(v),
       ...nameInfo(v),
+      seen: seenAt(v),
       link: linkOf(v),
       thumb: thumb ? { sig: thumb.sig, kind: thumb.kind } : null,
     };
