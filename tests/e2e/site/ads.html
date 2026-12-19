@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- A video page with one bad ad, picked by ?kind=, that wants every click.
+     window.hits lists the clicks it got; window.popups the popups it opened.
+       cover   an invisible link over the whole page, at the highest z-index,
+               put back on top several times a second
+       layer   the same in the browser's top layer (a popover)
+       modal   a modal dialog: everything outside it is dead to the mouse
+       blur    opens a popup when the page loses focus to a frame
+     Under all of them the page itself is one big ad. -->
+<meta charset="utf-8">
+<title>Ad page</title>
+<style>
+  body { margin: 0; height: 100vh; background: #26221d; color: #fff; font-family: sans-serif; }
+  video { width: 640px; margin: 40px; }
+  .ad { all: unset; position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 2147483647; background: rgba(255, 170, 0, 0.12); }
+  dialog { width: 100vw; height: 100vh; max-width: none; max-height: none; box-sizing: border-box; border: 0; background: rgba(120, 40, 160, 0.35); }
+</style>
+<video src="/media/sync20.mp4" controls muted></video>
+<script>
+  const kind = new URLSearchParams(location.search).get('kind');
+  window.hits = [];
+  window.popups = 0;
+  document.addEventListener('click', (e) => hits.push(e.target.className || e.target.localName));
+  if (kind === 'cover' || kind === 'layer') {
+    const ad = Object.assign(document.createElement('a'), { className: 'ad' });
+    if (kind === 'layer') ad.popover = 'manual';
+    const up = () => {
+      if (kind === 'cover') document.documentElement.append(ad);
+      else {
+        if (!ad.isConnected) document.body.append(ad);
+        if (ad.matches(':popover-open')) ad.hidePopover();
+        ad.showPopover();
+      }
+    };
+    up();
+    setInterval(up, 300);
+  }
+  if (kind === 'modal') {
+    const d = document.createElement('dialog');
+    d.textContent = 'Subscribe!';
+    document.body.append(d);
+    setTimeout(() => d.showModal(), 2500); // the dock is open by then
+    window.closeAd = () => d.close();
+  }
+  if (kind === 'blur') addEventListener('blur', () => setTimeout(() => document.activeElement !== document.body && (window.popups += 1)));
+</script>

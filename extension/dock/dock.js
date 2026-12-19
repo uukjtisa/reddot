@@ -14,18 +14,22 @@
 import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme, watchSystem } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, withDefaults } from '../kit/settings.js';
-import { clock, sameVideo, streamKey, titleFromUrl, copyExt, partSuffix, fileBase, siteOf } from '../kit/names.js';
+import { clock, sameVideo, streamKey, titleFromUrl, copyExt, partSuffix, fileBase, siteOf, outputName } from '../kit/names.js';
 import { classify, listed, meaningful } from '../kit/shapes.js';
 import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
 import { coarse, coarsePoints } from '../kit/ranges.js';
 import { copyKey, requestKind } from '../kit/media-id.js';
 import { assignStreams, leftOver } from '../kit/match.js';
-import { processing, running, paintRows, watchStill, ENDED } from '../kit/processing.js';
+import { processing, running, paintRows, watchStill, ENDED, size as bytesText } from '../kit/processing.js';
 import { createLoose } from './loose.js';
+import { createCall } from './call.js';
 import { createWindow } from './window.js';
 
 const tabId = Number(new URL(location.href).searchParams.get('tab'));
+// Opened by itself because a call began: as the pill, and gone again with the
+// call if nobody touched it.
+let byItself = new URL(location.href).searchParams.has('pill');
 const SCAN_MS = 1000;
 const FRAME_STALE_MS = 2500;
 const STATUS_STALE_MS = 3000;
@@ -34,9 +38,12 @@ const SHOT_GAP_MS = 1500;
 const FORGET_NAME_MS = 4000; // a playback gone this long takes its typed name with it
 const GRAB_WAIT_MS = 1500; // a grab waits this long for a direct copy before it records
 const TRIMS_KEY = 'trims';
-const MAX_KEY = 'catchMax'; // Max was on when the last catch was left
+// Every catch starts at 1x: Max is never carried over from the last one.
+// Older versions kept it under 'catchMax'; that key is dropped on load.
+const OLD_MAX_KEY = 'catchMax';
 const HOW_KEY = 'recordHow'; // 'rec': film it, even where it could be caught
 const FOLD_KEY = 'procFold'; // the Processing strip, folded to one line
+const CTL_KEY = 'seekControls'; // the card's Controls row, left open
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -59,6 +66,10 @@ const svg = (html) => {
 const RESUME = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 6a4 4 0 1 1-1.2-2.85"/><path d="M9.6 1.4v2.4H7.2"/></svg>';
 
 const S = {
+  ctlOpen: false, // the card's Controls row
+  paceOpen: false, // Pace's (i) note
+  seekHold: null, // { key, t, at, until }: a seek asked for, until the video gets there
+  autoSaid: new Set(), // sessions told that Auto stopped
   frames: new Map(), // frameId -> { videos, waiting, manifests, shape, frameUrl, at }
   status: new Map(), // sessionId -> { ...status, frameId, at }
   open: null, // key of the open card
@@ -626,6 +637,11 @@ function pickOpen(m) {
   const has = (k) => m.list.some((c) => c.key === k);
   if (S.openByUser && (S.open === null || has(S.open))) return;
   S.openByUser = false;
+  // In a call the open card is the call's; each person's stays folded.
+  if (S.callHere && !m.list.some((c) => c.st)) {
+    S.open = null;
+    return;
+  }
   const cur = m.list.find((c) => c.key === S.open);
   if (m.shape === 'reel') {
     if (cur && onScreen(cur) && usable(cur)) return;
@@ -647,7 +663,7 @@ const openCard = () => S.model?.list.find((c) => c.key === S.open) || null;
 function matchingSession(v) {
   if (!v) return null;
   const how = howFor(v);
-  return S.sessions.find((s) => !s.attached && !s.finished && !S.discarding.has(s.id) && sameVideo(s.key, v.key) && (!how || (s.method || 'rec') === how)) || null;
+  return S.sessions.find((s) => !s.attached && !s.finished && s.method !== 'call' && !S.discarding.has(s.id) && sameVideo(s.key, v.key) && (!how || (s.method || 'rec') === how)) || null;
 }
 
 // What Record will do with this video: 'catch' its pieces or 'rec' (film it).
@@ -970,19 +986,21 @@ function renderCards(m) {
   setText($('listTitle'), m.shape === 'feed' ? `Playing on screen · ${n}` : `Playbacks on this page · ${n}`);
   show($('more'), !!m.more);
   setText($('more'), m.more ? `+${m.more} more on this page: scroll to them to see them here.` : '');
-  show($('empty'), m.list.length === 0);
+  show($('empty'), m.list.length === 0 && !S.callHere);
   if (!m.list.length) setText($('empty'), S.frames.size ? 'No video found on this page yet. Start playing it; it appears here by itself.' : 'Looking for videos…');
   const all = eligibleForAll(m);
   show($('recordAll'), all.length >= 2);
   if (all.length >= 2) {
     setText($('recordAllT'), touch() ? `Record all (${all.length})` : `Record all playing (${all.length})`);
   }
-  const recording = m.list.filter((c) => c.st).length;
+  const call = renderCall.summary();
+  const recording = m.list.filter((c) => c.st).length + (call?.time ? 1 : 0);
   const count = $('count');
   show(count, true);
-  setText(count, recording ? `${recording} recording${recording === 1 ? '' : 's'}` : `${m.list.length} playback${m.list.length === 1 ? '' : 's'}`);
+  if (call && recording <= 1 && !m.list.some((c) => c.st)) setText(count, call.time ? `1 ${call.live ? 'REC' : 'paused'}` : '1 call');
+  else setText(count, recording ? `${recording} recording${recording === 1 ? '' : 's'}` : `${m.list.length} playback${m.list.length === 1 ? '' : 's'}`);
   count.classList.toggle('live', recording > 0);
-  $('logo').classList.toggle('live', m.list.some((c) => c.st && !c.st.reason));
+  $('logo').classList.toggle('live', !!call?.live || m.list.some((c) => c.st && !c.st.reason));
 }
 
 function eligibleForAll(m) {
@@ -1062,12 +1080,16 @@ function renderStatus(c) {
       cls = 'dot pause';
     } else {
       const doing = rec.method === 'catch' ? 'Catching' : 'REC';
-      text = rec.max ? 'Catching at max speed' : rec.rate !== 1 ? `${doing} at ${rec.rate}x, following the timeline` : `${doing}, following the timeline`;
+      text = rec.max ? 'Catching on Auto pace' : rec.rate !== 1 ? `${doing} at ${rec.rate}x, following the timeline` : `${doing}, following the timeline`;
       cls = 'dot rec';
     }
     const notes = [howLine(rec, v)];
+    if (rec.room) notes.push(`This private window has room for about ${bytesText(rec.room.left)} more, and the rest of this video needs about ${bytesText(rec.room.need)}. Save now to keep what is in, or catch it in a normal window.`);
     if (rec.improving) notes.push('Every second is in. The parts that came smaller are being asked for again.');
-    else if (rec.refused && !sum?.complete) notes.push('This player won’t send a skipped part twice. Reload the page and press Record: it carries on from here.');
+    else if (rec.refused && !sum?.complete) {
+      notes.push('This player won’t send a skipped part twice. Reload the page and press Record: it carries on from here.');
+      other = 'Reload page';
+    }
     else if (rec.stuck) notes.push('The player has stopped loading here. Press 1x and let it play on.');
     if (rec.resumed && rec.summary?.recorded > 0) notes.push('Continuing your earlier recording.');
     if (rec.audio === 'off') notes.push('No audio track: recording video only.');
@@ -1105,8 +1127,17 @@ function renderStatus(c) {
   show($('statusRow'), !!sub);
 }
 
+// Before Record, a video with a length still gets the bar, plain, so it can
+// be moved (Settings > Dock > Playback controls on cards).
+function previewSum(c) {
+  if (S.settings.dock?.seek === false || !c.v || c.v.live || !(c.v.duration > 0)) return null;
+  const d = c.v.duration;
+  return { preview: true, recorded: 0, duration: d, scale: d, covered: [], rough: [], stalls: [], gaps: [] };
+}
+const seekSum = (c) => cardSummary(c) || previewSum(c);
+
 function renderCoverage(c) {
-  const sum = cardSummary(c);
+  const sum = seekSum(c);
   show($('coverage'), !!sum);
   if (!sum) return;
   const scale = sum.scale || 1;
@@ -1128,7 +1159,9 @@ function renderCoverage(c) {
   const gaps = sum.gaps;
   setText(
     $('covText'),
-    sum.duration
+    sum.preview
+      ? 'Not recorded yet'
+      : sum.duration
       ? `${clock(sum.recorded)} of ${clock(sum.duration)} recorded${gaps.length ? ` · ${gaps.length} gap${gaps.length > 1 ? 's' : ''}` : sum.partialOnly ? '' : ' · complete'}`
       : `${clock(sum.recorded)} recorded`,
   );
@@ -1143,6 +1176,92 @@ function renderCoverage(c) {
     });
     if (gaps.length > 4) rows.push(el('li', {}, el('span', { className: 'when', textContent: `+${gaps.length - 4} more` })));
     list.replaceChildren(...rows);
+  }
+  renderSeek(c, sum);
+}
+
+// ---- The seek bar and Controls: the coverage bar moves the page's video
+
+const AUTO_TITLE = 'RedDot moves the video itself and fetches every gap, muted, then puts you back where you were, paused. Only while catching.';
+const PACE_NOTE = {
+  catch: [
+    ['Pace is how fast the video plays while RedDot catches it, not how fast the file plays.', ' 1x, 1.5x and 2x only set the player’s speed: skip and seek as you like, RedDot follows. Catching keeps the site’s own video, so the file is the same at any pace. Every catch starts at 1x.'],
+    ['Auto:', ' RedDot moves the video itself and fetches every gap as fast as the site sends it, the ones behind the video too. The player is muted meanwhile, since it jumps too fast to listen to; the file keeps its sound. You can still seek: it goes on from wherever you put the video. When every gap is in, you’re put back where you were, paused.'],
+  ],
+  rec: [['Pace is how fast the video plays while RedDot films it.', ' The file still plays at normal speed. Faster can cost quality: at 2x the sound loses its highest notes, and a busy computer can drop frames.']],
+};
+// Where a seek was asked for, shown until the video's own time catches up:
+// the status is up to 250 ms old, and the drag must not jump back meanwhile.
+const HOLD_MS = 900;
+
+function seekTime(c) {
+  const h = S.seekHold;
+  const live = c.st?.time ?? c.v?.time ?? 0;
+  if (h && h.key === c.key && Date.now() < h.until && !(Date.now() - h.at > 300 && Math.abs(live - h.t) < 0.4)) return h.t;
+  return live;
+}
+
+function seekTo(c, t, scale) {
+  const to = Math.max(0, Math.min(scale, t));
+  S.seekHold = { key: c.key, t: to, at: Date.now(), until: Date.now() + HOLD_MS };
+  peek(c, to);
+  return to;
+}
+
+function renderSeek(c, sum) {
+  const wrap = $('trimwrap');
+  const can = S.settings.dock?.seek !== false && !!c.v && !c.v.live && !sum.partialOnly;
+  wrap.classList.toggle('seek', can);
+  show($('ctlBtn'), can);
+  show($('seekctl'), can && S.ctlOpen);
+  $('ctlBtn').setAttribute('aria-expanded', String(can && S.ctlOpen));
+  if (!can) return;
+  const scale = sum.scale || 1;
+  const t = seekTime(c);
+  const ph = $('seekPh');
+  const x = Math.max(0, Math.min(100, (t / scale) * 100));
+  const was = Number(ph.dataset.x);
+  const playing = c.st ? !!c.st.playing : !c.v.paused;
+  // Small steps while it plays glide over the gap between reports (250 ms
+  // while recording, a second before), so the line moves without stutter;
+  // jumps snap.
+  ph.style.transitionDuration = c.st ? '' : '1000ms';
+  ph.classList.toggle('glide', playing && !wrap.classList.contains('drag') && Number.isFinite(was) && Math.abs(x - was) < (c.st ? 3 : 6));
+  ph.dataset.x = String(x);
+  ph.style.left = `${x}%`;
+  setText(ph.querySelector('.tip'), clock(t));
+  const play = $('playBtn');
+  play.classList.toggle('playing', playing);
+  play.disabled = !!c.st?.max;
+  play.title = c.st?.max ? 'Auto is moving the video. Pick 1x to take it back.' : playing ? 'Pause the page’s video' : 'Play the page’s video';
+  const box = $('goto');
+  if (document.activeElement !== box) box.value = clock(t);
+}
+
+function renderPaceNote(c) {
+  const note = $('paceNote');
+  show(note, !!S.paceOpen);
+  $('paceInfo').classList.toggle('on', !!S.paceOpen);
+  $('paceInfo').setAttribute('aria-expanded', String(!!S.paceOpen));
+  if (!S.paceOpen) return;
+  const mode = c.st ? (c.st.method === 'catch' ? 'catch' : 'rec') : howFor(c.v) === 'catch' ? 'catch' : 'rec';
+  if (note.dataset.mode === mode) return;
+  note.dataset.mode = mode;
+  note.replaceChildren(...PACE_NOTE[mode].map(([b, rest]) => el('p', {}, el('b', { textContent: b }), rest)));
+}
+
+// Auto stopped because the player won't send the rest: said once, not just
+// a button flipping back to 1x.
+function autoEnded(c) {
+  const id = c.st?.sessionId;
+  if (!id) return;
+  if (c.st.max) {
+    S.autoSaid.delete(id);
+    return;
+  }
+  if (c.st.maxEnded === 'refused' && !S.autoSaid.has(id)) {
+    S.autoSaid.add(id);
+    toast('Auto stopped: this player won’t send the rest again. Reload the page to go on.');
   }
 }
 
@@ -1247,7 +1366,7 @@ function renderTrim(c) {
   for (const i of [$('tinS'), $('tinE')]) if (document.activeElement !== i) i.value = clock(t[i.dataset.h]);
   const missing = missingIn(cardSummary(c), t.s, t.e);
   setText($('tsum'), `Part is ${clock(t.e - t.s)} long · ${missing > 0.5 ? `${clock(missing)} of it not recorded yet` : 'all of it recorded'}`);
-  setText($('tsave').querySelector('b'), `${fileOf(c)}${partSuffix({ from: t.s, to: t.e })}.mp4`);
+  setText($('tsave').querySelector('b'), outputName(fileOf(c), { suffix: partSuffix({ from: t.s, to: t.e }), folder: '' }));
   const html = t.parts.join('|');
   if ($('parts').dataset.h !== html) {
     $('parts').dataset.h = html;
@@ -1303,9 +1422,12 @@ function renderControls(c) {
   const rec = c.st;
   for (const b of $('speed').querySelectorAll('button')) {
     const max = b.dataset.rate === 'max';
-    b.disabled = !rec || (max && rec.method !== 'catch');
+    b.disabled = !rec || (max && (rec.method !== 'catch' || !!rec.maxBlocked));
     b.classList.toggle('on', rec?.max ? max : Number(b.dataset.rate) === (rec ? rec.rate : 1));
+    if (max) b.title = rec && rec.method !== 'catch' ? 'Only while catching.' : rec?.maxBlocked ? 'Nothing left that Auto can get on this page: the player won’t send it again. Reload the page first.' : AUTO_TITLE;
   }
+  renderPaceNote(c);
+  autoEnded(c);
   const cont = !rec && !c.w ? matchingSession(c.v) : null;
   $('size').disabled = !!rec || !!cont || !!c.w;
   const src = $('size').querySelector('option[value="source"]');
@@ -1350,7 +1472,7 @@ function renderActions(c) {
         S.errors.delete(`${c.frameId}:${v.id}`);
         S.open = c.key;
         S.openByUser = true;
-        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), max: S.max, how: howFor(v) });
+        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), how: howFor(v) });
       };
       box.replaceChildren(go);
     }
@@ -1361,7 +1483,7 @@ function renderActions(c) {
     if (row.dataset.id !== `${c.key}|${cont.id}`) {
       row.dataset.id = `${c.key}|${cont.id}`;
       const over = el('button', { className: 'link', textContent: 'start over instead' });
-      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), max: S.max, how: howFor(v) });
+      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), how: howFor(v) });
       row.replaceChildren('An unfinished recording of this video exists. ', over);
     }
   } else {
@@ -1486,7 +1608,7 @@ function renderDirect(c) {
   if (box.hidden) return;
   // The file a copy is saved as: the card's name (the name box).
   show($('dcSaveAs'), ok.length > 0);
-  if (ok.length) setText($('dcSaveAs').querySelector('b'), `${fileOf(c)}.${copyExt(ok[0])}`);
+  if (ok.length) setText($('dcSaveAs').querySelector('b'), outputName(fileOf(c), { ext: copyExt(ok[0]), folder: '' }));
   const go = $('dcGo');
   const rows = $('dcRows');
   if (unread) {
@@ -1756,6 +1878,7 @@ function renderOthers() {
     },
     (li, { s }) => {
       li.tabId = s.attached.tabId;
+      show(li.querySelector('.btn'), !s.app); // an app's window has no tab to go to
       const name = s.name || s.title || 'video';
       setText(li.querySelector('.name'), name);
       li.querySelector('.name').title = name;
@@ -1822,8 +1945,10 @@ function continueTo(id, anchor) {
 
 function renderUnfinished() {
   const onPage = new Set((S.model?.list || []).map((c) => c.sessionId).filter(Boolean));
+  // A call that just ended is on its way to a file, not unfinished.
+  const building = (s) => s.method === 'call' && [...S.jobs.values()].some((j) => j.sessionId === s.id && activeJob(j));
   const rows = S.sessions
-    .filter((s) => !s.attached && !S.discarding.has(s.id) && !onPage.has(s.id) && (s.finished ? s.rough?.length : s.unsaved || s.state === 'stopped'))
+    .filter((s) => !s.attached && !building(s) && !S.discarding.has(s.id) && !onPage.has(s.id) && (s.finished ? s.rough?.length : s.unsaved || s.state === 'stopped'))
     .map((s) => ({ key: s.id, s }));
   show($('unfinished'), rows.length > 0);
   keyedChildren(
@@ -1885,7 +2010,7 @@ function renderUnfinished() {
       if (s.thumb && img.getAttribute('src') !== s.thumb) img.src = s.thumb;
       show(img, !!s.thumb);
       const left = s.leftAt != null && s.state === 'recording' ? `left off at ${clock(s.leftAt)}` : '';
-      const why = s.closedAt ? 'tab closed' : '';
+      const why = s.method === 'call' ? 'ended' : s.closedAt ? 'tab closed' : '';
       const j = [...S.jobs.values()].filter((x) => x.sessionId === s.id && (activeJob(x) || Date.now() - (x.seenAt || 0) < JOB_SHOW_MS)).pop();
       const info = j
         ? jobText(j)
@@ -1916,17 +2041,20 @@ function renderUnfinished() {
 function renderPill() {
   const recs = (S.model?.list || []).filter((c) => c.st);
   const rolling = recs.filter((c) => !c.st.reason);
-  const what = rolling.length ? (rolling.length > 1 ? `REC ${rolling.length}` : 'REC') : recs.length ? 'PAUSED' : 'RedDot';
+  const call = renderCall.summary();
+  const on = rolling.length + (call?.live ? 1 : 0);
+  const what = on ? (on > 1 ? `REC ${on}` : 'REC') : recs.length ? 'PAUSED' : call?.what || 'RedDot';
   const one = recs.length === 1 ? recs[0].st.summary : null;
-  const time = one ? clock(one.recorded) : '';
+  const time = call?.time || (one ? clock(one.recorded) : '');
   const pct = one?.duration ? Math.min(100, (one.recorded / one.duration) * 100) : null;
-  const sig = `${what}|${time}|${pct != null}|${canMute && recs.length > 0}`;
+  const mutable = canMute && (recs.length > 0 || !!call?.time);
+  const sig = `${what}|${time}|${pct != null}|${mutable}`;
   setText($('pWhat'), what);
   setText($('pTime'), time);
   show($('pRing'), pct != null);
   if (pct != null) $('pRing').style.setProperty('--p', pct.toFixed(1));
-  $('pLogo').classList.toggle('live', rolling.length > 0);
-  show($('pMute'), canMute && recs.length > 0);
+  $('pLogo').classList.toggle('live', on > 0);
+  show($('pMute'), mutable);
   if ($('pill').dataset.sig !== sig) {
     $('pill').dataset.sig = sig;
     win?.pillChanged();
@@ -1950,11 +2078,27 @@ function renderHoverBar() {
 
 const renderLoose = createLoose(S, { $, el, setText, show, clock, keyedChildren, makeJobRow, updateJobRow, jobsFor, runningCopy, startCopy, toSw, render });
 
+const renderCall = createCall(S, {
+  $,
+  setText,
+  show,
+  clock,
+  toSw,
+  toast: (t) => toast(t),
+  render: () => S.model && render(),
+  // What the page shows, until the recording has a picture of its own.
+  pageShot: () => S.model?.list.map((c) => c.v && S.thumbs.get(`${c.frameId}:${c.v.id}`)?.url).find(Boolean) || '',
+  tabId,
+});
+
 function render() {
   S.model = buildModel();
   globalThis.__reddotDock = S; // read by the e2e tests
   pickOpen(S.model);
   runGrab();
+  renderCall.paint();
+  if (byItself && S.hadCall && !S.callHere) parent.postMessage({ reddot: 'close' }, '*');
+  S.hadCall ||= S.callHere;
   renderCards(S.model);
   renderBody();
   renderLoose(S.leftOver || [], !!openCard()?.cands.some((x) => x.ok));
@@ -2147,6 +2291,101 @@ function wire() {
       peek(c, t0);
     });
   }
+  // The seek bar: click or drag anywhere off Trim's handles and the page's
+  // video goes there; hover shows where. Scrubbing never presses play.
+  const wrap = $('trimwrap');
+  const scaleOf = (c) => seekSum(c)?.scale || 1;
+  // Only the bar and its row are redrawn while dragging, not the whole dock.
+  const paintSeek = (c) => {
+    const sum = seekSum(c);
+    if (sum) renderSeek(c, sum);
+  };
+  const tAt = (c, x) => {
+    const r = $('bar').getBoundingClientRect();
+    return Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width))) * scaleOf(c);
+  };
+  wrap.addEventListener('pointerdown', (e) => {
+    const c = openCard();
+    if (!c || e.button !== 0 || !wrap.classList.contains('seek') || e.target.closest('.hdl')) return;
+    e.preventDefault();
+    try {
+      wrap.setPointerCapture(e.pointerId);
+    } catch {
+      /* fine */
+    }
+    wrap.classList.add('drag');
+    seekTo(c, tAt(c, e.clientX), scaleOf(c));
+    paintSeek(c);
+    const mv = (ev) => {
+      seekTo(c, tAt(c, ev.clientX), scaleOf(c));
+      paintSeek(c);
+    };
+    const up = () => {
+      wrap.classList.remove('drag');
+      wrap.removeEventListener('pointermove', mv);
+      wrap.removeEventListener('pointerup', up);
+      wrap.removeEventListener('pointercancel', up);
+      paintSeek(c);
+    };
+    wrap.addEventListener('pointermove', mv);
+    wrap.addEventListener('pointerup', up);
+    wrap.addEventListener('pointercancel', up);
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    const c = openCard();
+    if (!c || e.pointerType !== 'mouse' || !wrap.classList.contains('seek') || wrap.classList.contains('drag')) return;
+    const on = !e.target.closest('.hdl');
+    wrap.classList.toggle('hov', on);
+    if (!on) return;
+    const t = tAt(c, e.clientX);
+    $('seekHov').style.left = `${(t / scaleOf(c)) * 100}%`;
+    setText($('seekHov').querySelector('.tip'), clock(t));
+  });
+  wrap.addEventListener('pointerleave', () => wrap.classList.remove('hov'));
+  $('ctlBtn').onclick = () => {
+    S.ctlOpen = !S.ctlOpen;
+    chrome.storage.local.set({ [CTL_KEY]: S.ctlOpen }).catch(() => {});
+    render();
+  };
+  for (const b of document.querySelectorAll('#seekctl [data-step]')) {
+    b.onclick = () => {
+      const c = openCard();
+      if (!c) return;
+      seekTo(c, seekTime(c) + Number(b.dataset.step), scaleOf(c));
+      paintSeek(c);
+    };
+  }
+  $('playBtn').onclick = () => {
+    const c = openCard();
+    if (!c?.v) return;
+    const playing = c.st ? !!c.st.playing : !c.v.paused;
+    toFrame(c.frameId, { type: 'playpause', sessionId: c.sessionId, videoId: c.v.id, play: !playing });
+  };
+  const box = $('goto');
+  box.addEventListener('focus', () => box.select());
+  box.addEventListener('blur', () => render());
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      box.blur();
+      return;
+    }
+    if (e.key !== 'Enter') return;
+    const c = openCard();
+    const t = parseTime(box.value);
+    if (!c || t == null || t > scaleOf(c) + 0.5) {
+      box.classList.remove('bad');
+      void box.offsetWidth;
+      box.classList.add('bad');
+      setTimeout(() => box.classList.remove('bad'), 700);
+      return;
+    }
+    seekTo(c, t, scaleOf(c));
+    box.blur();
+  });
+  $('paceInfo').onclick = () => {
+    S.paceOpen = !S.paceOpen;
+    render();
+  };
   for (const i of [$('tinS'), $('tinE')]) {
     i.addEventListener('change', () => {
       const c = openCard();
@@ -2169,7 +2408,7 @@ function wire() {
       const c = openCard();
       if (!c) return;
       const live = await toFrame(c.frameId, { type: 'now', videoId: c.v?.id, sessionId: c.st?.sessionId });
-      const now = Number.isFinite(live?.t) ? live.t : (c.st?.at ?? c.v?.time);
+      const now = Number.isFinite(live?.t) ? live.t : (c.st?.time ?? c.v?.time);
       if (now == null) return;
       setTrim(c, b.dataset.h, now);
       saveTrims();
@@ -2198,16 +2437,15 @@ function wire() {
     render();
   };
   // Reload, then the worker reopens a fresh dock here (as ✕ and the icon would).
-  $('reload').onclick = () => toSw({ op: 'reload', tabId }).catch(() => chrome.runtime.reload());
+  $('reload').onclick = async () => {
+    const r = await toSw({ op: 'reload', tabId }).catch(() => chrome.runtime.reload());
+    if (r?.busy === 'call') toast('A call is recording. Stop it first.');
+  };
   for (const b of $('speed').querySelectorAll('button')) {
     b.onclick = () => {
       const c = openCard();
       if (!c?.st) return;
       const max = b.dataset.rate === 'max';
-      if (c.st.method === 'catch' && max !== S.max) {
-        S.max = max; // the next one starts the way the last one was left
-        chrome.storage.local.set({ [MAX_KEY]: max }).catch(() => {});
-      }
       toFrame(c.frameId, { type: 'speed', sessionId: c.sessionId, rate: max ? 'max' : Number(b.dataset.rate) });
     };
   }
@@ -2277,9 +2515,10 @@ async function init() {
   applyTheme(document.documentElement, S.settings);
   await loadTyped();
   try {
-    const got = await chrome.storage.local.get([TRIMS_KEY, MAX_KEY, HOW_KEY, FOLD_KEY, 'update']);
+    const got = await chrome.storage.local.get([TRIMS_KEY, HOW_KEY, FOLD_KEY, CTL_KEY, 'update']);
+    chrome.storage.local.remove(OLD_MAX_KEY).catch(() => {});
     S.procFold = !!got[FOLD_KEY];
-    S.max = !!got[MAX_KEY];
+    S.ctlOpen = !!got[CTL_KEY];
     S.how = got[HOW_KEY] || 'catch';
     for (const [id, t] of Object.entries(got[TRIMS_KEY] || {})) S.trims.set(id, { ...t, on: false });
     S.update = got.update || null;
@@ -2289,9 +2528,12 @@ async function init() {
   win = createWindow({ tabId, root: document.documentElement, win: $('win'), pill: $('pill'), probe: $('probe') });
   const vp = await viewportOnce();
   if (vp) win.viewport(vp);
-  await win.init(S.settings);
+  await win.init(byItself ? { ...S.settings, dock: { ...S.settings.dock, startMin: true } } : S.settings);
+  addEventListener('pointerdown', () => (byItself = false), { capture: true, once: true });
   addEventListener('message', (e) => {
     if (e.source === parent && e.data?.reddot === 'viewport') win.viewport(e.data);
+    if (e.source === parent && e.data?.reddot === 'minimise') win.minimise();
+    if (e.source === parent && e.data?.reddot === 'restore') win.restore();
   });
   onSettings((s) => {
     // A new default moves the dropdown; a size picked here for now stays.
@@ -2324,6 +2566,7 @@ async function init() {
   toSw({ op: 'inject', tabId }).then(scan, () => {});
   refreshSessions();
   refreshKeep();
+  renderCall.refresh();
   try {
     for (const j of (await toSw({ op: 'jobs' })) || []) noteJob(j);
   } catch {
@@ -2345,6 +2588,7 @@ async function init() {
   setInterval(() => {
     refreshSessions();
     refreshKeep();
+    renderCall.refresh();
   }, 2000);
 }
 

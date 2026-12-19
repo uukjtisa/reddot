@@ -5,7 +5,7 @@
 // version in its footer), the toolbar icon's right-click menu, and the
 // browser's extension options.
 //
-// Addresses: #now, #unf, #hist, #set, #set/<group> (for example #set/g-about).
+// Addresses: #now, #now/app (record a call in an app), #unf, #hist, #set, #set/<group> (for example #set/g-about).
 // A narrow window (a phone) gets the phone layout: a title bar with a back
 // arrow, the tabs at the bottom, settings as a list you tap into.
 
@@ -19,6 +19,7 @@ import { platform } from '../kit/platform.js';
 import { SIGHT_CSS } from '../content/sight.js';
 import { RELEASES, newer } from '../background/updates.js';
 import { updateNow, hasFolder } from './updater.js';
+import { createCalls } from './calls.js';
 
 const $ = (id) => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -168,6 +169,7 @@ const TITLES = { now: 'Active', unf: 'Unfinished', hist: 'History', set: 'Settin
 const GROUPS = [
   ['g-save', 'Saving', '<path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"/>'],
   ['g-rec', 'Recording', '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/>'],
+  ...(PLAT.mobile ? [] : [['g-call', 'Calls', '<path d="M2.5 4.5h7.5v7H2.5zM10 7l3.5-2v6L10 9"/>']]),
   ['g-dock', 'Dock', '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6h12"/>'],
   ['g-hover', 'Hover tool', '<circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/>'],
   ['g-store', 'Storage & history', '<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>'],
@@ -190,6 +192,12 @@ function route() {
   S.tab = t;
   S.group = t === 'set' && group && GROUPS.some((g) => g[0] === group) ? group : null;
   closePop();
+  // Asked for from the icon's menu. Taken off the address at once, so asking
+  // again is a change of address again.
+  if (t === 'now' && group === 'app') {
+    history.replaceState(null, '', '#now');
+    calls.askApp();
+  }
   showTab();
   if (S.tab === 'set' && S.group && !narrow()) {
     setTimeout(() => $(S.group)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
@@ -239,7 +247,9 @@ function paintPane() {
 
 // ------------------------------------------------------------ sessions
 
-const unfinishedOf = (list) => list.filter((s) => !s.attached && (s.finished ? s.rough?.length : s.unsaved || s.state === 'stopped'));
+// A call that just ended is on its way to a file, not unfinished.
+const building = (s) => s.method === 'call' && [...S.jobs.values()].some((j) => j.sessionId === s.id && running(j));
+const unfinishedOf = (list) => list.filter((s) => !s.attached && !building(s) && (s.finished ? s.rough?.length : s.unsaved || s.state === 'stopped'));
 // In the order they started, so they hold still: the list comes newest-
 // updated first, and three recordings updating every second kept swapping
 // places (each swap rebuilt the page).
@@ -275,7 +285,7 @@ async function refreshSessions() {
   S.sessions = list;
   const live = liveOf(list);
   await Promise.all(
-    live.map(async (s) => {
+    live.filter((s) => s.attached.tabId != null).map(async (s) => {
       const tab = await chrome.tabs.get(s.attached.tabId).catch(() => null);
       if (tab) S.tabTitles.set(s.attached.tabId, { title: tab.title || '', windowId: tab.windowId, active: tab.active });
     }),
@@ -305,6 +315,8 @@ function paintCounts() {
   $('phLogo').classList.toggle('live', live > 0);
 }
 
+const calls = createCalls(S, { $, esc, clock, toSw, toast, nameOf, shotStyle, refresh: () => refreshSessions(), paintNow: () => paintNow() });
+
 let myWindow = null;
 chrome.windows?.getCurrent().then((w) => (myWindow = w.id)).catch(() => {});
 
@@ -319,7 +331,7 @@ function paintNow() {
     $(sec).hidden = !n;
     $(count).textContent = n ? `· ${n}` : '';
   }
-  $('nowEmpty').hidden = live.length + jobs.length > 0;
+  $('nowEmpty').hidden = live.length + jobs.length > 0 || calls.asking;
   const about = (j) => ({ still: stillFor(j), site: j.site, thumb: S.sessions.find((s) => s.id === j.sessionId)?.thumb });
   paintRows($('buildList'), build, actJob, about);
   paintRows($('downList'), down, actJob, about);
@@ -345,6 +357,10 @@ function paintLive(live) {
     for (const s of live) {
       const card = grid.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
       if (!card) continue;
+      if (s.method === 'call') {
+        calls.update(card, s);
+        continue;
+      }
       const pct = s.duration ? Math.min(100, (s.recorded / s.duration) * 100) : 0;
       card.querySelector('.bar i').style.width = `${pct.toFixed(1)}%`;
       card.querySelector('[data-f="time"]').textContent = timeLine(s);
@@ -357,6 +373,7 @@ function paintLive(live) {
   grid._ids = ids;
   grid.innerHTML = live
     .map((s, i) => {
+      if (s.method === 'call') return calls.card(s, i);
       const pct = s.duration ? Math.min(100, (s.recorded / s.duration) * 100) : 0;
       return `<div class="lcard" style="--i:${i}" data-id="${esc(s.id)}">
         <span class="shot${s.thumb ? '' : ' none'}" style="${shotStyle(s.thumb)}"></span>
@@ -367,6 +384,7 @@ function paintLive(live) {
         <div class="acts"><button class="btn small" data-a="tab">Go to tab</button><button class="btn small primary" data-a="save">Save now</button><button class="btn small" data-a="stop">Stop</button></div></div></div>`;
     })
     .join('');
+  for (const s of live) if (s.method === 'call') calls.update(grid.querySelector(`[data-id="${CSS.escape(s.id)}"]`), s);
 }
 
 function whereLine(s) {
@@ -383,6 +401,7 @@ $('liveGrid').addEventListener('click', async (e) => {
   const id = b.closest('[data-id]').dataset.id;
   const s = S.sessions.find((x) => x.id === id);
   if (!s) return;
+  if (s.method === 'call' && (await calls.press(b.dataset.a, s))) return;
   if (b.dataset.a === 'tab') toSw({ op: 'focus-tab', tabId: s.attached.tabId });
   if (b.dataset.a === 'save') {
     const r = await toSw({ op: 'save', sessionId: id, finish: false });
@@ -409,11 +428,11 @@ function paintUnf() {
       const nLinks = (s.links || []).length;
       const info = s.finished
         ? `Saved · ${s.rough.length} rough part${s.rough.length > 1 ? 's' : ''} (${esc(s.rough.slice(0, 3).map((r) => `${clock(r.from)}–${clock(r.to)}`).join(', '))}${s.rough.length > 3 ? ` +${s.rough.length - 3} more` : ''}) · re-pass is optional`
-        : `${esc(clock(s.recorded))}${s.duration ? ` of ${esc(clock(s.duration))}` : ''} · tab closed ${esc(ago(closed))}${site ? ` · ${esc(site)}` : ''}${nLinks > 1 ? ` · ${nLinks} pages found` : ''}`;
+        : `${esc(clock(s.recorded))}${s.duration ? ` of ${esc(clock(s.duration))}` : ''} · ${s.method === 'call' ? 'ended' : 'tab closed'} ${esc(ago(closed))}${site ? ` · ${esc(site)}` : ''}${nLinks > 1 ? ` · ${nLinks} pages found` : ''}`;
       const cont = s.finished ? 'Re-pass on…' : nLinks > 1 ? 'Continue ▾' : `Continue${s.links?.[0] ? ` on ${hostOf(s.links[0].url) || 'the page'}` : ''}`;
       const acts = s.finished
         ? `<button class="btn small acc" data-a="cont">${esc(cont)}</button><span class="grow"></span><button class="btn small" data-a="keep">Keep as is</button>`
-        : `<button class="btn small acc" data-a="cont"${nLinks ? '' : ' disabled title="No page was saved for it"'}>${esc(cont)}</button><span class="grow"></span><button class="btn small primary" data-a="save">Save</button>${
+        : `${s.method === 'call' ? '' : `<button class="btn small acc" data-a="cont"${nLinks ? '' : ' disabled title="No page was saved for it"'}>${esc(cont)}</button>`}<span class="grow"></span><button class="btn small primary" data-a="save">Save</button>${
             S.confirm === `drop:${s.id}` ? '<button class="btn small warn" data-a="drop">Discard for good?</button>' : '<button class="btn small" data-a="drop">Discard</button>'
           }`;
       const html = `<div class="urow" style="--i:${i}" data-id="${esc(s.id)}"><span class="shot${s.thumb ? '' : ' none'}" style="${shotStyle(s.thumb)}"></span>
@@ -938,6 +957,8 @@ async function checkNow() {
 
 async function runUpdate() {
   if (S.updating) return;
+  // Updating reloads RedDot. Videos pick up again after that; a call could not.
+  if (S.sessions.some((s) => s.method === 'call' && s.attached)) return toast('A call is recording. Stop it first, then update.');
   S.updating = { text: 'Starting…', pct: 0.02 };
   paintUpd();
   try {
@@ -989,6 +1010,7 @@ function groupSub(id) {
   return {
     'g-save': `${s.save.auto ? 'Auto-save at 100%' : 'Saves when you say'} · Downloads › ${s.save.phFolder || 'RedDot'}`,
     'g-rec': `${sizes[s.rec.size] || `${s.rec.size}p`} · sound ${s.rec.sound ? 'on' : 'off'}`,
+    'g-call': `${s.call.notice ? 'Shows up when a call starts' : 'Opens when you ask'} · my mic ${s.call.mic ? 'on' : 'off'}`,
     'g-dock': `${s.dock.autoOpen ? 'Opens by itself' : 'Opens on the icon'} · animations ${s.dock.motion}`,
     'g-hover': `Press and hold on a phone · ${[s.hover.hold && 'hold', s.hover.auto && 'auto-record'].filter(Boolean).join(' + ') || 'catch only'}`,
     'g-store': `${s.store.history ? 'History on' : 'History off'} · unfinished kept ${Number(s.store.keepDays) > 0 ? `${s.store.keepDays} days` : 'until deleted'}`,
@@ -1030,6 +1052,7 @@ function paintSettings() {
   if (!S.set) return;
   paintControls();
   paintFolder();
+  calls.paintSettings();
   paintKeys();
   paintSpace();
   paintPrivate().then(paintGroupList);
@@ -1103,6 +1126,8 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'sessions-changed' || msg.type === 'keep') refreshSessions();
   if (msg.type === 'job') noteJob(msg);
   if (msg.type === 'job-gone') refreshJobs();
+  if (msg.type === 'call-status') calls.status(msg);
+  if (msg.type === 'mic') calls.paintSettings();
 });
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local') return;

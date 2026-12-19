@@ -4,7 +4,8 @@ RedDot has three surfaces: the dock (a floating window on the page), the
 sight (the highlight on a video), and the hub page (Active, Unfinished,
 History, Settings). Everything they look like comes from one
 place, so a new control looks like the rest without anyone remembering how.
-The visual reference is the approved round-B mock, `docs/mocks/round-b.html`.
+The visual reference is the approved round-B mock, `docs/mocks/round-b.html`;
+for calls, `docs/mocks/calls.html`.
 
 ## A new screen or control in ten lines
 
@@ -55,9 +56,11 @@ setting's subject, so they stay on under Reduced.
 | Pill | `.mpill` | The minimised window: red dot, RedDot / REC / PAUSED, time, progress ring, open arrow. Takes the dock's scale. Drags by exactly the drag. |
 | Section label | `.sec`, `.sec-t` | Uppercase, dim, `f-s`, 10 px above its first entry; an optional compact button on the right. |
 | Card | `.card` (`.open`, `.rec`, `.lit`), `.card-head`, `.cb` | One per playback; one open at a time; a recording card has the red left edge. Updated in place, never rebuilt. Opens with a grid-rows expand. |
-| Status pill | `.pill` (`.rec`, `.pause`, `.held`, `.rough`, `.ready`, `.done`, `.fast`, `.caught`) | Tinted background in the state's colour, `f-xs` bold caps. State first, then DIRECT. |
+| Status pill | `.pill` (`.rec`, `.pause`, `.held`, `.rough`, `.ready`, `.done`, `.fast`, `.caught`, `.call`) | Tinted background in the state's colour, `f-xs` bold caps. State first, then DIRECT or CALL (both in the accent: they say what it is, not how it goes). |
 | Thumbnail | `.thumbwrap`, `.thumb`, `.dur` | `tokens.thumb` size (phone 60 × 34), length badge bottom-right in mono. |
-| Coverage bar | `.bar`, `.scale`, `.gaps` | 8 px pill; gaps listed with "go fill". With Trim on: two handles, the selection, typed times, Set to now, Save part, part chips. |
+| Coverage bar | `.bar`, `.scale`, `.gaps` | 8 px pill; gaps listed with "go fill". With Trim on: two handles, the selection, typed times, Set to now, Save part, part chips. It is also the video's seek bar: a 2 px white line (`.skph`) shows where the page's video is, never a knob, so it hides no part of the bar; click or drag anywhere off the handles and the video goes there, hover shows a fainter line with the time (`.skhov`). Scrubbing never presses play. Before Record a video with a length gets the same bar, plain grey, "Not recorded yet"; Settings › Dock › Playback controls on cards (on by default) turns the bar's seeking, Controls and that plain bar off together. |
+| Controls row | `.ctlbtn`, `.seekctl`, `.skips`, `.gorow` | Under the coverage bar, behind a `Controls ▾` gbtn at the end of the "recorded" line; open or closed is remembered. One even row of seven gbtns: ←10 ←5 ←1 ▶/❚❚ 1→ 5→ 10→ (arrow + seconds, mono). Under it "Go to" and a `.tin` showing where the video is; type a time, Enter goes there, a bad time flashes red. Play is off while Auto drives the video. |
+| Info button | `.ibtn`, `.note` | A 15 px round "i" right after a grid label; opens a `.note` across the grid's full width under that row, and closes it again. Says what the control does in this card's way of recording, in two short paragraphs at most. Accent while open. |
 | Rough parts | `.rough-box` | Amber box: what looks rough, and that a re-pass is optional. |
 | Direct-copy box | `.dc` | Dashed, accent wash, inside the card it copies. |
 | Folding block | `.loose` (`.open`), `.fold`, `.cb` | A section label that opens and closes its list: label, count, the cards' arrow. Opens with the cards' grid-rows motion. Folding is kept once the user has chosen. |
@@ -67,6 +70,12 @@ setting's subject, so they stay on under Reduced.
 | Processing row | `.prow` (`.stuck`, `.done`, `.failed`), `.pshot`, `.ptop`, `.pline` | A save by itself, whatever tab it is from: picture, name and % on top, then what it is doing, its bar and one button (Cancel, Show, or Try again with ✕ beside it). Built by `kit/processing.js` for the dock and the hub alike, updated in place. Saved stays a minute; failed stays until tried again or dismissed. |
 | Processing strip | `.proc` (`.open`), `.fold` | The dock's list of processing rows, pinned between the list and the footer and hidden when empty. Folds to one line that says how far it is; at most 176 px or 18% of the dock tall, then it scrolls, so the open card keeps the room. |
 | Hub section | `.asec`, `.plist` | A heading with a count over a box of rows (the Active tab). Not shown when it has nothing in it. |
+| Call card | `.callsec`, `.card`, `.levels`, `.microw`, `.saverow` | A playback card for a whole call, in its own section above the playbacks and open by default. Same head, pills, grid and red edge as any card; its own parts are the ask-first box, the meters and the mic row. In the hub it is an `.lcard.call`. Shared CSS: `kit/call.css`. |
+| Ask-first box | `.askfirst` (`.agreed`) | The reminder before a call records. Open once: one bold line, the country with its law link, one dim line, I agree. After that one line for good. It sits in the card it belongs to, never over the page, and holds back only the button it is about. |
+| Step box | `.steps`, `.step` (`.done`, `.now`), `.why` | A short numbered path for a click the browser insists on. Amber left edge (needs attention). Done steps ticked and dim; the current one bold, saying exactly where to click (it adapts: toolbar, the puzzle-piece menu, or the right-click menu), an optional dim shortcut line; one dim line saying why; Cancel. It replaces the button it continues, inside the card it belongs to. The toolbar icon says GO meanwhile. |
+| Picture row | `.viewrow`, `.seg`, `.chip` (`.on`, `.off`) | In a call card's grid: Picture is a two-way `.seg` (Whole call, ⌖ Focus) with the Follow share chip beside Whole call, and one dim line saying what is recorded now. People is a row of chips ("Person n ✕", dimmed `.off` while that picture can't be seen) ending in + Add, at most four. Focus and + Add pick on the page: the dock steps aside, the highlight follows the pointer over pictures, a click picks, Esc cancels, and nothing reaches the call meanwhile. The pill's time gets ⌖ while focused. |
+| Sound meter | `.levels`, `.lv` (`.off`) | 6 px bar in `covered`: how loud, 0 to -60 dB. Only beside something being recorded, as proof its sound goes into the file. Empty while paused or off. |
+| Switch row | `.microw`, `.tgl` (`.on`) | A small toggle in a card with its state in words beside it ("Off. Only the others are recorded."). Settings use `.tg`. |
 | Compact button | `.gbtn`, `.btn.small` (`.acc`, `.primary`) | Replaces underlined text links. |
 | Chip | `.chip` (`.on`) | A setting you flip in place (Hold, Auto-record) or a filter. |
 | Menu | `.pop`, `.pop-h`, `.opt`, `.pop-sep`, `.paste` | Scales in from its anchor; a dim heading, one row per choice (bold label, dim address), an optional paste-a-link row. Only when there is more than one choice. |
@@ -83,3 +92,15 @@ setting's subject, so they stay on under Reduced.
 then scans `extension/` (vendor excluded). Exception marker, on the line
 itself, with the reason: `/* standard-ok: <why> */`. Debt baseline: zero;
 it may not rise.
+
+It fails on:
+
+- a colour literal or a raw font stack anywhere but `kit/tokens.js`;
+- **one class, two parts.** A class with a rule of its own at the top of a
+  stylesheet (`.info { … }`) styles everything that carries it, so it may be
+  the first class of one part only. Used as an extra class on another part
+  (`sub info`), that part takes the first one's look. Both bugs it was made
+  for came that way: an Unfinished row drawn as a 15 px circle, and the
+  stall card's Keep waiting button hidden as a 2 px line. A class meant to
+  go on anything (`.sub`, `.ph-only`) carries the marker on its rule's line.
+  New part, new name: check `grep -rn "<name>" extension/` first.

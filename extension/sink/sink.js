@@ -5,7 +5,8 @@
 // the sink to revoke it once the file is written.
 //
 // It also holds the tiny tab captures that keep a recording tab drawing
-// while it is in the background (see background/tabs.js).
+// while it is in the background (see background/tabs.js), and records live
+// calls (call.js).
 
 import { applyTokens } from '../kit/tokens.js';
 import { getSession } from '../background/store.js';
@@ -13,13 +14,16 @@ import { muxSession } from './mux.js';
 import { muxCaught } from './mux-caught.js';
 import { downloadHls, downloadDash, downloadFile, downloadPair } from './fastpath.js';
 import { firstFrame } from './peek.js';
+import { tooSmall } from '../kit/sniff.js';
 import { legacyBase, outputName, partSuffix } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { getHandle, writeInto } from '../kit/fs-store.js';
+import { CallRecorder } from './call.js';
 
 const urls = new Set();
 const controllers = new Map(); // jobId -> AbortController, while a save runs
 const keeps = new Map(); // tabId -> MediaStream
+const calls = new Map(); // sessionId -> CallRecorder
 
 async function keep(tabId, streamId) {
   release(tabId);
@@ -47,6 +51,54 @@ function release(tabId) {
   for (const track of stream.getTracks()) track.stop();
 }
 
+// ---- live calls (background/calls.js asks, call.js does it)
+
+const said = (e) => ({ ok: false, code: e?.code && typeof e.code === 'string' ? e.code : e?.name || 'error', error: String(e?.message || e) });
+
+// app: there is no dock to hide and the worker may be asleep by the time the
+// user has picked a window, so it starts by itself.
+async function callOpen({ session, tabId = null, streamId = null, tab = null, size, mic, heard, app = false }) {
+  const rec = new CallRecorder({
+    session,
+    tabId,
+    onTell: (st) => chrome.runtime.sendMessage({ type: 'call-status', ...st }).catch(() => {}),
+    onEnd: (end) => {
+      if (!end.part) calls.delete(session.id); // a picture's own file can end while the call goes on
+      chrome.runtime.sendMessage({ to: 'sw', op: 'call-ended', ...end }).catch(() => {});
+    },
+  });
+  calls.set(session.id, rec);
+  try {
+    const got = await rec.open({ streamId, tab, size, mic, heard });
+    if (app) rec.start();
+    return { ok: true, ...got };
+  } catch (e) {
+    calls.delete(session.id);
+    if (!app) rec.onEnd = () => {};
+    rec.stop('failed');
+    return said(e);
+  }
+}
+
+async function callAct({ act, sessionId, on }) {
+  const rec = calls.get(sessionId);
+  if (!rec) return { ok: false, code: 'gone' };
+  try {
+    if (act === 'go') rec.start();
+    if (act === 'pause') rec.pause(!!on);
+    if (act === 'heard') rec.setHeard(!!on);
+    if (act === 'mic') await rec.setMic(!!on);
+    if (act === 'stop') await rec.stop('stopped');
+    // Focus and the pictures with files of their own (content/feeds.js measures them).
+    if (act === 'view') rec.view(on || {});
+    if (act === 'out-add') return await rec.addOut(on || {});
+    if (act === 'out-drop') return await rec.dropOut(on);
+    return { ok: true };
+  } catch (e) {
+    return said(e);
+  }
+}
+
 // Throws once the job was cancelled, so the build or copy loop stops at its
 // next progress report.
 function progress(job, phase, pct, extra = {}) {
@@ -60,17 +112,20 @@ function progress(job, phase, pct, extra = {}) {
 // hears which, so the dock can say when it fell back.
 // file: the name the dock showed; a recording from before names had parts
 // has none, and gets one from its title.
-async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', file = '' } = {}) {
+async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', file = '', call = false } = {}) {
   const set = await getSettings();
   const parts = { partial: !!extra.partial, suffix: partSuffix(job.range), ext };
   const base = file || legacyBase(set.save, title, site);
+  // Calls can have a folder of their own (Settings, Calls); without one they go where everything goes.
+  const own = call && set.call.folder;
+  const folder = own || (set.save.ask ? null : set.save.folder);
   let fellBack = false;
-  if (set.save.folder && !set.save.ask) {
+  if (folder) {
     try {
-      const dir = await getHandle('save');
+      const dir = await getHandle(own ? 'calls' : 'save');
       if (dir && (await dir.queryPermission({ mode: 'readwrite' })) === 'granted') {
         const name = await writeInto(dir, outputName(base, { ...parts, folder: '' }), blob);
-        chrome.runtime.sendMessage({ to: 'sw', op: 'saved-direct', jobId: job.jobId, sessionId: job.sessionId || null, path: `${set.save.folder}/${name}`, bytes: blob.size, ...extra }).catch(() => {});
+        chrome.runtime.sendMessage({ to: 'sw', op: 'saved-direct', jobId: job.jobId, sessionId: job.sessionId || null, path: `${folder}/${name}`, bytes: blob.size, ...extra }).catch(() => {});
         return;
       }
       fellBack = true;
@@ -106,7 +161,7 @@ async function save(job) {
     result.blob,
     session.title,
     { recorded: result.recorded, partial: result.partial, finish: !!job.finish, part: !!job.range },
-    { site: session.key?.host || '', file: session.file || '' },
+    { site: session.key?.host || '', file: session.file || '', call: session.method === 'call' },
   );
 }
 
@@ -116,6 +171,8 @@ async function fastpath(job) {
   const signal = controllers.get(job.jobId)?.signal;
   const get = { dash: downloadDash, hls: downloadHls, file: job.audioUrl ? downloadPair : downloadFile }[job.kind] || downloadHls;
   const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, only: job.only || null, from: job.from || null });
+  const short = tooSmall(blob.size, job.duration);
+  if (short) throw new Error(short);
   progress(job, 'writing', 1);
   await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '', file: job.file || '' });
 }
@@ -160,6 +217,15 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg.op === 'release') {
     release(msg.tabId);
+    respond({ ok: true });
+    return false;
+  }
+  if (msg.op === 'call-open' || msg.op === 'call-act') {
+    (msg.op === 'call-open' ? callOpen : callAct)(msg).then(respond);
+    return true;
+  }
+  if (msg.op === 'call-list') {
+    respond([...calls.values()].map((c) => c.status()));
     return false;
   }
   if (msg.op === 'save' || msg.op === 'fastpath') {

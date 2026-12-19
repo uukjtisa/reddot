@@ -30,6 +30,20 @@ export function isText(bytes) {
   return b.length > 0 && b.every((x) => x > 31 || (x > 8 && x < 14));
 }
 
+// A copy far too small for the video's length is not the video: a site's
+// refusal that isn't text, or a header with nothing after it. Below 1 KB a
+// second even sound alone can't be (8 kbit/s). Seen: 1.2 KB for a 2:21:39
+// film, saved as if it were the film.
+const MIN_BYTES_A_SECOND = 1000;
+
+export function tooSmall(size, duration) {
+  if (!(duration > 20) || size >= duration * MIN_BYTES_A_SECOND) return '';
+  const s = Math.round(duration);
+  const clock = s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const got = size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
+  return `the site sent only ${got} for a ${clock} video, so it was not saved. Try again, or record the video instead.`;
+}
+
 // One part of a stream, which no player can open by itself: media without a
 // header, or (whole: these are all its bytes) a header without media. Vimeo
 // and others name every part .mp4.

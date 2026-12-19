@@ -10,6 +10,7 @@
     "check": "node scripts/check-standard.mjs --selftest && node scripts/check-standard.mjs",
     "e2e": "node tests/e2e/run.mjs",
     "e2e:bg": "node tests/e2e/background.mjs",
+    "e2e:call": "node tests/e2e/call.mjs",
     "spec": "node scripts/mock-spec.mjs",
     "pack": "node scripts/pack.mjs",
     "shots": "node scripts/shoot-use.mjs docs/screenshots && node scripts/shoot-hub.mjs docs/screenshots"

@@ -8,6 +8,7 @@
 <link rel="icon" href="../icons/32.png">
 <link rel="stylesheet" href="../vendor/signature-about/signature-about.css">
 <link rel="stylesheet" href="hub.css">
+<link rel="stylesheet" href="../kit/call.css">
 </head>
 <body>
 <div class="hub" id="hub">
@@ -33,6 +34,11 @@
     <div class="saving" id="saving" hidden><h3>Saving</h3><div id="savingList"></div></div>
     <section class="pane" data-pane="now" hidden>
       <div class="ph"><h2>Active</h2><span class="sub">Everything running right now, from every tab.</span></div>
+      <div class="asec" id="secApp" hidden><h3>Record a call in an app</h3><div class="appask">
+        <div id="appAsk"></div>
+        <div class="sub" id="appSay"></div>
+        <div class="acts"><button class="btn primary small" id="appGo">Choose the window</button><button class="btn small" id="appNo">Cancel</button></div>
+      </div></div>
       <div class="asec" id="secLive" hidden><h3>Recording now <span id="cLive"></span></h3><div class="live-grid" id="liveGrid"></div></div>
       <div class="asec" id="secBuild" hidden><h3>Building <span id="cBuild"></span></h3><div class="plist" id="buildList"></div></div>
       <div class="asec" id="secDown" hidden><h3>Downloading <span id="cDown"></span></h3><div class="plist" id="downList"></div></div>
@@ -56,7 +62,7 @@
       <div class="sgl" id="sgl"></div>
       <div class="set">
         <nav class="snav" id="snav">
-          <button data-go="g-save">Saving</button><button data-go="g-rec">Recording</button><button data-go="g-dock">Dock</button><button data-go="g-hover">Hover tool</button><button data-go="g-store">Storage &amp; history</button><button data-go="g-look">Appearance</button><button data-go="g-priv">Private windows</button><button data-go="g-about">About</button>
+          <button data-go="g-save">Saving</button><button data-go="g-rec">Recording</button><button data-go="g-call" class="pc-only">Calls</button><button data-go="g-dock">Dock</button><button data-go="g-hover">Hover tool</button><button data-go="g-store">Storage &amp; history</button><button data-go="g-look">Appearance</button><button data-go="g-priv">Private windows</button><button data-go="g-about">About</button>
         </nav>
         <div id="setBody">
           <div class="group" id="g-save"><h3>Saving</h3>
@@ -76,10 +82,20 @@
             <div class="srow ph-only"><div class="txt"><b>Recording in the background</b><span class="sub">On a phone, a recording pauses while its tab isn't in front, and when you leave the browser. Phone browsers don't let extensions keep it going.</span></div></div>
           </div>
 
+          <div class="group pc-only" id="g-call"><h3>Calls</h3>
+            <div class="srow"><div class="txt"><b>Show RedDot when a call starts</b><span class="sub">As the small pill at the side. Classes, meetings, group and 1-to-1 calls.</span></div><div class="ctl"><button class="tg" data-set="call.notice"></button></div></div>
+            <div class="srow"><div class="txt"><b>Keep RedDot out of the video</b><span class="sub">While a call records the dock hides instead of shrinking to the pill. The RedDot icon (REC) brings it back. Not in windows without a toolbar, like Messenger’s call window.</span></div><div class="ctl"><button class="tg" data-set="call.hide"></button></div></div>
+            <div class="srow"><div class="txt"><b>Follow a shared screen</b><span class="sub">On the whole call, it zooms in on a picture the call makes far bigger than the rest, like a shared screen, and back out when it ends.</span></div><div class="ctl"><button class="tg" data-set="call.follow"></button></div></div>
+            <div class="srow"><div class="txt"><b>Record my mic</b><span class="sub" id="micSub">It keeps hearing you while the call has you muted.</span></div><div class="ctl"><button class="tg" id="callMic"></button></div></div>
+            <div class="srow"><div class="txt"><b>Save calls to</b><span class="fpath"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg><span id="cpathT"></span></span><span class="sub" id="cpathSub"></span></div><div class="ctl"><button class="btn small" id="allowCalls" hidden>Allow again</button><button class="btn small" id="chooseCalls">Change</button><button class="icon" id="resetCalls" title="Back to where everything else goes" hidden><svg width="12" height="12" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button></div></div>
+            <div class="srow"><div class="txt"><b>Recording law for</b><span class="sub">Guessed from this computer’s time zone, which can be wrong.</span></div><div class="ctl"><select class="select" id="callCountry"></select></div></div>
+          </div>
+
           <div class="group" id="g-dock"><h3>Dock</h3>
             <div class="srow"><div class="txt"><b>Open by itself when a page plays a video</b></div><div class="ctl"><button class="tg" data-set="dock.autoOpen"></button></div></div>
             <div class="srow"><div class="txt"><b>Start minimised</b><span class="sub">Opens as the pill.</span></div><div class="ctl"><button class="tg" data-set="dock.startMin"></button></div></div>
             <div class="srow"><div class="txt"><b>Show direct copies</b></div><div class="ctl"><button class="tg" data-set="dock.direct"></button></div></div>
+            <div class="srow"><div class="txt"><b>Playback controls on cards</b><span class="sub">A seek bar and Controls on every video’s card. Off: the bar only shows what is recorded.</span></div><div class="ctl"><button class="tg" data-set="dock.seek"></button></div></div>
             <div class="srow"><div class="txt"><b>Animations</b><span class="sub">Full by default. If your system asks for less motion, Full plays as Reduced.</span></div><div class="ctl"><div class="seg" data-seg="dock.motion"><button data-v="full">Full</button><button data-v="reduced">Reduced</button><button data-v="off">Off</button></div></div></div>
             <div class="srow"><div class="txt"><b>Window position</b><span class="sub">Remembered on every site.</span></div><div class="ctl"><button class="btn small" id="resetPos">Put it back</button></div></div>
           </div>

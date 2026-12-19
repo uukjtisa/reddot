@@ -115,6 +115,7 @@ export async function muxSession(session, { onProgress, signal, range = null } =
   if (firstV) throw new Error('Nothing recorded yet');
   await output.finalize();
   const summary = timeline.summary(session.key?.duration ?? null);
-  // A part is a choice, not a missing stretch: it is never called partial.
-  return { blob: writer.toBlob(), recorded: summary.recorded, partial: range ? false : !summary.complete, seconds: offset };
+  // A part is a choice, not a missing stretch, and a call has no length of its
+  // own to fall short of: neither is ever called partial.
+  return { blob: writer.toBlob(), recorded: summary.recorded, partial: range || session.method === 'call' ? false : !summary.complete, seconds: offset };
 }

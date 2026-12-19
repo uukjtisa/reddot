@@ -27,7 +27,13 @@ export function broadcast(msg) {
 // Tabs whose picture is being filmed: these have to keep drawing. What is
 // caught comes in whether the tab draws or not.
 export function filmedTabs() {
-  return new Set([...attached.values()].filter((a) => a.method !== 'catch').map((a) => a.tabId));
+  return new Set([...attached.values()].filter((a) => a.method !== 'catch' && a.method !== 'call').map((a) => a.tabId));
+}
+
+// Tabs whose live call is being recorded (calls.js). Never muted or captured
+// a second time by what looks after the others.
+export function callTabs() {
+  return new Set([...attached.values()].filter((a) => a.method === 'call' && a.tabId != null).map((a) => a.tabId));
 }
 
 export function liveTabs() {
@@ -49,8 +55,8 @@ export async function ensureSink() {
     creating = chrome.offscreen
       .createDocument({
         url: 'sink/sink.html',
-        reasons: ['BLOBS', 'USER_MEDIA'],
-        justification: 'Builds recorded video into MP4 files, and keeps a recording tab drawing while it is in the background.',
+        reasons: ['BLOBS', 'USER_MEDIA', 'DISPLAY_MEDIA'],
+        justification: 'Builds recorded video into MP4 files, records a call from its tab or window, and keeps a recording tab drawing while it is in the background.',
       })
       .finally(() => {
         creating = null;

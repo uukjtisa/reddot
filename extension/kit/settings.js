@@ -30,11 +30,15 @@ export const DEFAULTS = {
     autoOpen: false,
     startMin: false,
     direct: true, // show direct copies
+    seek: true, // a seek bar and Controls on every card, not only while recording
     motion: 'full', // full | reduced | off
     size: 'normal', // compact | normal | large
     surf: 'glass', // glass | solid
     corn: 14, // corner radius
   },
+  // Live calls (PC). agreed: when "I agree" was pressed, once ever. country:
+  // '' until picked, then it is guessed (kit/consent.js).
+  call: { notice: true, mic: false, folder: null, country: '', size: '1080', agreed: 0, hide: false, follow: true },
   hover: { hold: true, auto: true },
   store: { history: true, keepDays: 14 },
   look: { theme: 'dark', palette: 'sight', own: tokens.ownAccent },

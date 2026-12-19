@@ -17,11 +17,13 @@ import { toB64 } from '../kit/b64.js';
 import { videoKey, sameVideo } from '../kit/names.js';
 import { tokens } from '../kit/tokens.js';
 import { getSettings } from '../kit/settings.js';
+import { fitSize, pickVideoConfig, pickAudioConfig, mbVideoCodec, mbAudioCodec } from '../kit/encode.js';
 
 const SEND_MS = 250;
 const META_MS = 1000;
 const LINK_EVERY_MS = 5000;
 const STATUS_MS = 250;
+export const ROOM_MS = 20000; // how often a private window asks how much room is left
 // Frames the encoder may hold before new ones are dropped: by memory, so a
 // small video rides out a slow start (a phone's encoder warming up) and a 4K
 // one cannot pile up gigabytes. 1.5 bytes a pixel (the encoder's YUV input).
@@ -52,92 +54,8 @@ export class RecError extends Error {
   }
 }
 
-// Output size: "source" (the default) = the video's own size, nothing
-// scaled; "auto" = 1080p on the short side, more when the source has more.
-// Never above 4K-class pixel counts.
-export function fitSize(srcW, srcH, choice = 'source') {
-  if (!srcW || !srcH) return { w: 1920, h: 1080 };
-  const short = Math.min(srcW, srcH);
-  let target = short;
-  if (choice === 'auto') target = Math.max(1080, short);
-  else if (choice !== 'source') target = Number(choice) || short;
-  let scale = target / short;
-  const maxArea = 3840 * 2160;
-  if (srcW * srcH * scale * scale > maxArea) scale = Math.sqrt(maxArea / (srcW * srcH));
-  const even = (x) => Math.max(2, Math.round(x / 2) * 2);
-  return { w: even(srcW * scale), h: even(srcH * scale) };
-}
-
-function avcLevel(w, h) {
-  const area = w * h;
-  if (area <= 1280 * 720) return '64001F';
-  if (area <= 1920 * 1088) return '64002A';
-  if (area <= 2560 * 1600) return '640032';
-  return '640033';
-}
-
-// Hardware first: a software encoder at 1440p and up takes the CPU (and a
-// copy of every frame off the GPU) from the page's own player, which is what
-// made high-quality videos stutter as soon as recording began. Above 1080p
-// the encoder also runs in realtime mode, so it never holds frames back to
-// look ahead. A session keeps the acceleration it started with (`accel`):
-// runs from two different encoders do not belong in one track.
-export async function pickVideoConfig(w, h, prefer, accel = null) {
-  const bitrate = Math.round(Math.min(40e6, Math.max(1.5e6, w * h * 30 * 0.12)));
-  const big = w * h > 1920 * 1088;
-  const base = { width: w, height: h, bitrate, bitrateMode: 'variable', framerate: 30, latencyMode: big ? 'realtime' : 'quality' };
-  const accels = accel ? [accel] : ['prefer-hardware', 'no-preference'];
-  const options = [
-    prefer,
-    `avc1.${avcLevel(w, h)}`,
-    'avc1.4D0033',
-    'avc1.420033',
-    'vp09.00.51.08',
-    'av01.0.12M.08',
-  ].filter(Boolean);
-  for (const codec of options) {
-    for (const hardwareAcceleration of accels) {
-      const cfg = { ...base, codec, hardwareAcceleration, ...(codec.startsWith('avc1') ? { avc: { format: 'avc' } } : {}) };
-      try {
-        const { supported } = await VideoEncoder.isConfigSupported(cfg);
-        if (supported) return cfg;
-      } catch {
-        /* try the next */
-      }
-    }
-  }
-  // The acceleration this session started with is not here (another machine).
-  if (accel) return pickVideoConfig(w, h, prefer, null);
-  throw new RecError('codec', 'This browser cannot encode video at this size.');
-}
-
-export function mbVideoCodec(codec) {
-  if (codec.startsWith('avc')) return 'avc';
-  if (codec.startsWith('vp09')) return 'vp9';
-  if (codec.startsWith('av01')) return 'av1';
-  if (codec.startsWith('hev') || codec.startsWith('hvc')) return 'hevc';
-  return 'avc';
-}
-
-async function pickAudioConfig(prefer) {
-  const options = [
-    prefer,
-    'mp4a.40.2',
-    'opus',
-  ].filter(Boolean);
-  for (const codec of options) {
-    const cfg = { codec, sampleRate: OUT_RATE, numberOfChannels: 2, bitrate: codec === 'opus' ? 128000 : 160000 };
-    try {
-      const { supported } = await AudioEncoder.isConfigSupported(cfg);
-      if (supported) return cfg;
-    } catch {
-      /* next */
-    }
-  }
-  return null;
-}
-
-const mbAudioCodec = (codec) => (codec.startsWith('mp4a') ? 'aac' : 'opus');
+// Codecs and sizes: shared with the call recorder (kit/encode.js).
+export { fitSize, pickVideoConfig, mbVideoCodec };
 
 function waitFor(target, event, ms) {
   return new Promise((resolve) => {
@@ -251,6 +169,10 @@ export class Recorder {
       this.shutdown('finished');
     } else if (msg.op === 'discarded') {
       this.shutdown('discarded');
+    } else if (msg.op === 'write-failed') {
+      // No room left: stop here, keep what is stored, say why on the card.
+      this.writeError = msg.message;
+      this.shutdown('full');
     } else if (msg.op === 'save-ended') {
       // Cancelled, failed or skipped: Save works again.
       this.saving = null;
@@ -347,6 +269,7 @@ export class Recorder {
       setInterval(() => this.flush(), SEND_MS),
       setInterval(() => this.sendMeta(), META_MS),
       setInterval(() => this.emitStatus(), STATUS_MS),
+      setInterval(() => this.checkRoom(), ROOM_MS),
     ];
     this.emitStatus();
     return this;
@@ -1002,7 +925,43 @@ export class Recorder {
 
   flush() {
     if (!this.queue.length || !this.session) return;
-    if (this.post({ op: 'chunks', session: this.session.id, items: this.queue })) this.queue = [];
+    if (this.post({ op: 'chunks', session: this.session.id, items: this.queue })) {
+      this.countSent(this.queue);
+      this.queue = [];
+    }
+  }
+
+  // Bytes handed to the worker in this run (base64 is 4 characters a 3 bytes).
+  countSent(items) {
+    for (const it of items) this.sentBytes = (this.sentBytes || 0) + (it.b64?.length || 0) * 0.75;
+  }
+
+  // A private window keeps recordings in memory, with a limit of its own.
+  // Every 20 s the worker says how much room is left; when what is still to
+  // come, at the rate so far, will not fit, the card says so while there is
+  // still time to save or move to a normal window. A normal window is never
+  // asked again (a full disk there stops the recording with the reason).
+  async checkRoom() {
+    if (this.roomOff || this.closed || !this.session || !this.port || this.roomAsking) return;
+    const sum = this.summary();
+    if (!sum) return;
+    if (this.roomFrom == null) {
+      this.roomFrom = { recorded: sum.recorded, bytes: this.sentBytes || 0 };
+      return;
+    }
+    const gained = sum.recorded - this.roomFrom.recorded;
+    const bytes = (this.sentBytes || 0) - this.roomFrom.bytes;
+    if (gained < 20 || bytes < 4e6) return;
+    this.roomAsking = true;
+    const res = await this.request({ op: 'room' }).finally(() => (this.roomAsking = false));
+    if (!res || res.error || !res.private) {
+      this.roomOff = !res?.error;
+      this.room = null;
+      return;
+    }
+    const dur = this.session.key?.duration || (Number.isFinite(this.v.duration) ? this.v.duration : null);
+    const need = dur ? (bytes / gained) * Math.max(0, dur - sum.recorded) : 0;
+    this.room = res.left != null && need > res.left * 0.9 ? { need: Math.round(need), left: Math.round(res.left) } : null;
   }
 
   queueMeta(patch) {
@@ -1062,6 +1021,8 @@ export class Recorder {
       name: this.session?.name || '',
       unnamed: !!this.session?.unnamed,
       at: this.v.currentTime,
+      playing: !this.v.paused,
+      time: this.v.currentTime, // `at` is replaced by the dock with when the status came
       state: this.closed ? 'stopped' : reason ? 'paused' : 'recording',
       reason,
       resumed: !!this.resumed,
@@ -1080,6 +1041,7 @@ export class Recorder {
       presented: st.presented,
       backlog: st.backlog,
       error: this.error,
+      room: this.room || null,
       ...this.statusExtra(),
     });
   }

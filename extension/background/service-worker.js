@@ -24,6 +24,7 @@ import { checkUpdate } from './updates.js';
 import { allowReading, dropTabRules } from './net.js';
 import { candidates, forgetTab } from './manifests.js';
 import { peek } from './peeks.js';
+import { installCalls, callInfo, callSeen, callStatus, callAct, callEnded, callClick, cancelCall, callFeeds, callViews, startCall, startApp, dropCall, settleCalls, micState, micAsk } from './calls.js';
 import {
   ensureKeepAlive,
   releaseSoon,
@@ -71,9 +72,9 @@ const toTop = (tabId, msg) =>
     () => false,
   );
 
-async function showDock(tabId, type) {
-  let ok = await toTop(tabId, { type, tabId });
-  if (!ok && (await inject(tabId, [0]))) ok = await toTop(tabId, { type, tabId });
+async function showDock(tabId, type, how = {}) {
+  let ok = await toTop(tabId, { type, tabId, ...how });
+  if (!ok && (await inject(tabId, [0]))) ok = await toTop(tabId, { type, tabId, ...how });
   inject(tabId);
   return ok;
 }
@@ -91,8 +92,9 @@ async function toggleDock(tabId) {
   }
 }
 
-async function openDock(tabId) {
-  await showDock(tabId, 'open-dock');
+// pill: it opens by itself (a call began), so it stays as small as it can.
+async function openDock(tabId, { pill = false } = {}) {
+  await showDock(tabId, 'open-dock', { pill });
 }
 
 // The click is also the permission Chrome wants before it hands out the
@@ -100,6 +102,7 @@ async function openDock(tabId) {
 // without one takes it and keeps the dock open instead of toggling it.
 async function clickIcon(tab) {
   if (tab?.id == null) return;
+  if (await callClick(tab.id)) return; // Record call was waiting for this click
   if (filmedTabs().has(tab.id) && !(await keepState(tab.id)).held && (await ensureKeepAlive(tab.id))) {
     await openDock(tab.id);
     return;
@@ -162,9 +165,23 @@ async function openOrSay(msg, port, tabId) {
   }
 }
 
+// A private window keeps what RedDot stores in memory, with a limit of its
+// own: freeing disk space does nothing there.
+const PRIVATE = !!chrome.extension?.inIncognitoContext;
+
 function storageTrouble(e) {
-  if (e?.name === 'QuotaExceededError') return 'There is no room left to record. Free some disk space, or delete unfinished recordings on the RedDot page, then press Record again.';
+  if (e?.name === 'QuotaExceededError') {
+    return PRIVATE
+      ? 'There is no room left to record. A private window keeps recordings in memory, with a limit of its own: save or discard unfinished recordings on the RedDot page, or record in a normal window.'
+      : 'There is no room left to record. Free some disk space, or delete unfinished recordings on the RedDot page, then press Record again.';
+  }
   return 'RedDot can’t reach its recording storage in this browser profile. Restart the browser, then press Record again.';
+}
+
+// Room left for this profile's recordings, in bytes (null: not known).
+async function roomLeft() {
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  return est && Number.isFinite(est.quota) ? Math.max(0, est.quota - (est.usage || 0)) : null;
 }
 
 async function openSession(msg, port, tabId) {
@@ -231,6 +248,7 @@ async function openSession(msg, port, tabId) {
 
 async function discard(sessionId) {
   await addTomb(sessionId);
+  await dropCall(sessionId);
   const holder = attached.get(sessionId);
   if (holder) {
     try {
@@ -273,7 +291,9 @@ function afterRecorderLeft(tabId, { stopped = false } = {}) {
 
 async function summaries() {
   const all = await store.listSessions();
+  await settleCalls(all);
   return all
+    .filter((s) => !(s.of && attached.has(s.of))) // a picture's own file shows once its call ends
     .sort((a, b) => b.updated - a.updated)
     .map((s) => {
       const sum = new Timeline(s).summary(s.key?.duration ?? null);
@@ -288,8 +308,10 @@ async function summaries() {
         key: s.key,
         method: s.method || 'rec',
         link: s.link || s.pageUrl || s.key?.url || null,
-        links: linkList(s.links || noteLinks(null, { page: s.pageUrl, video: s.link, start: s.pageUrl })),
+        // A call that ended can't be gone back to.
+        links: s.method === 'call' ? [] : linkList(s.links || noteLinks(null, { page: s.pageUrl, video: s.link, start: s.pageUrl })),
         thumb: s.thumb || null,
+        app: !!s.app,
         state: s.state,
         updated: s.updated,
         created: s.created || 0,
@@ -311,6 +333,8 @@ async function summaries() {
 
 // ---------------------------------------------------------------- recorder ports
 
+const failedWrites = new Set(); // sessions already told a piece could not be stored
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'reddot-rec') return;
   const tabId = port.sender?.tab?.id ?? -1;
@@ -330,6 +354,7 @@ chrome.runtime.onConnect.addListener((port) => {
         const res = await openOrSay(msg, port, tabId);
         if (res.session) {
           sessionId = res.session.id;
+          failedWrites.delete(sessionId); // room may have been made since
           attached.set(sessionId, { port, tabId, frameId, method: res.session.method || 'rec' });
           continueDone(tabId, sessionId);
           recordingStarted(tabId);
@@ -355,7 +380,26 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       case 'chunks': {
         const items = msg.items.map((it) => ({ ...it, data: fromB64(it.b64).buffer }));
-        enqueue(msg.session, () => store.putChunks(msg.session, items));
+        // A piece that can't be stored (no room left) must not vanish while
+        // the card still counts it: the page stops and the card says why.
+        // What is stored so far stays, so Save still works.
+        enqueue(msg.session, () =>
+          store.putChunks(msg.session, items).catch((e) => {
+            if (!failedWrites.has(msg.session)) {
+              failedWrites.add(msg.session);
+              try {
+                port.postMessage({ op: 'write-failed', message: storageTrouble(e) });
+              } catch {
+                /* gone */
+              }
+            }
+            throw e;
+          }),
+        );
+        break;
+      }
+      case 'room': {
+        reply(msg.rid, { left: await roomLeft(), private: PRIVATE });
         break;
       }
       case 'meta': {
@@ -404,7 +448,7 @@ async function resumable(host) {
   const all = await store.listSessions();
   const out = [];
   for (const s of all) {
-    if (s.state !== 'recording' || attached.has(s.id)) continue;
+    if (s.state !== 'recording' || s.method === 'call' || attached.has(s.id)) continue;
     if (now - s.updated > RESUME_WINDOW_MS) {
       await store.patchSession(s.id, { state: 'stopped' });
       continue;
@@ -448,6 +492,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     noteSinkJob(msg);
     return false;
   }
+  if (msg.type === 'call-status' && sender.url?.includes('/sink/')) {
+    callStatus(msg);
+    return false;
+  }
   if (msg.to !== 'sw') return false;
   const run = async () => {
     switch (msg.op) {
@@ -459,7 +507,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         const all = await store.listSessions();
         const s = msg.sessionId
           ? all.find((x) => x.id === msg.sessionId)
-          : all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated)[0];
+          : all.filter((x) => x.state !== 'finished' && x.method !== 'call' && sameVideo(x.key, msg.key) && !attached.has(x.id)).sort((a, b) => b.updated - a.updated)[0];
         return { method: s ? s.method || 'rec' : null };
       }
       case 'jobs':
@@ -515,6 +563,35 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         return keepState(msg.tabId);
       case 'candidates':
         return candidates(msg.tabId, msg.extra || [], { videos: msg.videos || [], pages: msg.pages || {}, past: msg.past || [] });
+      // Live calls (calls.js).
+      case 'call-seen':
+        await callSeen(msg, sender);
+        return { ok: true };
+      case 'call-info':
+        return callInfo(msg.tabId);
+      case 'call-start':
+        return startCall(msg);
+      case 'call-cancel':
+        return cancelCall(msg.tabId);
+      case 'call-feeds':
+        return callFeeds(msg);
+      case 'call-views':
+        await callViews(msg, sender);
+        return { ok: true };
+      case 'call-app':
+        return startApp(msg);
+      case 'call-act':
+        return callAct(msg);
+      case 'call-ended':
+        await callEnded(msg);
+        return { ok: true };
+      case 'mic-state':
+        return { state: await micState() };
+      case 'mic-ask':
+        return micAsk();
+      case 'mic-answer':
+        broadcast({ type: 'mic', state: msg.state });
+        return { ok: true };
       case 'peek':
         return peek(msg.candidate, msg.referrer || '');
       case 'fastpath':
@@ -533,6 +610,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'drop-job':
         return dropJob(msg.jobId);
       case 'reload':
+        // Videos pick up again after a reload; a call could not.
+        if ([...attached.values()].some((a) => a.method === 'call')) return { busy: 'call' };
         // "reload extension": reopen a fresh dock in this tab afterwards,
         // as if the user had closed it and clicked the icon again.
         await chrome.storage.local.set({ reopenDock: { tabId: msg.tabId, at: Date.now() } });
@@ -582,7 +661,7 @@ let reviving = null;
 function reviveTabs(focusTabId = null) {
   reviving ||= (async () => {
     const all = await store.listSessions();
-    const recording = new Set(all.filter((s) => s.state === 'recording' && s.tabId != null && !s.closedAt).map((s) => s.tabId));
+    const recording = new Set(all.filter((s) => s.state === 'recording' && s.method !== 'call' && s.tabId != null && !s.closedAt).map((s) => s.tabId));
     for (const tab of await chrome.tabs.query({})) {
       if (tab.id == null || !/^https?:|^file:/.test(tab.url || '')) continue;
       const shown = await chrome.scripting
@@ -610,6 +689,7 @@ chrome.storage.local.get('reopenDock').then(({ reopenDock }) => {
 });
 
 installExtras({ inject, openDock });
+installCalls({ openDock, openHub });
 
 // Test hook for the end-to-end suite (harmless in normal use).
-globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }) };
+globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, callInfo, startCall, startSave, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }) };

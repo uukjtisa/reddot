@@ -1,0 +1,982 @@
+<html lang="en" class="surface-glass desk" style="--c-surface: #15171c; --c-surfaceRaised: #1d2027; --c-line: #2b303a; --c-text: #e9ebef; --c-textDim: #9aa3b1; --c-rec: #e5484d; --c-catch: #8b6cf0; --c-covered: #3fb37f; --c-stall: #f5a524; --c-missing: #353b46; --c-button: #272b34; --c-buttonHover: #323845; --c-primary: #e9ebef; --c-onPrimary: #15171c; --c-focus: #34e3c8; --c-danger: #ff6b6b; --c-black: #000000; --c-white: #ffffff; --c-lineStrong: #3a4150; --c-recSoft: rgba(229, 72, 77, 0.16); --c-recText: #ff8a8d; --c-stallSoft: rgba(245, 165, 36, 0.15); --c-coveredSoft: rgba(63, 179, 127, 0.14); --c-focusSoft: rgba(52, 227, 200, 0.16); --c-focusWash: rgba(52, 227, 200, 0.06); --c-stallLine: rgba(245, 165, 36, 0.5); --c-roughLine: rgba(245, 165, 36, 0.85); --c-scrim: rgba(0, 0, 0, 0.72); --c-glass: rgba(21, 23, 28, 0.78); --c-headTop: rgba(255, 255, 255, 0.035); --c-page: #0b0c0f; --c-pageCard: #14161b; --c-skel: #1f232b; --c-accent: #34e3c8; --c-accentSoft: rgba(52, 227, 200, 0.16); --c-accentWash: rgba(52, 227, 200, 0.06); --c-onAccent: #08130f; --c-hl: #34e3c8; --c-hlGlow: rgba(52, 227, 200, 0.55); --c-hlSoft: rgba(52, 227, 200, 0.2); --c-hlDash: #f5a524; --c-trimOut: rgba(0, 0, 0, 0.5); --c-trimOut2: rgba(0, 0, 0, 0.28); --c-handleShadow: rgba(0, 0, 0, 0.4); --c-recRing: rgba(229, 72, 77, 0.25); --c-recRingGlow: rgba(229, 72, 77, 0.8); --c-recRingLine: rgba(229, 72, 77, 0.7); --c-dimPage: rgba(0, 0, 0, 0.35); --c-struckTop: rgba(255, 255, 255, 0.07); --c-struckBottom: rgba(0, 0, 0, 0.18); --c-lightPool: rgba(255, 255, 255, 0.055); --c-hoverScrim: rgba(0, 0, 0, 0.45); --c-hoverBtn: rgba(255, 255, 255, 0.92); --c-sigMuted: #7b878c; --r-s: 6px; --r-m: 10px; --r-l: 14px; --r-pill: 999px; --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --f-family: system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif; --f-mono: ui-monospace, &quot;Cascadia Mono&quot;, Consolas, monospace; --f-serif: &quot;SigFraunces&quot;, Georgia, serif; --f-xs: 10px; --f-s: 11px; --f-m: 12.5px; --f-l: 14px; --f-regular: 400; --f-medium: 550; --f-bold: 650; --shadow: 0 10px 30px rgba(0, 0, 0, 0.45); --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.35); --shadow-win: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); --shadow-tag: 0 4px 14px rgba(0, 0, 0, 0.35); --shadow-handle: 0 2px 6px rgba(0, 0, 0, 0.4); --shadow-toggle: 0 1px 3px rgba(0, 0, 0, 0.35); --glow-rec: 0 0 0 3px rgba(229, 72, 77, 0.18); --rainbow: conic-gradient(#ff5c8a, #ffb23d, #7cf29a, #34e3c8, #5aa9ff, #a78bfa, #ff5c8a); --m-fast: 150ms; --m-med: 220ms; --m-slow: 320ms; --m-blink: 1.2s; --m-slide: 1.1s; --e-out: cubic-bezier(.2,.8,.2,1); --e-emph: cubic-bezier(.2,0,0,1); --e-spring: cubic-bezier(.34,1.45,.64,1); --dock-width: 340px; --dock-r: 14px; --thumb-w: 64px; --thumb-h: 36px; --hl-t: 3px; --c-onHl: #08130f; color-scheme: dark; zoom: 1;"><head>
+  <meta charset="utf-8">
+  <title>RedDot mock: seek bar + Pace</title>
+  <!-- RedDot dock, captured from the real v1.3.0 build while catching (headless test browser).
+     Proposed: only what is marked .new (outlined pink). The page on the left is a sketch. -->
+<style>/* RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md) */
+/* Dock styles. Every colour, size and font comes from kit/tokens.js and the
+   Appearance settings (kit/theme.js) through CSS variables; this file holds
+   none of its own. The look is the approved round-B mock
+   (docs/mocks/round-b.html): a floating window, its pill, the hover bar,
+   caught previews, Trim, the version footer. */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+html { color-scheme: dark; }
+html.light { color-scheme: light; }
+body {
+  position: relative;
+  font-family: var(--f-family);
+  font-size: var(--f-m);
+  color: var(--c-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button, select, input { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+svg { display: block; }
+.probe { position: absolute; left: -300px; top: 0; width: 100px; height: 1px; visibility: hidden; pointer-events: none; }
+
+/* ------------------------------------------------------------ window */
+
+.win {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  border: 1px solid var(--c-line); border-radius: var(--dock-r); overflow: hidden;
+  container-type: inline-size;
+}
+html:not(.surface-glass) .win { background: var(--c-surface); }
+html.minimised .win { display: none; }
+.win.arrive { animation: winIn var(--m-slow) var(--e-spring); transform-origin: top right; }
+@keyframes winIn { from { opacity: 0; transform: scale(.92) translateY(-8px); } }
+
+.wbar {
+  position: relative; display: flex; align-items: center; gap: 6px; height: 44px; flex: none;
+  padding: 0 6px 0 14px; border-bottom: 1px solid var(--c-line);
+  background: linear-gradient(180deg, var(--c-headTop), transparent);
+  cursor: grab; touch-action: none;
+}
+.wbar:active { cursor: grabbing; }
+.wbar .title { margin-left: 2px; }
+.sp, .grow { flex: 1; }
+.icon {
+  width: 28px; height: 28px; flex: none; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--c-textDim); cursor: pointer; display: grid; place-items: center;
+  transition: background var(--m-fast), color var(--m-fast);
+}
+.icon:hover { background: var(--c-button); color: var(--c-text); }
+.icon.on { background: var(--c-accentSoft); color: var(--c-accent); }
+.logo { position: relative; width: 10px; height: 10px; flex: none; border-radius: var(--r-pill); background: var(--c-rec); box-shadow: var(--glow-rec); }
+.logo.live::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--c-rec); opacity: 0; animation: ring 1.8s var(--e-out) infinite; }
+@keyframes ring { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
+.title { font-size: var(--f-l); font-weight: var(--f-bold); white-space: nowrap; letter-spacing: -.01em; }
+.count { font-size: var(--f-s); color: var(--c-textDim); background: var(--c-button); border-radius: var(--r-pill); padding: 2px var(--s-2); white-space: nowrap; }
+.count.live { background: var(--c-recSoft); color: var(--c-recText); }
+
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-3); scrollbar-width: thin; }
+
+.foot {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); flex: none;
+  color: var(--c-textDim); font-size: var(--f-s);
+  border-top: 1px solid var(--c-line); padding: 6px var(--s-3) 6px var(--s-4);
+}
+.foot .links { display: flex; gap: 6px; }
+@container (max-width: 300px) { .foot .gbtn .gl { display: none; } .foot .gbtn { padding: 0 7px; } }
+@container (max-width: 270px) { .card-meta { flex-wrap: wrap; row-gap: 3px; } }
+.vbtn { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; margin-left: -6px; border: 0; border-radius: 6px; background: transparent; color: var(--c-textDim); cursor: pointer; white-space: nowrap; }
+.vbtn:hover { background: var(--c-button); color: var(--c-text); }
+.vbtn .upd { display: none; align-items: center; gap: 4px; color: var(--c-accent); font-weight: var(--f-medium); }
+.vbtn .upd::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 8px var(--c-accent); }
+html.has-upd .vbtn .upd { display: inline-flex; }
+@container (max-width: 300px) { html.has-upd .vbtn .vt { display: none; } }
+
+/* resize grips: every edge and corner on a desktop */
+.rz { position: absolute; z-index: 3; touch-action: none; }
+.rz.n { top: 0; left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.rz.s { bottom: 0; left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.rz.e { right: 0; top: 14px; bottom: 14px; width: 6px; cursor: ew-resize; }
+.rz.w { left: 0; top: 14px; bottom: 14px; width: 6px; cursor: ew-resize; }
+.rz.nw { left: 0; top: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.rz.ne { right: 0; top: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.rz.se { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.rz.sw { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.rz.se::after { content: ''; position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px; border-right: 2px solid var(--c-lineStrong); border-bottom: 2px solid var(--c-lineStrong); border-bottom-right-radius: 3px; }
+
+/* dock size (desktop: the content reflows; touch: the size sets the height) */
+html.desk.dock-compact .win { font-size: 11.5px; --thumb-w: 52px; --thumb-h: 29px; }
+html.desk.dock-large .win { font-size: 13.5px; --thumb-w: 76px; --thumb-h: 43px; }
+
+/* ------------------------------------------------------------ touch: one 405px layout, scaled */
+
+html.touch .win { --s-2: 6px; --s-3: 9px; --s-4: 12px; --f-xs: 9.5px; --f-s: 10.5px; --f-m: 12px; --f-l: 13px; --thumb-w: 60px; --thumb-h: 34px; font-size: 12px; }
+html.touch .wbar { height: 38px; padding: 0 20px 0 22px; gap: 0; }
+html.touch .wbar .logo { width: 9px; height: 9px; }
+html.touch .wbar .title { margin-left: 6px; }
+html.touch .wbar .icon { position: relative; width: 34px; height: 34px; }
+html.touch .wbar .icon::after { content: ''; position: absolute; inset: -9px 0; }
+html.touch .wbar .icon svg { width: 14px; height: 14px; }
+html.touch .foot { padding: 4px 20px 4px 22px; }
+html.touch .count { display: none; }
+html.touch .scroll { padding: 10px; }
+html.touch .rz.n, html.touch .rz.s, html.touch .rz.e, html.touch .rz.w { cursor: grab; }
+html.touch .rz.nw, html.touch .rz.ne, html.touch .rz.se, html.touch .rz.sw { width: 20px; height: 20px; z-index: 4; }
+/* a visible grip in each corner: no hover on a phone, so the handle shows itself */
+html.touch .rz.nw::after, html.touch .rz.ne::after, html.touch .rz.se::after, html.touch .rz.sw::after { content: ''; position: absolute; width: 8px; height: 8px; border: 2px solid var(--c-lineStrong); opacity: .9; }
+html.touch .rz.nw::after { left: 4px; top: 4px; border-right: 0; border-bottom: 0; border-radius: 4px 0 0 0; }
+html.touch .rz.ne::after { right: 4px; top: 4px; border-left: 0; border-bottom: 0; border-radius: 0 4px 0 0; }
+html.touch .rz.se::after { right: 4px; bottom: 4px; border-left: 0; border-top: 0; border-radius: 0 0 4px 0; }
+html.touch .rz.sw::after { left: 4px; bottom: 4px; border-right: 0; border-top: 0; border-radius: 0 0 0 4px; }
+.ph-only { display: none; }
+html.touch .ph-only { display: initial; }
+html.touch .pc-only { display: none !important; }
+html.touch .hdl { width: 22px; height: 34px; margin-left: -11px; top: 12px; }
+html.touch .hdl::before { inset: -10px -14px; }
+html.touch .hdl::after { left: 6px; right: 6px; top: 8px; bottom: 8px; }
+html.touch .tin { height: 32px; width: 70px; }
+html.touch .tnow { height: 32px; }
+
+/* ------------------------------------------------------------ pill */
+
+.mpill {
+  position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; height: 40px; width: max-content;
+  padding: 0 6px 0 14px; border-radius: var(--r-pill); border: 1px solid var(--c-line);
+  cursor: grab; touch-action: none; white-space: nowrap;
+  visibility: hidden; pointer-events: none;
+}
+html:not(.surface-glass) .mpill { background: var(--c-surface); }
+html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pillIn var(--m-slow) var(--e-spring); }
+.mpill:active { cursor: grabbing; }
+@keyframes pillIn { from { opacity: 0; transform: scale(.6); } }
+.mpill .what { font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: .04em; }
+.mpill .time { font-family: var(--f-mono); font-size: var(--f-s); color: var(--c-textDim); }
+.mpill .time:empty { display: none; }
+.mpill .ring { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(var(--c-covered) calc(var(--p, 0) * 1%), var(--c-missing) 0); display: grid; place-items: center; }
+.mpill .ring::after { content: ''; width: 18px; height: 18px; border-radius: 50%; background: var(--c-surface); }
+.mpill .icon { width: 26px; height: 26px; }
+.mute .off, .mute.on .snd { display: none; }
+.mute.on .off { display: block; }
+
+/* ------------------------------------------------------------ hover-mode strip */
+
+.hoverbar { display: flex; flex-direction: column; gap: 6px; padding: var(--s-2) var(--s-3); background: var(--c-accentWash); border-bottom: 1px solid var(--c-line); animation: drop var(--m-med) var(--e-out); }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+.hoverbar .row { display: flex; align-items: center; gap: var(--s-2); }
+.hoverbar .row b { color: var(--c-accent); font-weight: var(--f-bold); font-size: var(--f-s); letter-spacing: .05em; }
+.kbd { font-family: var(--f-mono); font-size: var(--f-xs); padding: 1px 5px; border: 1px solid var(--c-lineStrong); border-bottom-width: 2px; border-radius: 4px; color: var(--c-text); background: var(--c-surfaceRaised); white-space: nowrap; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: var(--f-s); padding: 2px 8px; border-radius: var(--r-pill); border: 1px solid var(--c-line); background: var(--c-surface); cursor: pointer; color: var(--c-textDim); }
+.chip.on { border-color: var(--c-accent); color: var(--c-text); }
+.chip.on::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--c-accent); }
+
+/* ------------------------------------------------------------ shared bits */
+
+.playbacks, .caughtsec, .callsec, .block { display: flex; flex-direction: column; gap: 10px; }
+.sec { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: 0 var(--s-1); }
+.sec-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--c-textDim); }
+.sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; }
+.error { color: var(--c-danger); font-size: var(--f-s); line-height: 1.45; }
+.note { font-size: var(--f-s); line-height: 1.45; color: var(--c-textDim); background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: var(--s-2) var(--s-3); }
+.note b { color: var(--c-text); font-weight: var(--f-medium); }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.dot { width: 9px; height: 9px; border-radius: var(--r-pill); background: var(--c-missing); flex: none; display: inline-block; }
+.dot.rec { background: var(--c-rec); }
+.dot.pause { background: var(--c-stall); }
+.dot.done { background: var(--c-covered); }
+.dot.hollow { background: transparent; border: 1px solid var(--c-textDim); }
+
+.pill { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; font-size: var(--f-xs); font-weight: var(--f-bold); letter-spacing: .05em; border-radius: var(--r-pill); padding: 1px 7px; background: var(--c-button); color: var(--c-textDim); }
+.pill.rec { background: var(--c-recSoft); color: var(--c-recText); }
+.pill.rec::before { content: ''; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--c-rec); animation: blink var(--m-blink) ease-in-out infinite; }
+.pill.pause, .pill.held, .pill.rough { background: var(--c-stallSoft); color: var(--c-stall); }
+.pill.ready, .pill.done { background: var(--c-coveredSoft); color: var(--c-covered); }
+.pill.fast { background: var(--c-accentSoft); color: var(--c-accent); }
+.pill.maybe { background: var(--c-stallSoft); color: var(--c-stall); }
+.pill.call { background: var(--c-accentSoft); color: var(--c-accent); }
+.pill.caught { background: var(--c-accent); color: var(--c-onAccent); }
+@keyframes blink { 50% { opacity: .35; } }
+
+.btn {
+  flex: 1; height: 34px; border: 1px solid var(--c-line); border-radius: var(--r-s);
+  background: var(--c-button); cursor: pointer; font-weight: var(--f-medium);
+  transition: background var(--m-fast), transform var(--m-fast), border-color var(--m-fast);
+}
+.btn:hover { background: var(--c-buttonHover); }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--c-primary); color: var(--c-onPrimary); border-color: var(--c-primary); }
+.btn.rec { background: var(--c-rec); color: var(--c-white); border-color: var(--c-rec); display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
+.btn.rec::before { content: ''; width: 9px; height: 9px; border-radius: var(--r-pill); background: var(--c-white); }
+.btn.rec.catch { background: var(--c-catch); border-color: var(--c-catch); }
+.btn.rec.catch::before { width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--c-white); box-shadow: inset 0 0 0 2px var(--c-catch), inset 0 0 0 6px var(--c-white); }
+.btn.rec.swap { animation: popIn var(--m-med) var(--e-out); }
+.btn.ghost { background: transparent; }
+.btn:disabled { opacity: .5; cursor: default; transform: none; }
+.btn.small { flex: none; height: 26px; padding: 0 var(--s-2); font-size: var(--f-s); display: inline-flex; align-items: center; gap: 5px; }
+.btn.acc, .gbtn.acc { color: var(--c-accent); border-color: var(--c-accentSoft); background: var(--c-accentWash); }
+.btn.acc:hover, .gbtn.acc:hover { background: var(--c-accentSoft); }
+.gbtn {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: var(--r-pill);
+  border: 1px solid var(--c-line); background: transparent; color: var(--c-textDim); font-size: var(--f-s); font-weight: var(--f-medium);
+  cursor: pointer; white-space: nowrap; flex: none;
+  transition: background var(--m-fast), color var(--m-fast), border-color var(--m-fast), transform var(--m-fast);
+}
+.gbtn:hover { background: var(--c-button); color: var(--c-text); border-color: var(--c-lineStrong); }
+.gbtn:active { transform: scale(.95); }
+.gbtn svg, .btn svg { width: 12px; height: 12px; flex: none; }
+.gbtn .rd { width: 7px; height: 7px; border-radius: 50%; background: var(--c-rec); }
+.gbtn.on { color: var(--c-accent); border-color: var(--c-accent); background: var(--c-accentSoft); }
+.caret { font-size: 9px; opacity: .85; transition: transform var(--m-fast) var(--e-out); }
+.open-pop .caret { transform: rotate(180deg); }
+.link { border: 0; background: none; padding: 0; color: var(--c-textDim); cursor: pointer; text-decoration: underline; font-size: var(--f-s); }
+.link:hover { color: var(--c-text); }
+#howSwitch { display: block; margin-top: 2px; } /* own line both ways, so Record stays put when switched */
+
+/* ------------------------------------------------------------ cards */
+
+.cards { display: flex; flex-direction: column; gap: var(--s-2); }
+.card {
+  border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised); overflow: hidden;
+  transition: border-color var(--m-fast), box-shadow var(--m-med), transform var(--m-med) var(--e-out);
+  animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(var(--i, 0) * 45ms);
+}
+@keyframes cardIn { from { opacity: 0; transform: translateY(6px); } }
+.card:hover { border-color: var(--c-buttonHover); transform: translateY(-1px); }
+.card.open { border-color: var(--c-lineStrong); box-shadow: var(--shadow-card); }
+.card.rec { border-left: 3px solid var(--c-rec); }
+.card.lit { border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accentSoft), var(--shadow-card); }
+.card-head { width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border: 0; background: transparent; cursor: pointer; text-align: left; -webkit-touch-callout: none; }
+.thumbwrap { position: relative; flex: none; display: block; }
+.thumb { width: var(--thumb-w); height: var(--thumb-h); display: block; border-radius: var(--r-s); background: var(--c-missing); object-fit: cover; }
+.dur { position: absolute; right: 3px; bottom: 3px; padding: 0 3px; border-radius: 3px; font-size: var(--f-xs); font-family: var(--f-mono); background: var(--c-scrim); color: var(--c-white); }
+.card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.card-name { font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.card-meta .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chev { flex: none; color: var(--c-textDim); font-size: var(--f-s); transition: transform var(--m-med) var(--e-out); }
+.card.open .chev, .loose.open .chev, .proc.open .chev { transform: rotate(90deg); }
+.mini { position: relative; height: 3px; background: var(--c-missing); overflow: hidden; }
+.mini i { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+.cb { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--m-med) var(--e-emph); }
+.card.open .cb, .loose.open .cb, .proc.open .cb { grid-template-rows: 1fr; }
+.cb > div { overflow: hidden; min-height: 0; }
+
+.card-body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-top: 1px solid var(--c-line); }
+.status { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--f-medium); }
+.status-text { flex: 1; min-width: 0; }
+.sub.under { margin-top: calc(-1 * var(--s-2)); }
+.status .gbtn { margin-left: auto; }
+
+.coverage { display: flex; flex-direction: column; gap: 6px; }
+.bar { position: relative; height: 8px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.segs { position: absolute; inset: 0; }
+.seg-covered { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+.seg-stall { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--c-stall); }
+.seg-rough { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--c-stall) 0 3px, var(--c-roughLine) 3px 6px); }
+.scale { display: flex; justify-content: space-between; color: var(--c-textDim); font-size: var(--f-s); font-family: var(--f-mono); }
+.gaps { list-style: none; margin: var(--s-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.gaps:empty { display: none; }
+.gaps li { display: flex; align-items: center; gap: var(--s-2); font-size: var(--f-s); }
+.gaps .when { flex: 1; font-family: var(--f-mono); color: var(--c-textDim); }
+
+/* Trim (recordings only) */
+.trimwrap { position: relative; }
+.card.trim .trimwrap { padding-top: 22px; }
+.card.trim .bar { height: 12px; border-radius: 4px; }
+.tsel, .tout { position: absolute; top: 0; bottom: 0; display: none; pointer-events: none; }
+.tsel { border-top: 2px solid var(--c-accent); border-bottom: 2px solid var(--c-accent); }
+.tout { background: repeating-linear-gradient(135deg, var(--c-trimOut) 0 4px, var(--c-trimOut2) 4px 8px); }
+.tout.l { left: 0; }
+.tout.r { right: 0; }
+.card.trim .tsel, .card.trim .tout { display: block; }
+.hdl { position: absolute; top: 17px; width: 12px; height: 22px; margin-left: -6px; border-radius: 4px; background: var(--c-accent); box-shadow: var(--shadow-handle); cursor: ew-resize; touch-action: none; display: none; z-index: 2; transition: transform var(--m-fast) var(--e-spring); }
+.hdl::before { content: ''; position: absolute; inset: -6px -8px; }
+.hdl::after { content: ''; position: absolute; left: 4px; right: 4px; top: 6px; bottom: 6px; border-left: 1.5px solid var(--c-onAccent); border-right: 1.5px solid var(--c-onAccent); opacity: .55; }
+.hdl.dragging { transform: scale(1.15); }
+.card.trim .hdl { display: block; }
+.hdl .tip { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); font: 650 10px var(--f-mono); color: var(--c-accent); white-space: nowrap; pointer-events: none; }
+.trimctl { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; padding: 8px 10px; border: 1px solid var(--c-accentSoft); border-radius: var(--r-s); background: var(--c-accentWash); animation: drop var(--m-med) var(--e-out); }
+.trow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trow .label { width: 34px; }
+.tin { width: 62px; height: 26px; border-radius: 6px; border: 1px solid var(--c-line); background: var(--c-button); padding: 0 6px; font-family: var(--f-mono); font-size: var(--f-s); text-align: center; outline: none; user-select: text; }
+.tin:focus { border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accentSoft); }
+.parts { display: flex; gap: 5px; flex-wrap: wrap; }
+.parts:empty { display: none; }
+.part { display: inline-flex; align-items: center; gap: 4px; font: 550 10.5px var(--f-mono); padding: 2px 7px; border-radius: 999px; background: var(--c-coveredSoft); color: var(--c-covered); animation: pillIn var(--m-med) var(--e-spring); }
+.part::before { content: '\2713'; }
+
+/* Re-pass (optional): rough parts of a recording */
+.rough-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--c-stall); border-radius: var(--r-s); background: var(--c-stallSoft); animation: drop var(--m-med) var(--e-out); }
+.rough-t { display: flex; align-items: center; gap: 6px; color: var(--c-stall); font-size: var(--f-s); }
+.rough-i { width: 8px; height: 8px; border-radius: 2px; flex: none; background: repeating-linear-gradient(135deg, var(--c-stall) 0 2px, var(--c-roughLine) 2px 4px); }
+.rough-box .actions { gap: 6px; }
+
+.grid { display: grid; grid-template-columns: 52px 1fr; gap: var(--s-2); align-items: center; }
+.label { color: var(--c-textDim); }
+.stack { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.select { width: 100%; min-width: 0; height: 28px; padding: 0 var(--s-2); background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); }
+.select:disabled { opacity: .6; }
+.seg { justify-self: start; display: inline-flex; background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: 2px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; border-radius: 4px; padding: 3px var(--s-3); cursor: pointer; color: var(--c-textDim); transition: background var(--m-fast), color var(--m-fast); }
+.seg button.on { background: var(--c-buttonHover); color: var(--c-text); }
+.seg button:disabled { opacity: .5; cursor: default; }
+
+/* Text field: the name box */
+.field { position: relative; display: flex; align-items: center; min-width: 0; }
+.nm {
+  width: 100%; min-width: 0; height: 28px; padding: 0 28px 0 var(--s-2); color: var(--c-text);
+  background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); outline: none;
+  user-select: text; transition: border-color var(--m-fast), box-shadow var(--m-fast);
+}
+.nm::placeholder { color: var(--c-textDim); }
+.nm:hover { border-color: var(--c-buttonHover); }
+.nm:focus { border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accentSoft); }
+.undo { position: absolute; right: 3px; width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--c-textDim); cursor: pointer; font-size: var(--f-l); }
+.undo:hover { background: var(--c-buttonHover); color: var(--c-text); }
+.detected { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saveas b, .tsave b { color: var(--c-text); font-weight: var(--f-medium); overflow-wrap: anywhere; }
+.card-name.flash { animation: nameflash .6s ease-out; }
+@keyframes nameflash { from { color: var(--c-accent); } to { color: inherit; } }
+
+.actions { display: flex; gap: var(--s-2); }
+
+/* Direct copy, inside the card of the video it copies */
+.dc { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) var(--s-3); border: 1px dashed var(--c-lineStrong); border-radius: var(--r-s); background: var(--c-accentWash); }
+.dc-head { display: flex; align-items: center; gap: var(--s-2); }
+.dc-title { flex: 1; min-width: 0; font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srcs { display: flex; flex-direction: column; gap: 2px; }
+.src { display: flex; align-items: center; gap: var(--s-2); padding: 5px var(--s-2); border-radius: var(--r-s); }
+.src:hover { background: var(--c-button); }
+.src-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-t b { font-weight: var(--f-medium); }
+.tag { font-size: var(--f-xs); color: var(--c-covered); }
+.pct { font-family: var(--f-mono); font-size: var(--f-s); color: var(--c-textDim); }
+
+/* Saves: one row each, inside the card they belong to */
+.jobs { display: flex; flex-direction: column; gap: var(--s-2); }
+.jobs:empty { display: none; }
+.job { display: flex; flex-direction: column; gap: 5px; padding: var(--s-2) var(--s-3); border-radius: var(--r-s); background: var(--c-surface); border: 1px solid var(--c-line); animation: drop var(--m-med) var(--e-out); }
+.job-top { display: flex; align-items: center; gap: var(--s-2); }
+.job-what { flex: 1; min-width: 0; font-size: var(--f-s); color: var(--c-textDim); }
+.job-what b { font-weight: var(--f-medium); color: var(--c-text); }
+.jbar { position: relative; height: 4px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.jbar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: var(--r-pill); background: linear-gradient(90deg, var(--c-accent), var(--c-accentSoft), var(--c-accent)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; transition: width .5s linear; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.jbar.busy i { width: 30% !important; animation: slide var(--m-slide) ease-in-out infinite, shimmer 1.4s linear infinite; }
+@keyframes slide { from { left: -30%; } to { left: 100%; } }
+.job.stuck { border-color: var(--c-stallLine); }
+.job.stuck .jbar i { background: var(--c-stall); }
+.job.done .job-what, .job.done .job-what b { color: var(--c-covered); }
+.job.failed .job-what { color: var(--c-danger); }
+.warn { font-size: var(--f-s); color: var(--c-stall); line-height: 1.45; }
+
+/* ------------------------------------------------------------ lists */
+
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.list li { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-surfaceRaised); animation: cardIn var(--m-slow) var(--e-out) both; }
+.list .meta { flex: 1; min-width: 0; }
+.list .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list .thumb { width: 48px; height: 27px; }
+.list li.ur { flex-direction: column; align-items: stretch; gap: var(--s-2); }
+/* Also found: copies no video could be matched to */
+@keyframes fadeIn { from { opacity: 0; } }
+.fold { width: 100%; border: 0; background: transparent; cursor: pointer; text-align: left; border-radius: var(--r-s); justify-content: flex-start; transition: color var(--m-fast); }
+.fold .n { flex: none; }
+.fold .chev { margin-left: auto; }
+.fold:hover .sec-t, .fold:hover .chev { color: var(--c-text); }
+.loose { gap: 0; }
+.loose-b { display: flex; flex-direction: column; gap: var(--s-2); visibility: hidden; transition: visibility var(--m-med); }
+.loose.open .loose-b { visibility: visible; }
+.loose-b > :first-child { padding: var(--s-2) var(--s-1) 0; }
+.loose-b > .gbtn { align-self: center; }
+.loose .name { font-weight: var(--f-medium); }
+.thumb.q { flex: none; display: grid; place-items: center; color: var(--c-textDim); font-weight: var(--f-bold); font-size: var(--f-s); }
+.loose img.thumb { animation: fadeIn var(--m-med) var(--e-out); }
+.why { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.why .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ur-top { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.ur-acts { display: flex; align-items: center; gap: 6px; }
+.ur-acts .sp { flex: 1; }
+
+/* ------------------------------------------------------------ the Processing strip, above the footer */
+
+.proc { flex: none; display: flex; flex-direction: column; padding: 6px var(--s-3); border-top: 1px solid var(--c-line); background: var(--c-surface); animation: drop var(--m-med) var(--e-out); }
+.proc .fold { min-height: 22px; }
+.proc .fold .sub { margin-left: auto; font-family: var(--f-mono); }
+.proc .fold .sub:empty + .chev { margin-left: auto; }
+.proc .fold .sub:not(:empty) + .chev { margin-left: 0; }
+.proc-l { visibility: hidden; transition: visibility var(--m-med); }
+.proc.open .proc-l { visibility: visible; max-height: min(176px, 18vh); overflow-y: auto; scrollbar-width: thin; }
+/* one save: as in hub/hub.css */
+.prow { display: flex; align-items: center; gap: var(--s-2); padding: 6px var(--s-1); animation: cardIn var(--m-slow) var(--e-out) both; }
+.prow + .prow { border-top: 1px solid var(--c-line); }
+.pshot { flex: none; width: 48px; height: 27px; border-radius: 4px; background: var(--c-button) center / cover no-repeat; }
+.pmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ptop, .pline { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.pname { flex: 1; min-width: 0; font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.psite { flex: none; max-width: 40%; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pline { min-height: 24px; }
+.pwhat { flex: 0 1 auto; min-width: 0; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pline .jbar { flex: 1; min-width: 32px; }
+.pline .btn.small { height: 22px; margin-left: auto; }
+.pdrop { width: 22px; height: 22px; }
+.prow.done .pwhat { color: var(--c-covered); }
+.prow.failed .pwhat { flex: 1; color: var(--c-danger); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+.prow.stuck .pwhat { color: var(--c-stall); }
+.prow.stuck .jbar i { background: var(--c-stall); }
+
+/* ------------------------------------------------------------ menu */
+
+#popLayer { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
+.pop { position: absolute; pointer-events: auto; min-width: 0; padding: 6px; border-radius: 12px; background: var(--c-surfaceRaised); border: 1px solid var(--c-lineStrong); box-shadow: var(--shadow-win); transform-origin: var(--ox, left) var(--oy, top); animation: popIn 160ms var(--e-emph); }
+@keyframes popIn { from { opacity: 0; transform: scale(.95); } }
+.pop-h { padding: 6px 8px 4px; font-size: var(--f-xs); color: var(--c-textDim); font-weight: var(--f-bold); letter-spacing: .06em; text-transform: uppercase; }
+.opt { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; transition: background var(--m-fast); }
+.opt:hover { background: var(--c-button); }
+.opt .fav { width: 26px; height: 26px; border-radius: 7px; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: var(--f-bold); background: var(--c-accentSoft); color: var(--c-accent); }
+.opt .ot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.opt .ot b { font-weight: var(--f-medium); }
+.opt .ot span { font-size: var(--f-xs); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-mono); }
+.pop-sep { height: 1px; background: var(--c-line); margin: 4px 6px; }
+.paste { display: flex; gap: 6px; padding: 4px 6px 6px; }
+.paste input { flex: 1; min-width: 0; height: 28px; border-radius: 7px; border: 1px solid var(--c-line); background: var(--c-button); padding: 0 8px; outline: none; font-size: var(--f-s); user-select: text; }
+.paste input:focus { border-color: var(--c-accent); }
+
+/* ------------------------------------------------------------ toast */
+
+.toast { position: absolute; left: 50%; bottom: 46px; z-index: 50; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 12px; background: var(--c-surfaceRaised); border: 1px solid var(--c-line); box-shadow: var(--shadow-win); font-size: var(--f-s); opacity: 0; transform: translate(-50%, 14px); transition: opacity var(--m-med) var(--e-out), transform var(--m-med) var(--e-spring); pointer-events: none; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.toast i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 10px var(--c-accent); flex: none; }
+
+/* ------------------------------------------------------------ animations setting */
+
+html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state: paused !important; transition: none !important; }
+html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; }
+html.motion-reduced { --m-med: 120ms; --m-slow: 160ms; --e-spring: var(--e-out); }
+html.motion-reduced .pill.rec::before, html.motion-reduced .btn.rec.swap, html.motion-reduced .logo.live::after, html.motion-reduced .jbar i { animation: none !important; }
+html.motion-reduced .card { animation-delay: 0ms; }
+
+/* RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md) */
+/* What a call's card is made of, in the dock and on the hub alike. */
+
+/* Ask first: open until agreed, then one line */
+.askfirst { border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-surface); padding: var(--s-2) var(--s-3); }
+.askfirst .line { display: flex; align-items: center; gap: 6px; min-height: 18px; font-size: var(--f-s); color: var(--c-textDim); }
+.askfirst .line b { color: var(--c-text); font-weight: var(--f-medium); }
+.askfirst .short .law { margin-left: auto; }
+.askfirst .fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--m-med) var(--e-emph), opacity var(--m-med); }
+.askfirst .fold > div { overflow: hidden; min-height: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.askfirst .fold .btn { align-self: flex-start; }
+.askfirst.agreed .fold { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows var(--m-med) var(--e-emph), opacity var(--m-med), visibility 0s var(--m-med); }
+.askfirst .laws { display: flex; align-items: center; gap: var(--s-2); }
+.askfirst .laws .select { width: auto; flex: 1; min-width: 0; height: 26px; font-size: var(--f-s); }
+.askfirst:not(.agreed) .short { display: none; }
+.askfirst a { color: var(--c-accent); text-decoration: none; font-size: var(--f-s); white-space: nowrap; }
+.askfirst a:hover { text-decoration: underline; }
+
+/* Sound meters: proof that sound is going into the file */
+.levels { display: grid; grid-template-columns: 52px 1fr; gap: 6px var(--s-2); align-items: center; font-size: var(--f-s); color: var(--c-textDim); }
+.levels[hidden] { display: none; }
+.lv { height: 6px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.lv i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--c-covered); transition: width var(--m-fast); }
+.lv.off i { width: 0 !important; }
+
+/* A small switch with its state in words beside it */
+.microw { display: flex; align-items: center; gap: var(--s-2); min-height: 28px; }
+.tgl { position: relative; width: 34px; height: 20px; border-radius: 10px; background: var(--c-missing); border: 0; padding: 0; cursor: pointer; transition: background var(--m-med) var(--e-out); flex: none; }
+.tgl::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--c-white); box-shadow: var(--shadow-toggle); transition: transform var(--m-med) var(--e-spring); }
+.tgl.on { background: var(--c-accent); }
+.tgl.on::after { transform: translateX(14px); }
+.saverow { display: flex; align-items: center; gap: var(--s-2); min-height: 28px; }
+.saverow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Step box: a click the browser insists on, as a step (the icon says GO meanwhile) */
+.steps { display: flex; flex-direction: column; gap: 6px; padding: var(--s-2) var(--s-3); border: 1px solid var(--c-line); border-left: 3px solid var(--c-stall); border-radius: var(--r-s); background: var(--c-surface); }
+.steps[hidden] { display: none; }
+.step { display: flex; align-items: flex-start; gap: var(--s-2); font-size: var(--f-s); color: var(--c-textDim); }
+.step .n { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: var(--f-xs); font-weight: var(--f-bold); background: var(--c-button); color: var(--c-textDim); }
+.step.done { opacity: 0.7; }
+.step.done .n { background: var(--c-coveredSoft); color: var(--c-covered); }
+.step.now { color: var(--c-text); }
+.step.now .n { background: var(--c-stallSoft); color: var(--c-stall); }
+.step.now b { font-weight: var(--f-medium); }
+.steps .why { display: flex; align-items: center; gap: var(--s-2); }
+.steps .why .sub { flex: 1; min-width: 0; }
+
+/* Picture: the whole call, or one picture of it */
+.viewrow { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-height: 28px; }
+.viewrow .chip[hidden] { display: none; }
+#callFiles .chip .x { margin-left: 2px; opacity: 0.7; }
+#callFiles .chip.off { opacity: 0.6; }
+</style>
+<style id="sketch">/* The stage: a sketch, not part of RedDot. */
+html, body { height: 100%; }
+body { background: #08090b; overflow: hidden; }
+#tools { position: fixed; inset: 0 0 auto 0; height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 14px; background: #101217; border-bottom: 1px solid #262a33; z-index: 50; font-size: 13px; color: #d9dde4; }
+#tools b { margin-right: 8px; }
+#tools .grp { display: flex; gap: 4px; margin-right: 10px; }
+#tools button { font: inherit; color: #aab2bf; background: #1a1d24; border: 1px solid #2c313b; border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+#tools button.on { color: #fff; border-color: #5b6475; background: #2a2f3a; }
+#tools label { margin-left: auto; display: flex; gap: 6px; align-items: center; color: #aab2bf; cursor: pointer; }
+#cap { position: fixed; inset: auto 0 0 0; padding: 9px 16px; background: #101217; border-top: 1px solid #262a33; color: #b9c0cb; z-index: 50; line-height: 1.45; font-size: 12.5px; height: 118px; box-sizing: border-box; overflow: auto; }
+#cap p { margin: 0 0 4px; }
+.stage { position: absolute; inset: 46px 0 118px 0; }
+.site { position: absolute; left: 0; top: 0; right: 372px; bottom: 0; padding: 18px 28px; color: #e7e9ee; }
+.site .top { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; font-weight: 650; }
+.site .top i { width: 26px; height: 18px; border-radius: 5px; background: #7c6cf0; display: inline-block; }
+.site .top span { flex: 1; max-width: 420px; height: 30px; border-radius: 15px; background: #16181d; border: 1px solid #262a33; }
+.player { position: relative; aspect-ratio: 16 / 9; max-height: calc(100vh - 230px); border-radius: 10px; overflow: hidden; background: linear-gradient(90deg, #ff2a00 0 16.6%, #00c800 0 33.3%, #ffe800 0 50%, #0018ff 0 66.6%, #ff20d0 0 83.3%, #00e8ff 0); }
+.player .clock { position: absolute; left: 10px; top: 8px; font: 700 15px ui-monospace, monospace; color: #ffb37a; background: #2a0c00cc; padding: 2px 6px; border-radius: 4px; }
+.player .ctl { position: absolute; inset: auto 0 0 0; padding: 18px 14px 10px; background: linear-gradient(transparent, #000a); display: flex; align-items: center; gap: 12px; color: #fff; font: 600 13px system-ui; }
+.player .ctl .pb { flex: 1; height: 4px; border-radius: 2px; background: #ffffff40; position: relative; }
+.player .ctl .pb i { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 2px; }
+.player .muted { position: absolute; right: 12px; top: 10px; font: 600 12px system-ui; color: #fff; background: #000a; padding: 3px 8px; border-radius: 4px; display: none; }
+.player.mute .muted { display: block; }
+.ad { position: absolute; inset: 0; background: repeating-linear-gradient(45deg, #1d1f26 0 18px, #23262f 18px 36px); display: none; place-items: center; color: #fff; font: 700 26px system-ui; text-align: center; }
+.ad small { display: block; font: 500 13px system-ui; color: #c9ced8; margin-top: 8px; }
+.ad .x { position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #fff6; }
+.ad-on .ad { display: grid; }
+.site h1 { font-size: 19px; margin: 14px 0 4px; }
+.site .meta { color: #9aa3b1; font-size: 13px; }
+.dk { position: absolute; right: 16px; top: 12px; bottom: 12px; width: 340px; max-height: 820px; }
+.dk .win { background: var(--c-glass); backdrop-filter: blur(18px); }
+.shownew .new { outline: 1px dashed #ff5cd0; outline-offset: 3px; }
+</style>
+<style id="new">/* Proposed parts. Everything here is new. */
+.trimwrap.seek { cursor: pointer; touch-action: none; }
+.trimwrap.seek::before { content: ''; position: absolute; left: -4px; right: -4px; top: -8px; bottom: -8px; }
+.trimwrap.seek .bar { transition: transform var(--m-fast) var(--e-out); }
+.trimwrap.seek:hover .bar, .trimwrap.seek.drag .bar { transform: scaleY(1.35); }
+.ph { position: absolute; top: 4px; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--c-text); box-shadow: 0 0 0 2px var(--c-surface), var(--shadow-handle); pointer-events: none; z-index: 3; }
+.ph.jump { transition: left 180ms var(--e-out); }
+.ph .tip, .ghost .tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); font: 650 10px var(--f-mono); color: var(--c-text); background: var(--c-surfaceRaised); border: 1px solid var(--c-line); border-radius: 4px; padding: 1px 4px; white-space: nowrap; display: none; }
+.trimwrap.seek.drag .ph .tip { display: block; }
+.ghost { position: absolute; top: -3px; height: 14px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--c-text); opacity: .5; display: none; pointer-events: none; z-index: 2; }
+.ghost .tip { opacity: 1; }
+.trimwrap.seek:hover:not(.drag) .ghost, .trimwrap.seek:hover:not(.drag) .ghost .tip { display: block; }
+.covrow { display: flex; align-items: center; gap: 8px; }
+.covrow #covText { flex: 1; min-width: 0; }
+.ctlbtn { height: 22px; padding: 0 8px; }
+.ctlbtn svg { width: 9px; height: 9px; }
+.ctlbtn[aria-expanded="true"] { color: var(--c-text); border-color: var(--c-lineStrong); }
+.ctlbtn[aria-expanded="true"] .caret { transform: rotate(180deg); }
+.seekctl { display: flex; flex-direction: column; gap: 6px; animation: drop var(--m-med) var(--e-out); }
+.skips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.gbtn.st { padding: 0; gap: 2px; justify-content: center; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.gorow { display: flex; align-items: center; gap: 6px; }
+.gorow .label { font-size: var(--f-s); }
+.gbtn.ib { width: 24px; padding: 0; justify-content: center; }
+#playBtn .pz { display: none; }
+.playing #playBtn .pl { display: none; }
+.playing #playBtn .pz { display: block; }
+.goto { height: 24px; box-sizing: border-box; }
+.goto.bad { border-color: var(--c-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-danger) 25%, transparent); }
+.pacel { display: inline-flex; align-items: center; gap: 5px; }
+.info { width: 15px; height: 15px; flex: none; border-radius: 50%; border: 1px solid var(--c-lineStrong); background: transparent; color: var(--c-textDim); font: italic 700 9.5px/1 Georgia, serif; padding: 0; cursor: pointer; display: grid; place-items: center; }
+.info:hover { color: var(--c-text); border-color: var(--c-textDim); }
+.info.on { color: var(--c-accent); border-color: var(--c-accent); background: var(--c-accentSoft); }
+.pacenote { grid-column: 1 / -1; animation: drop var(--m-med) var(--e-out); }
+.pacenote p { margin: 0; }
+.pacenote p + p { margin-top: 4px; }
+.gbtn.st .ar { width: 11px; height: 11px; }
+</style>
+</head>
+<body class="shownew">
+<div id="tools"><b>Mock: seek bar + Pace</b>
+<span class="grp"><button data-mode="catch" class="on">Catching</button><button data-mode="film">Filming</button></span>
+<span class="grp"><button id="adBtn">Ad over the player</button><button id="refBtn">Player won't resend</button><button id="resetBtn">Start again</button></span>
+<label><input type="checkbox" id="showNew" checked> Outline what's new (pink)</label></div>
+
+<div class="stage"><div class="site" id="site">
+  <div class="top"><i></i>example videos<span></span></div>
+  <div class="player" id="player"><div class="clock" id="pClock">00:00:22</div><div class="muted">muted by Max</div>
+    <div class="ctl"><span id="pPlay">▶</span><span id="pTime">0:22 / 0:40</span><span class="pb"><i id="pBar"></i></span><span>⛶</span></div>
+    <div class="ad">Ad · plays over the video<small>The page's own controls are under it. The dock's bar still moves the video.</small><span class="x"></span></div>
+  </div>
+  <h1>Pieces clip</h1><div class="meta">A sketch of a site. Only the dock on the right is RedDot.</div>
+</div>
+
+<div class="dk" id="dk" data-part="P1 Dock">
+<!-- A 100px ruler: sizes are measured against it, whatever the zoom. -->
+  <div id="probe" class="probe" aria-hidden="true"></div>
+
+  <section id="win" class="win arrive">
+    <header id="wbar" class="wbar" title="Drag to move · double-click: back to the default place">
+      <span id="logo" class="logo live"></span>
+      <span class="title">RedDot</span>
+      <span id="count" class="count live">1 recording</span>
+      <span class="sp"></span>
+      <button id="muteBtn" class="icon mute" title="Mute this tab on your computer. The recording keeps its sound."><svg class="snd" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 6h2.5L8.5 3v10L5 10H2.5z"></path><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"></path></svg><svg class="off" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 6h2.5L8.5 3v10L5 10H2.5z"></path><path d="M11 6l3.5 4M14.5 6L11 10"></path></svg></button>
+      <button id="hovBtn" class="icon hovbtn" title="Hover mode: catch previews (Alt+Shift+H)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"></circle><path d="M8 1v3M8 12v3M1 8h3M12 8h3"></path><circle cx="8" cy="8" r="1" fill="currentColor"></circle></svg></button>
+      <button id="hubBtn" class="icon" title="Open the hub (history, settings)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="5" height="5" rx="1.2"></rect><rect x="9" y="2" width="5" height="5" rx="1.2"></rect><rect x="2" y="9" width="5" height="5" rx="1.2"></rect><rect x="9" y="9" width="5" height="5" rx="1.2"></rect></svg></button>
+      <button id="minBtn" class="icon" title="Minimise to a pill"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3 7h8"></path></svg></button>
+      <button id="close" class="icon" title="Hide dock (recording keeps going)"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"></path></svg></button>
+    </header>
+
+    <div id="hoverbar" class="hoverbar" hidden="">
+      <div class="row">
+        <b class="pc-only">HOVER MODE</b><b class="ph-only">CATCH MODE</b>
+        <span class="sub pc-only grow">catching previews</span><span class="sub ph-only grow">press and hold a preview</span>
+        <span class="sub pc-only">grab</span><span id="grabKey" class="kbd pc-only">Alt+Shift+D</span>
+      </div>
+      <div class="chips"><button id="chipHold" class="chip on">Hold the preview</button><button id="chipAuto" class="chip on">Auto-record</button></div>
+    </div>
+
+    <div id="scroll" class="scroll">
+      <!-- A live call in this tab: one card for all of it (call.js). -->
+      <section id="callSec" class="callsec" hidden="">
+        <div class="sec"><span class="sec-t">Call on this page</span></div>
+        <div class="cards"><div id="callCard" class="card open">
+          <button id="callHead" class="card-head" aria-expanded="true"><span class="thumbwrap"><img id="callImg" class="thumb" alt="" hidden=""><span id="callPh" class="thumb"></span><span id="callDur" class="dur" hidden=""></span></span><span class="card-text"><span id="callTitle" class="card-name"></span><span class="card-meta"><span id="callState" class="pill ready">READY</span><span class="pill call">CALL</span><span id="callSite" class="sub"></span></span></span><span class="chev">▶</span></button>
+          <div class="cb"><div><div class="card-body">
+            <div class="status"><span id="callDot" class="dot"></span><span id="callStatus" class="status-text"></span></div>
+            <div id="callSub" class="sub under"></div>
+            <div id="callStep" class="steps" hidden="">
+              <div class="step done"><span class="n">✓</span><span>Record call pressed</span></div>
+              <div class="step now"><span class="n">2</span><span class="stack"><b id="callWhere"></b><span id="callKey" class="sub"></span></span></div>
+              <div class="why"><span class="sub">Chrome shares a tab only after a click on RedDot itself.</span><button id="callCancel" class="btn small">Cancel</button></div>
+            </div>
+            <div id="callAsk"><div class="askfirst"><div class="line short"><b>Ask everyone first</b><a class="law" target="_blank" rel="noopener"></a></div><div class="fold"><div><div class="line"><b>Ask everyone in the call before you record.</b></div><div class="laws"><select class="select" aria-label="Your country" title="Guessed from this computer’s time zone. Change it if it’s wrong."><option>Australia</option><option>Canada</option><option>Czech Republic</option><option>Denmark</option><option>Finland</option><option>Germany</option><option>India</option><option>Ireland</option><option>Italy</option><option>Latvia</option><option>Netherlands</option><option>New Zealand</option><option>Philippines</option><option>Poland</option><option>Romania</option><option>South Korea</option><option>Sweden</option><option>Taiwan</option><option>Turkey</option><option>United Kingdom</option><option>United States</option><option>Another country</option></select><a class="law" target="_blank" rel="noopener"></a></div><div class="sub">What you record, and whether you may, is up to you and not RedDot.</div><button class="btn small acc agree">I agree</button></div></div></div></div>
+            <div id="callLevels" class="levels" hidden=""><span>Call</span><div class="lv"><i id="callLvC"></i></div><span>My mic</span><div id="callLvMw" class="lv off"><i id="callLvM"></i></div></div>
+            <div class="grid">
+              <label class="label" for="callName">Name</label><div class="stack"><div class="field"><input id="callName" class="nm" maxlength="140" spellcheck="false" autocomplete="off"></div></div>
+              <span class="label">My mic</span><div class="stack"><div class="microw"><button id="callMic" class="tgl" role="switch" aria-checked="false" aria-label="Record my mic"></button><span id="callMicT" class="sub"></span></div></div>
+              <label class="label" for="callSize">Output</label><div class="stack"><select id="callSize" class="select"><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select><span id="callSizeN" class="sub">MP4</span></div>
+              <span class="label">Picture</span><div class="stack"><div class="viewrow"><div class="seg" id="callView"><button data-v="wide">Whole call</button><button data-v="focus">⌖ Focus</button></div><button id="callFollow" class="chip" title="Zoom in on a shared screen by itself">Follow share</button></div><span id="callViewT" class="sub"></span></div>
+              <span class="label">People</span><div class="stack"><div class="chips" id="callFiles"><button id="callAdd" class="btn small">+ Add</button></div><span id="callFilesT" class="sub"></span></div>
+              <span class="label">Save to</span><div class="saverow"><span id="callDirT"></span><button id="callDir" class="btn small">Change</button></div>
+            </div>
+            <div class="actions"><button id="callGo" class="btn rec">Record call</button><button id="callPause" class="btn" hidden="">Pause</button><button id="callStop" class="btn primary" hidden="">Stop and save</button></div>
+            <div id="callNote" class="sub"></div>
+            <div id="callErr" class="error" hidden=""></div>
+          </div></div></div>
+        </div></div>
+      </section>
+
+      <section id="caughtSec" class="caughtsec" hidden="">
+        <div class="sec"><span class="sec-t">Caught previews · <span id="ccount">0</span></span><button id="clearCaught" class="gbtn"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 3l6 6M9 3L3 9"></path></svg>Clear</button></div>
+        <div id="caught" class="cards"></div>
+      </section>
+
+      <section id="playbacks" class="playbacks">
+        <div class="sec">
+          <span id="listTitle" class="sec-t">Playbacks on this page · 1</span>
+          <button id="recordAll" class="gbtn" hidden="" title="Record every video that is playing on screen"><span class="rd"></span><span id="recordAllT">Record all playing</span></button>
+        </div>
+        <div id="callHint" class="sub" hidden="">One person’s picture each, without sound. For the whole call, use the card above.</div>
+        <div id="empty" class="sub" hidden="">Looking for videos…</div>
+        <div id="cards" class="cards"><div class="card open rec" style="--i: 0;"><button class="card-head" title="Pieces clip"><span class="thumbwrap"><img class="thumb" alt="" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3Ojo6Iys/RD84QzQ5Ojf/2wBDAQoKCg0MDRoPDxo3JR8lNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzf/wAARCABIAIADASIAAhEBAxEB/8QAHAAAAwEAAwEBAAAAAAAAAAAAAAUGBAEDCAcC/8QAPBAAAgECAwMIBwQLAAAAAAAAAAECAxEEBQYSITQTMTVRYXFzwSIzQVJykaEUQ4GxFSMkJTJCYmOCktH/xAAbAQADAQEBAQEAAAAAAAAAAAAFBgcIBAMBAv/EADQRAAECAgUICgMBAQAAAAAAAAEAAgMRBAUGIYESMTIzNUGRwQcTIjRhcXKCobFCUfCS0f/aAAwDAQACEQMRAD8AiZZTVlf9se/+2hhh6bpUlCUtpr22sdgC06I5wkVVYNEgwXZTBI+ZWvLeJXcxsKct4ldzGxwxtJRrpB2uPQ37KC10h0U/EfkRRa6Q6KfiPyBlYanFBbN9+wKeAAANP68vAAGxEqp5pCX72UXazg/YWrViI0l0vHw5FxzrtQBrG6PPwT7Zu6he48lwNcs4d/ExUNcs4d/EwdF0EIt/sf3N5rWAAcqiC+egAEtWvFry3iV3MbCnLeJXcxscsbSUR6Qdrj0N+ygtdIdFPxH5EUWukOin4j8gZWGpxQWzffsCngAADT+vLwAd2HwtfEy2aFGdR/0o2GSAJlK7WueZNEymmkul4+HIt07O6JHTmCq4XM1KrOkp7DXJqacvoVTVWXtUV82L9YxWmL2RO7d/SVAs9CcyhlrxIzPJdj3DHLa0FR2dq8r8yFLoRcm5uUt/M3uHOVpLDWSt6QHjGkubdJo4nhcPkoRbd0IVMDFBcMpuYyvv8D9LdT2Hvm2l1JbztdajFWpUFf3pu7OgDiNDDzOK9zvCchwbKeM1GHUsAShMa3CZ4un8SXz0AAnS1eteW8Su5jYV5ZCbxG0ou1nvtuG+xZelJLsPIwi+ILrlEreOY+umic+y0HiV+C00lKMMolKclGKqO7bslzEgpUYx3QlKXa7IptN5dhcbl/KYmkqlqjSjJvZX4HJT4FHaw9bEunmaJn5kPkoHUWU2sCIY3HOZf9TCvqLLqc3To1J4qqvu8NB1H9NxmlmOf4yWzgMop4Wm/vsdV3/6Rv8AmPKNGlQgoUacKcFzRhFJH7BIpVEhaqDPxeSfhuSMDNPbWxDpO4fxXmWNeNP1dGF+ufpHNXG4mrHYlWnse6nZfJGcDV+Q3PJL/XRJSBkOCdaS6Xj8Ei3I7S2GlTzWMnKLWxK1nzrr7iyswFT4rDFuO5OdnI8JtCkXbzyXD5xrlnD/AOTFdhnlzUaFn7zBkZ7cnOhNu4sN1T5LD+Tea2AAHgooo2VDLqHrMTPES92jG0fm/wDh08vTlLZoUKdJdc3tP5mUCVtZI3ma1a+gMiA9a4u8zd/kSBxBTLCOo66268Zq38Kl5G8U5bxK7mNj45zOtHZ/W9SG2MKFR62ZDDRotzXDOdwuQVemMZyGXOH2evU/WN3pwuiULXSHRT8R+QOrJ8IMM2Tv/aGVI5hrBwa2RkU4oVeWpKexOF/5ZqzR2AAuOIJmE7ry8AAbCSqqzT9/0lv2r2d79dvb2/SxUEnpypTeZKMZQbUGtz/LsKu6FGmMcImbcmOo4bzRbhvXIwwHqfxF112DHAK9C66zhiNOTmQy2DHNqyZH5DmtoAB+1Jl89AAJateLXlvEruY2ADwdrW4KK2822z0t+ygtdIdFPxH5AAMrTQd5oLUO0neR+08AAACe15eOd1u0ANiJVTnSXS8fgkW4ABKw12CfrNdy9x5IGuWcO/iYADI2ihHSBsf3N5rWAAcih6//2Q=="><span class="thumb" hidden=""></span><span class="dur">0:40</span></span><span class="card-text"><span class="card-name">Pieces clip</span><span class="card-meta" data-sig="[[&quot;rec&quot;,&quot;REC&quot;]]"><span class="pill rec">REC</span><span class="sub">1280x720 · 80% recorded</span></span></span><span class="chev">▶</span></button><div class="mini" data-sig="[40,[[0,32]]]"><i style="left: 0%; width: 80%;"></i></div><div class="cb"><div><div id="body" class="card-body">
+        <div class="status">
+          <span id="dot" class="dot rec"></span>
+          <span id="statusText" class="status-text">Catching, following the timeline</span>
+          <button id="trimBtn" class="gbtn trimbtn" title="Save only part of the recording"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="3" cy="3.2" r="1.6"></circle><circle cx="3" cy="8.8" r="1.6"></circle><path d="M4.4 4.1L10.5 9.5M4.4 7.9L10.5 2.5"></path></svg>Trim</button>
+        </div>
+        <div id="statusRow" class="sub"><span id="statusSub">The site’s own video, no quality loss.</span> <button id="howSwitch" class="link" data-act="how" hidden=""></button></div>
+
+        <div id="coverage" class="coverage">
+          <div id="trimwrap" class="trimwrap seek new" data-part="P2 Seek bar" title="Click or drag: the page's video goes there">
+            <div id="bar" class="bar"><div id="barSegs" class="segs" data-sig="[40,[[0,32]],[],[]]"><div class="seg-covered" style="left: 0%; width: 80%;"></div></div><span id="toutL" class="tout l"></span><span id="tsel" class="tsel"></span><span id="toutR" class="tout r"></span></div>
+            <span id="hS" class="hdl" data-h="s" title="Start"><b class="tip"></b></span>
+            <span id="hE" class="hdl" data-h="e" title="End"><b class="tip"></b></span>
+          <span id="ghost" class="ghost"><b class="tip"></b></span><span id="ph" class="ph" data-part="P3 Playhead"><b class="tip"></b></span></div>
+          <div id="scale" class="scale"><span>0:00</span><span id="scaleEnd">0:40</span></div>
+          <div class="covrow"><div id="covText" class="sub">0:32 of 0:40 recorded · 1 gap</div><button id="ctlBtn" class="gbtn ctlbtn new" data-part="P4 Controls button" aria-expanded="false" aria-controls="seekctl" title="Play, skip and go-to buttons"><svg viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8l7 4.2-7 4.2z"/></svg>Controls<span class="caret">&#9662;</span></button></div>
+          <div id="seekctl" class="seekctl new" data-part="P5 Controls" hidden><div class="skips"><button class="gbtn st" data-step="-10" title="Back 10 s"><svg class="ar" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 6H2M5.5 2.5L2 6l3.5 3.5"/></svg>10</button><button class="gbtn st" data-step="-5" title="Back 5 s"><svg class="ar" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 6H2M5.5 2.5L2 6l3.5 3.5"/></svg>5</button><button class="gbtn st" data-step="-1" title="Back 1 s"><svg class="ar" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 6H2M5.5 2.5L2 6l3.5 3.5"/></svg>1</button><button id="playBtn" class="gbtn st" title="Play or pause the page's video"><svg class="pl" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8l7 4.2-7 4.2z"/></svg><svg class="pz" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2" width="2.6" height="8" rx=".6"/><rect x="6.9" y="2" width="2.6" height="8" rx=".6"/></svg></button><button class="gbtn st" data-step="1" title="Forward 1 s">1<svg class="ar" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6H10M6.5 2.5L10 6l-3.5 3.5"/></svg></button><button class="gbtn st" data-step="5" title="Forward 5 s">5<svg class="ar" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6H10M6.5 2.5L10 6l-3.5 3.5"/></svg></button><button class="gbtn st" data-step="10" title="Forward 10 s">10<svg class="ar" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6H10M6.5 2.5L10 6l-3.5 3.5"/></svg></button></div><div class="gorow"><label class="label" for="goto">Go to</label><input id="goto" class="tin goto" value="0:22" spellcheck="false" autocomplete="off" title="Where the video is. Type a time and press Enter: it goes there"></div></div>
+          <div id="trimctl" class="trimctl" hidden="">
+            <div class="trow"><span class="label">Start</span><input id="tinS" class="tin" data-h="s" spellcheck="false" autocomplete="off"><button class="gbtn tnow" data-h="s">Set to now</button></div>
+            <div class="trow"><span class="label">End</span><input id="tinE" class="tin" data-h="e" spellcheck="false" autocomplete="off"><button class="gbtn tnow" data-h="e">Set to now</button></div>
+            <div id="tsum" class="sub"></div>
+            <div id="tsave" class="sub tsave">Saves as <b></b></div>
+            <div id="parts" class="parts"></div>
+            <div class="sub">Dragging a handle shows that moment in the page's own player. Stays set after each save, so you can save several parts. While Trim is on, auto-save at 100% waits for you.</div>
+          </div>
+          <ul id="gaps" class="gaps" data-sig="[&quot;v:0:1&quot;,[[32,40]]]"><li><span class="when">gap 0:32 - 0:40</span><button class="btn small">Go fill</button></li></ul>
+        </div>
+
+        <div id="rough" class="rough-box" hidden="">
+          <div class="rough-t"><span class="rough-i"></span><b id="roughT"></b></div>
+          <div id="roughSub" class="sub"></div>
+          <div class="actions"><button id="repass" class="btn small acc">Re-pass them</button><button id="keepAsIs" class="btn small" hidden="">Keep as is</button></div>
+        </div>
+
+        <div class="grid">
+          <label class="label" for="name">Name</label>
+          <div class="stack">
+            <div class="field">
+              <input id="name" class="nm" maxlength="140" spellcheck="false" autocomplete="off" title="Names the recording and the direct copy" placeholder="Pieces clip">
+              <button id="nameUndo" class="undo" type="button" title="Use the detected name again" hidden="">↺</button>
+            </div>
+            <span id="nameDetected" class="sub detected" hidden="">detected: Pieces clip</span>
+          </div>
+          <span class="label pacel new" data-part="P6 Pace">Pace<button id="paceInfo" class="info" type="button" title="What Pace does" aria-expanded="false">i</button></span>
+          <div id="speed" class="seg">
+            <button data-rate="1" class="on">1x</button>
+            <button data-rate="1.5">1.5x</button>
+            <button data-rate="2">2x</button>
+            <button data-rate="max" class="new" title="RedDot moves the video itself and fetches every gap, muted, then puts you back where you were, paused. Only while catching.">Auto</button>
+          </div>
+          <div id="paceNote" class="note pacenote new" data-part="P7 Pace explained" hidden></div>
+          <label class="label" for="size">Output</label>
+          <div class="stack">
+            <select id="size" class="select" disabled="">
+              <option value="source" selected="" title="The video's own size: nothing is scaled, so recording costs the least">Same as source (1280x720)</option>
+              <option value="auto" title="1080p, or more when the source has more">Auto (1080p+)</option>
+              <option value="2160">2160p</option>
+              <option value="1440">1440p</option>
+              <option value="1080">1080p</option>
+              <option value="720">720p</option>
+              <option value="480">480p</option>
+            </select>
+            <span id="sizeNote" class="sub">1280x720 · H.264 · MP4</span>
+          </div>
+        </div>
+
+        <div id="actions" class="actions" data-sig="[&quot;v:0:1&quot;,true,false,false,true,true,false,null,0,true]" data-how="true" data-card="v:0:1"><button class="btn primary">Save now</button><button class="btn">Stop</button></div>
+        <div id="continueRow" class="sub" hidden="" data-id=""></div>
+        <div id="keepNote" class="note" hidden=""></div>
+        <div id="autoNote" class="note" hidden=""></div>
+        <div id="error" class="error" hidden=""></div>
+
+        <div id="dc" class="dc" hidden="">
+          <div class="dc-head">
+            <span class="pill fast">DIRECT</span>
+            <span id="dcTitle" class="dc-title"></span>
+            <button id="dcGo" class="btn small acc" hidden="">Download instantly</button>
+            <span id="dcBusy" class="sub" hidden="">copying, see below</span>
+          </div>
+          <div id="dcRows" class="srcs" hidden=""></div>
+          <div id="dcSub" class="sub"></div>
+          <div id="dcSaveAs" class="sub saveas" hidden="">Saves as <b></b></div>
+        </div>
+
+        <div id="jobs" class="jobs"></div>
+      </div></div></div></div></div>
+        <div id="more" class="sub" hidden=""></div>
+      </section>
+
+      <!-- The open card's controls. Moved into whichever card is open. -->
+      
+
+      <section id="loose" class="block loose" hidden="">
+        <button id="looseHead" class="sec fold" aria-expanded="false" aria-controls="looseBody"><span class="sec-t">Also found, not matched to a video</span><span id="looseN" class="sec-t n"></span><span class="chev">▶</span></button>
+        <div id="looseBody" class="cb"><div class="loose-b">
+          <div class="sub">The page loaded these too, but RedDot can’t tell which video they belong to. Check the picture before you download.</div>
+          <ul id="looseList" class="list"></ul>
+          <button id="looseAll" class="gbtn" hidden=""></button>
+        </div></div>
+      </section>
+
+      <section id="others" class="block" hidden="">
+        <div class="sec"><span class="sec-t">Recording in other tabs</span></div>
+        <ul id="othersList" class="list"></ul>
+      </section>
+
+      <section id="unfinished" class="block" hidden="">
+        <div class="sec"><span class="sec-t">Unfinished recordings</span></div>
+        <ul id="unfinishedList" class="list"></ul>
+      </section>
+    </div>
+
+    <!-- Saves going on now, from every tab: always in view, above the footer. -->
+    <section id="proc" class="proc open" hidden="">
+      <button id="procHead" class="sec fold" aria-expanded="true" aria-controls="procBody" title="Files being built and direct copies being downloaded, from every tab"><span class="sec-t">Processing</span><span id="procN" class="sec-t n"></span><span id="procSum" class="sub"></span><span class="chev">▶</span></button>
+      <div id="procBody" class="cb"><div id="procList" class="proc-l"></div></div>
+    </section>
+
+    <footer id="foot" class="foot">
+      <button id="version" class="vbtn" title="About RedDot"><span id="vt" class="vt">v1.3.0</span><span id="upd" class="upd"></span></button>
+      <span class="links">
+        <button id="openHub" class="gbtn" title="Open the hub (history, settings)"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="1.5" width="3.6" height="3.6" rx=".8"></rect><rect x="6.9" y="1.5" width="3.6" height="3.6" rx=".8"></rect><rect x="1.5" y="6.9" width="3.6" height="3.6" rx=".8"></rect><rect x="6.9" y="6.9" width="3.6" height="3.6" rx=".8"></rect></svg><span class="gl">Open hub</span></button>
+        <button id="reload" class="gbtn" title="Reload the extension after an update; the dock reopens by itself"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 6a4 4 0 1 1-1.2-2.85"></path><path d="M9.6 1.4v2.4H7.2"></path></svg><span class="gl">Reload extension</span></button>
+      </span>
+    </footer>
+
+    <div id="toast" class="toast"><i></i><span></span></div>
+
+    <span class="rz n" data-e="n"></span><span class="rz s" data-e="s"></span><span class="rz e" data-e="e"></span><span class="rz w" data-e="w"></span>
+    <span class="rz nw" data-e="nw"></span><span class="rz ne" data-e="ne"></span><span class="rz se" data-e="se"></span><span class="rz sw" data-e="sw"></span>
+  </section>
+
+  <div id="pill" class="mpill" title="Drag to move · click to open" data-sig="REC|0:32|true|true">
+    <span id="pLogo" class="logo live"></span><span id="pWhat" class="what">REC</span><span id="pTime" class="time">0:32</span><span id="pRing" class="ring" style="--p: 80.0;"></span>
+    <button id="pMute" class="icon mute" title="Mute this tab on your computer. The recording keeps its sound."><svg class="snd" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 6h2.5L8.5 3v10L5 10H2.5z"></path><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"></path></svg><svg class="off" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 6h2.5L8.5 3v10L5 10H2.5z"></path><path d="M11 6l3.5 4M14.5 6L11 10"></path></svg></button>
+    <button id="pillOpen" class="icon" title="Open"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9l3-3 3 3"></path></svg></button>
+  </div>
+
+  <div id="popLayer"></div>
+
+
+</div></div>
+<div id="cap">
+<p><b>Round 6.</b> Max is <b>Auto</b> (final). When every gap is in, Auto puts you back where you were, <b>paused</b>. It never stopped early at the video’s end, and the <b>i</b> now says it fetches gaps behind the video too. The filming <b>i</b> no longer mentions it.</p>
+<p><b>Round 5.</b> The steps are arrows with their seconds (P5). Pace’s <b>i</b> (P7) now says why Max mutes the player, and that the file keeps its sound.</p>
+<p><b>Round 4.</b> Controls (P5) has fine steps: <b>−10 −5 −1 ▶ +1 +5 +10</b>, one press each, with Go to on its own line under them.</p>
+<p><b>Round 3.</b> Max keeps its name. Speed is still <b>Pace</b> with its <b>i</b>. Every catch starts at 1x: Max no longer carries over from the last catch. New: <b>Player won't resend</b> (top bar) shows what happens when the player refuses what's left. Max goes grey, says why if you point at it, and the line under the status gets a <b>Reload page</b> link. If Max was running, it stops with a note instead of silently flipping to 1x.</p>
+<p><b>Round 2.</b> The bar is full width again (P2). Its buttons and the go-to box sit under it, behind <b>Controls</b> (P4) on the "recorded" line. It opens and closes, and stays the way you left it.</p>
+<p><b>Round 1.</b> Click or drag anywhere on the card's bar and the page's video goes there; hover shows the time. ⏪ ⏩ jump 10 s, ▶ plays or pauses the page's video, the box shows where the video is (type a time, Enter). With Trim on, its handles drag as now; a click elsewhere on the bar moves the video. Nothing on the card is removed.</p>
+</div>
+
+<script>// Mock behaviour only. The real card gets its numbers from the recording.
+const $ = (id) => document.getElementById(id);
+const DUR = 40;
+const clock = (t) => { t = Math.max(0, Math.floor(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
+const parse = (txt) => { const p = txt.trim().split(':').map(Number); if (!p.length || p.length > 3 || p.some((x) => !Number.isFinite(x) || x < 0)) return null; return p.reduce((a, x) => a * 60 + x, 0); };
+const merge = (rs) => { const o = []; for (const r of [...rs].sort((a, b) => a[0] - b[0])) { const l = o[o.length - 1]; if (l && r[0] <= l[1] + 0.05) l[1] = Math.max(l[1], r[1]); else o.push([...r]); } return o; };
+const gapsOf = (cov) => { const g = []; let at = 0; for (const [a, b] of cov) { if (a - at > 0.3) g.push([at, a]); at = Math.max(at, b); } if (DUR - at > 0.3) g.push([at, DUR]); return g; };
+const NOTE = {
+  catch: '<p><b>Pace is how fast the video plays while RedDot catches it, not how fast the file plays.</b> 1x, 1.5x and 2x only set the player’s speed: skip and seek as you like, RedDot follows. Catching keeps the site’s own video, so the file is the same at any pace. Every catch starts at 1x.</p><p><b>Auto:</b> RedDot moves the video itself and fetches every gap as fast as the site sends it, the ones behind the video too. The player is muted meanwhile, since it jumps too fast to listen to; the file keeps its sound. You can still seek: it goes on from wherever you put the video. When every gap is in, you’re put back where you were, paused.</p>',
+  film: '<p><b>Pace is how fast the video plays while RedDot films it.</b> The file still plays at normal speed. Faster can cost quality: at 2x the sound loses its highest notes, and a busy computer can drop frames.</p>',
+};
+let S;
+const fresh = () => ({ t: 22, playing: false, rate: 1, mode: S?.mode || 'catch', cov: [[0, 12], [18, 32]], max: null, refused: false });
+S = fresh();
+
+const wrap = $('trimwrap'), bar = $('bar');
+const card = document.querySelector('.card.rec');
+const tAt = (x) => { const r = bar.getBoundingClientRect(); return Math.min(DUR, Math.max(0, ((x - r.left) / r.width) * DUR)); };
+const pct = (t) => `${(t / DUR) * 100}%`;
+
+function seek(t, { jump = false } = {}) {
+  $('ph').classList.toggle('jump', jump);
+  S.t = Math.min(DUR, Math.max(0, t));
+  render();
+}
+
+function render() {
+  const cov = S.cov, gaps = gapsOf(cov);
+  const rec = cov.reduce((a, [x, y]) => a + (y - x), 0);
+  const complete = !gaps.length;
+  $('barSegs').innerHTML = cov.map(([a, b]) => `<div class="seg-covered" style="left:${pct(a)};width:${pct(b - a)}"></div>`).join('');
+  const mini = card.querySelector('.mini');
+  mini.innerHTML = cov.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b - a)}"></i>`).join('');
+  const meta = card.querySelector('.card-meta .sub');
+  if (meta) meta.textContent = `1280x720 · ${Math.round((rec / DUR) * 100)}% recorded`;
+  $('covText').textContent = `${clock(rec)} of ${clock(DUR)} recorded${gaps.length ? ` · ${gaps.length} gap${gaps.length > 1 ? 's' : ''}` : ' · complete'}`;
+  $('gaps').innerHTML = gaps.slice(0, 4).map(([a, b]) => `<li><span class="when">gap ${clock(a)} - ${clock(b)}</span><button class="btn small" data-go="${a}">Go fill</button></li>`).join('');
+  $('ph').style.left = pct(S.t);
+  if (document.activeElement !== $('goto')) $('goto').value = clock(S.t);
+  $('seekctl').classList.toggle('playing', S.playing);
+  const film = S.mode === 'film';
+  const doing = film ? 'REC' : 'Catching';
+  $('statusText').textContent = S.max ? 'Catching on Auto pace' : complete ? 'Complete: every second recorded' : film && !S.playing ? 'Paused: video paused' : S.rate !== 1 ? `${doing} at ${S.rate}x, following the timeline` : `${doing}, following the timeline`;
+  $('statusRow').hidden = film;
+  for (const b of document.querySelectorAll('#speed button')) {
+    const r = b.dataset.rate;
+    b.classList.toggle('on', S.max ? r === 'max' : r === String(S.rate));
+    b.disabled = r === 'max' && (film || (S.refused && gaps.length > 0));
+    if (r === 'max') b.title = film ? 'Only while catching.' : S.refused && gaps.length ? 'Nothing left that Auto can get on this page: the player won’t send it again. Reload the page first.' : 'RedDot moves the video itself and fetches every gap, muted, then puts you back where you were, paused. Only while catching.';
+  }
+  const refused = S.refused && gaps.length > 0 && !film;
+  $('statusSub').textContent = refused ? 'The site’s own video, no quality loss. This player won’t send a skipped part twice. Reload the page and press Record: it carries on from here.' : 'The site’s own video, no quality loss.';
+  const rl = $('howSwitch');
+  rl.hidden = !refused;
+  rl.textContent = 'Reload page';
+  rl.classList.toggle('new', refused);
+  $('refBtn').classList.toggle('on', S.refused);
+  $('paceNote').innerHTML = NOTE[S.mode];
+  for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === S.mode);
+  $('pClock').textContent = `00:00:${String(Math.floor(S.t)).padStart(2, '0')}`;
+  $('pTime').textContent = `${clock(S.t)} / ${clock(DUR)}`;
+  $('pBar').style.width = pct(S.t);
+  $('pPlay').textContent = S.playing ? '❚❚' : '▶';
+  $('player').classList.toggle('mute', !!S.max);
+}
+
+// Click or drag on the bar: the video goes there. The trim handles keep their own drag.
+wrap.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || e.target.closest('.hdl')) return;
+  wrap.setPointerCapture(e.pointerId);
+  wrap.classList.add('drag');
+  seek(tAt(e.clientX));
+  $('ph').querySelector('.tip').textContent = clock(S.t);
+});
+wrap.addEventListener('pointermove', (e) => {
+  const t = tAt(e.clientX);
+  if (wrap.classList.contains('drag')) {
+    seek(t);
+    $('ph').querySelector('.tip').textContent = clock(t);
+  } else {
+    $('ghost').style.left = pct(t);
+    $('ghost').querySelector('.tip').textContent = clock(t);
+  }
+});
+const endDrag = () => wrap.classList.remove('drag');
+wrap.addEventListener('pointerup', endDrag);
+wrap.addEventListener('pointercancel', endDrag);
+
+for (const b of document.querySelectorAll('[data-step]')) b.onclick = () => seek(S.t + Number(b.dataset.step), { jump: true });
+$('playBtn').onclick = () => { if (S.max) return; S.playing = !S.playing; render(); };
+$('goto').addEventListener('keydown', (e) => {
+  const box = $('goto');
+  if (e.key === 'Escape') { box.value = clock(S.t); box.blur(); return; }
+  if (e.key !== 'Enter') return;
+  const t = parse(box.value);
+  if (t == null || t > DUR) { box.classList.add('bad'); setTimeout(() => box.classList.remove('bad'), 700); return; }
+  box.blur();
+  seek(t, { jump: true });
+});
+$('goto').addEventListener('focus', () => $('goto').select());
+$('goto').addEventListener('blur', () => render());
+$('gaps').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) { S.playing = true; seek(Number(b.dataset.go), { jump: true }); } });
+
+$('paceInfo').onclick = () => { const n = $('paceNote'); n.hidden = !n.hidden; $('paceInfo').classList.toggle('on', !n.hidden); $('paceInfo').setAttribute('aria-expanded', String(!n.hidden)); };
+$('speed').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  if (b.dataset.rate === 'max') return S.max ? endMax() : startMax();
+  if (S.max) endMax();
+  S.rate = Number(b.dataset.rate);
+  render();
+});
+
+function startMax() {
+  S.max = { back: { t: S.t, playing: S.playing, rate: S.rate } };
+  S.playing = true;
+  render();
+}
+function endMax() {
+  const { back } = S.max;
+  S.max = null;
+  S.playing = false; // back where you were, paused
+  S.rate = back.rate;
+  seek(back.t, { jump: true });
+}
+
+for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => { if (S.max) endMax(); S.mode = b.dataset.mode; render(); };
+function toast(msg) {
+  const t = $('toast');
+  t.querySelector('span').textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('on'), 2400);
+}
+$('refBtn').onclick = () => {
+  S.refused = !S.refused;
+  if (S.refused && S.max) {
+    endMax();
+    toast('Auto stopped: this player won’t send the rest again. Reload the page to go on.');
+  }
+  render();
+};
+$('howSwitch').onclick = () => { S.refused = false; S.playing = false; toast('The page reloads; press Record and it carries on.'); render(); };
+$('adBtn').onclick = () => { $('site').classList.toggle('ad-on'); $('adBtn').classList.toggle('on'); };
+$('resetBtn').onclick = () => { S = fresh(); render(); };
+const CTL_KEY = 'mock.seekctl';
+const setCtl = (on) => { $('seekctl').hidden = !on; $('ctlBtn').setAttribute('aria-expanded', String(on)); localStorage.setItem(CTL_KEY, on ? '1' : ''); };
+$('ctlBtn').onclick = () => setCtl($('seekctl').hidden);
+setCtl(!!localStorage.getItem(CTL_KEY));
+$('showNew').onchange = (e) => document.body.classList.toggle('shownew', e.target.checked);
+
+setInterval(() => {
+  if (S.max) {
+    // Max: to the next gap after the playhead (else the first), and fetch it fast.
+    const gaps = gapsOf(S.cov);
+    if (!gaps.length) return endMax();
+    const g = gaps.find(([, b]) => b > S.t - 0.5) || gaps[0];
+    const jump = Math.abs(S.t - g[0]) > 2;
+    S.cov = merge([...S.cov, [g[0], Math.min(g[1], g[0] + 1.2)]]);
+    seek(Math.min(DUR, g[0] + 1.2), { jump });
+    return;
+  }
+  if (!S.playing) return;
+  const dt = 0.1 * S.rate;
+  const from = S.t;
+  S.t = Math.min(DUR, S.t + dt);
+  // Catching keeps what the player loads, a little ahead; filming keeps what is shown.
+  S.cov = merge([...S.cov, [from, S.mode === 'catch' ? Math.min(DUR, S.t + 3) : S.t]]);
+  if (S.t >= DUR) S.playing = false;
+  $('ph').classList.remove('jump');
+  render();
+}, 100);
+render();
+</script>
+<script type="application/json" id="umf-log">{"done": {"1": "Bar full width again; buttons + Go to moved under it, behind a Controls toggle on the recorded line (remembers open/closed)", "2": "Controls now -10 -5 -1 play +1 +5 +10, one press each; Go to on its own line under them", "3": "Steps are arrows with their seconds: <-10 <-5 <-1 play 1-> 5-> 10->", "4": "Yes, Max mutes the player while it jumps; the line now says why and that the file keeps its sound", "5": "Filming i no longer mentions Max/Auto", "6": "Auto now puts you back where you were, paused; it already goes back for gaps behind the video, the i says so"}}</script>
+</body></html>

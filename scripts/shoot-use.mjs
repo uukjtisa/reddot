@@ -7,7 +7,7 @@
 //
 //   node scripts/shoot-use.mjs <out-dir> [shot ...]   (npm run shots: docs/screenshots)
 //
-// Shots: banner dock trim pill multi direct hover phone (default: all). Each
+// Shots: banner dock trim pill multi direct hover call phone (default: all). Each
 // one runs on its own; a failed one is named and the rest still run.
 
 import { chromium } from 'playwright-core';
@@ -16,7 +16,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../tests/e2e/server.mjs';
-import { activate, openCardNamed, press, pressLoc, playTo, sleep, startRecording, until, vid, waitText } from '../tests/e2e/drive.mjs';
+import { activate, dockOf, openCardNamed, press, pressLoc, playTo, sleep, startRecording, until, vid, waitText } from '../tests/e2e/drive.mjs';
 import { demoMedia } from './demo/media.mjs';
 
 const EXT = fileURLToPath(new URL('../extension/', import.meta.url)).replace(/[\\/]$/, '');
@@ -38,14 +38,15 @@ const errors = [];
 
 // A fresh browser and profile per shot: nothing carries over (a recording
 // left by one shot would be continued by the next page with the same video).
-async function withRedDot(fn) {
+async function withRedDot(fn, { args = [], ...more } = {}) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'reddot-shoot-use-'));
   const ctx = await chromium.launchPersistentContext(userDataDir, {
     executablePath: CHROME,
     headless: !process.env.HEADED,
     acceptDownloads: true,
     viewport: { width: 1400, height: 820 },
-    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required'],
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required', ...args],
+    ...more,
   });
   try {
     const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 20000 }));
@@ -189,6 +190,33 @@ const SHOTS = {
     await sleep(1500);
     await sightOn(page);
     await shot(page, 'hover');
+  }),
+
+  // A made-up study call, recording. The browser switches are tests/e2e/call.mjs's:
+  // sound goes to a null output (a capture still hears it), and the pinned ID
+  // stands in for the click on the icon.
+  call: () => withRedDot(async (b) => {
+    const page = await b.ctx.newPage();
+    page.on('pageerror', (e) => errors.push(`call: ${e.message}`));
+    await until(() => b.sw.evaluate(async () => (await chrome.scripting.getRegisteredContentScripts()).some((x) => x.id === 'reddot-call-page')), { what: 'the call watcher' });
+    await page.goto(`http://meet.example:${port}/call.html`);
+    await until(() => page.evaluate(() => window.ready), { what: 'the call' });
+    let dock = await dockOf(page);
+    await press(dock, '#pill');
+    await press(dock, '#callAsk .agree');
+    await until(() => dock.evaluate(() => !document.getElementById('callGo').disabled), { what: 'Record call' });
+    await sleep(700);
+    await press(dock, '#callGo');
+    await until(() => page.evaluate(() => !document.querySelector('reddot-dock')), { what: 'the dock out of the way' });
+    await sleep(6000);
+    await b.sw.evaluate(async () => globalThis.__reddot.clickIcon((await chrome.tabs.query({})).find((t) => /call\.html/.test(t.url))));
+    dock = await dockOf(page);
+    await waitText(dock, '#callStatus', /Recording/);
+    await sleep(2500);
+    await shot(page, 'call');
+  }, {
+    ignoreDefaultArgs: ['--mute-audio'],
+    args: ['--disable-audio-output', '--allowlisted-extension-id=boecagggcndmfbnfibehpbapanhmgojg', '--host-resolver-rules=MAP meet.example 127.0.0.1'],
   }),
 
   // The dock on a phone, recording.

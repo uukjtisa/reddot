@@ -125,10 +125,10 @@ export function createWindow({ tabId, root, win, pill, probe, onScale }) {
       const p = W.mini || pillDefault();
       const r = clampPill(p);
       W.mini = r;
-      post({ reddot: 'place', x: r.x / z, y: r.y / z, w: W.pillSize.w / z, h: W.pillSize.h / z, anim, radius: '999px' });
+      post({ reddot: 'place', x: r.x / z, y: r.y / z, w: W.pillSize.w / z, h: W.pillSize.h / z, anim, radius: '999px', min: true });
     } else {
       const r = W.rect;
-      post({ reddot: 'place', x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z, anim, radius: `${(Number(W.settings?.dock.corn) || 14) * W.scale / z}px` });
+      post({ reddot: 'place', x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z, anim, radius: `${(Number(W.settings?.dock.corn) || 14) * W.scale / z}px`, min: false });
     }
   }
 

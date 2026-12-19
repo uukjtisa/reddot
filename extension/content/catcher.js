@@ -14,7 +14,7 @@
 // loads the two apart. A stretch counts as covered only once both are in:
 // the part of a run without sound is cut out of it until the sound comes.
 
-import { Recorder, RecError, mbVideoCodec } from './recorder.js';
+import { Recorder, RecError, mbVideoCodec, ROOM_MS } from './recorder.js';
 import { Splitter, withInit } from '../kit/pieces.js';
 import { getSettings } from '../kit/settings.js';
 import { toB64 } from '../kit/b64.js';
@@ -28,7 +28,8 @@ const ABUTS = 0.1; // parts this close belong together
 const REORDER = 1; // how far frames stored out of showing order can reach back
 const TAIL = 64; // of a run's newest frames remembered to tell old from new
 const AGAIN_MS = 4000; // long enough for a stretch asked for again to show up
-const REFUSED_MS = 12000; // a stretch asked for again and not sent by then
+const REFUSED_MS = 12000; // a stretch asked for again and not sent by then, in the page's own time
+const STEP_MAX_MS = 1000; // the most one check adds to that wait (see checkAgain)
 const SOUND_SLIVER = 0.15; // sound missing for less than this is not a hole
 const BATCH = 4 * 1024 * 1024; // of base64 per message to the worker
 
@@ -205,6 +206,7 @@ export class Catcher extends Recorder {
       setInterval(() => this.emitStatus(), 500),
       setInterval(() => this.follow(), 400),
       setInterval(() => this.pull(), 250),
+      setInterval(() => this.checkRoom(), ROOM_MS),
     ];
     if (!this.resumed) {
       const late = setTimeout(() => this.noParts(new RecError('nocatch', 'No piece could be read.')), FIRST_PART_MS);
@@ -329,11 +331,20 @@ export class Catcher extends Recorder {
   // Some players (TikTok's) keep their own list of what they loaded and never
   // send a stretch twice. The video would hang at the hole: step over it, and
   // leave that stretch for after a reload.
-  checkAgain() {
+  //
+  // The wait is counted in the page's own time, not the clock's. A tab in the
+  // background (muted, as Auto leaves it) has its timers slowed to about one
+  // a minute, the player's as well as ours: by the clock every stretch asked
+  // for would look refused, and Auto would end with the rest missing. Each
+  // check adds at most a second, so a slowed page gets as many turns to send
+  // it as a running one.
+  checkAgain(now = Date.now()) {
     const g = this.again;
     if (!g || !this.sameSource()) return;
+    g.waited = (g.waited || 0) + Math.min(STEP_MAX_MS, Math.max(0, now - (g.last ?? g.at)));
+    g.last = now;
     if (this.buffersAt(g.from + 0.3)) this.again = null;
-    else if (Date.now() - g.at > REFUSED_MS) {
+    else if (g.waited > REFUSED_MS) {
       this.again = null;
       this.refused = merge([...this.refused, [g.from, g.to]]);
       const v = this.v;
@@ -648,10 +659,13 @@ export class Catcher extends Recorder {
     this.emitStatus();
   }
 
-  // The viewer gets the player back as it was.
-  endMax() {
+  // The viewer gets the player back where it was. When Max ends by itself
+  // (every gap in, or the rest refused) it is left paused: by then the file
+  // is often saving, and nobody expects the video to start up with sound.
+  endMax(why = null) {
     if (!this.max) return;
     const { t, muted, rate, paused } = this.max.back;
+    if (why) this.maxEnd = { why, at: Date.now() };
     this.wasMax = true; // an ad that gives way hands it on (main.js)
     this.max = null;
     this.fix = null;
@@ -659,7 +673,7 @@ export class Catcher extends Recorder {
     if (this.sameSource()) {
       const hole = this.refused.find(([a, b]) => t >= a - 0.5 && t < b);
       v.currentTime = hole && !this.buffersAt(t) ? hole[1] + 0.1 : t;
-      if (paused) v.pause();
+      if (paused || why) v.pause();
     }
     v.muted = muted;
     v.playbackRate = rate;
@@ -680,7 +694,7 @@ export class Catcher extends Recorder {
     if (sum.complete) {
       const low = this.lesser();
       if (low) this.improve(low);
-      else this.endMax();
+      else this.endMax('done');
       return;
     }
     const gaps = this.openGaps(sum.gaps);
@@ -689,7 +703,7 @@ export class Catcher extends Recorder {
     if (!gap) {
       // What is left will not be sent again. Only once it has been quiet: a
       // part just loaded is in the player a moment before it reaches us.
-      if (now - Math.max(this.lastPiece || 0, m.quiet ||= now) > QUIET_MS) this.endMax();
+      if (now - Math.max(this.lastPiece || 0, m.quiet ||= now) > QUIET_MS) this.endMax('refused');
       return;
     }
     m.quiet = 0;
@@ -765,6 +779,7 @@ export class Catcher extends Recorder {
       let size = 0;
       while (n < this.queue.length && size < BATCH) size += this.queue[n++].b64.length;
       if (!this.post({ op: 'chunks', session: this.session.id, items: this.queue.slice(0, n) })) return;
+      this.countSent(this.queue.slice(0, n));
       this.queue.splice(0, n);
     }
   }
@@ -776,7 +791,16 @@ export class Catcher extends Recorder {
 
   statusExtra() {
     const used = new Set((this.timeline?.pieces() || []).map((p) => p.run.c));
-    return { method: 'catch', max: !!this.max, stuck: this.stuck, refused: this.refused.length > 0, mixed: used.size > 1, improving: !!this.fix, audio: this.soundOn ? 'on' : 'off' };
+    // Nothing Max can fetch: what is left was refused, or sits in the player
+    // where it can't be asked for again on this page. Max says so and waits
+    // for a reload instead of starting and handing back at once.
+    let stuckAll = false;
+    if (this.refused.length && !this.max) {
+      const sum = this.summary();
+      stuckAll = !!sum && !sum.complete && sum.gaps.length > 0 && this.openGaps(sum.gaps).length === 0;
+    }
+    const ended = this.maxEnd && Date.now() - this.maxEnd.at < 8000 ? this.maxEnd.why : null;
+    return { method: 'catch', max: !!this.max, stuck: this.stuck, refused: this.refused.length > 0, maxBlocked: stuckAll, maxEnded: ended, mixed: used.size > 1, improving: !!this.fix, audio: this.soundOn ? 'on' : 'off' };
   }
 }
 

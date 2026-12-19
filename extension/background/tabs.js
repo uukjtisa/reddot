@@ -12,7 +12,7 @@
 import { caps } from './caps.js';
 import { linkList, noteLinks } from '../kit/links.js';
 import * as store from './store.js';
-import { attached, broadcast, ensureSink, liveTabs, filmedTabs, sessionValue } from './state.js';
+import { attached, broadcast, ensureSink, callTabs, liveTabs, filmedTabs, sessionValue } from './state.js';
 import { getSettings } from '../kit/settings.js';
 
 const KEEP = (tabId) => `keep:${tabId}`;
@@ -24,6 +24,7 @@ const RELEASE_AFTER_MIN = 1;
 
 export async function keepState(tabId) {
   if (!caps.tabCapture) return { held: false, needClick: false, unsupported: true };
+  if (callTabs().has(tabId)) return { held: true, needClick: false }; // the call's own capture does it
   const r = await chrome.storage.session.get([KEEP(tabId), NEED(tabId)]);
   return { held: !!r[KEEP(tabId)], needClick: !r[KEEP(tabId)] && !!r[NEED(tabId)] };
 }
@@ -84,6 +85,14 @@ export async function releaseKeepAlive(tabId) {
   broadcast({ type: 'keep', tabId });
 }
 
+// A tab can be captured once. Recording a call in it needs that one, and
+// hands the job back when it ends (calls.js).
+export async function makeRoom(tabId) {
+  const had = await sessionValue(KEEP(tabId));
+  await chrome.storage.session.remove([KEEP(tabId), NEED(tabId)]);
+  if (had) await chrome.runtime.sendMessage({ to: 'sink', op: 'release', tabId }).catch(() => {});
+}
+
 export async function keepEnded(tabId) {
   await chrome.storage.session.remove(KEEP(tabId));
   broadcast({ type: 'keep', tabId });
@@ -135,6 +144,8 @@ export async function tabActivated({ tabId, windowId }) {
   const prev = await sessionValue(key);
   await chrome.storage.session.set({ [key]: tabId });
   const { mute } = (await getSettings()).rec;
+  // A call is never silenced for going on in the background: it is being listened to.
+  if (prev != null && callTabs().has(prev)) return unmuteIfOurs(tabId);
   if (mute === 'all' && liveTabs().has(tabId)) return; // stays muted while it records
   await unmuteIfOurs(tabId);
   if (mute === 'off') return;
@@ -156,7 +167,7 @@ export async function handMute(tabId, muted) {
   return { ok: true };
 }
 
-async function handMuteEnded(tabId) {
+export async function handMuteEnded(tabId) {
   const hand = await sessionValue('mutedByHand', []);
   if (!hand.includes(tabId)) return;
   await chrome.storage.session.set({ mutedByHand: hand.filter((t) => t !== tabId) });
@@ -218,11 +229,11 @@ export async function tabClosed(tabId) {
   const mutedByUs = await sessionValue('mutedByUs', []);
   if (mutedByUs.includes(tabId)) await chrome.storage.session.set({ mutedByUs: mutedByUs.filter((t) => t !== tabId) });
   chrome.runtime.sendMessage({ to: 'sink', op: 'release', tabId }).catch(() => {});
-  for (const [id, a] of attached) if (a.tabId === tabId) attached.delete(id);
+  for (const [id, a] of attached) if (a.tabId === tabId && a.method !== 'call') attached.delete(id);
   const all = await store.listSessions();
   let changed = false;
   for (const s of all) {
-    if (s.tabId === tabId && s.state === 'recording') {
+    if (s.tabId === tabId && s.state === 'recording' && s.method !== 'call') {
       await store.patchSession(s.id, { closedAt: Date.now() });
       changed = true;
     }

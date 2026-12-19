@@ -21,7 +21,7 @@ h2, h3 { margin: 0; }
 /* ------------------------------------------------------------ shared pieces (as in the dock) */
 
 .sp { flex: 1; }
-.sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; }
+.sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; } /* standard-ok: the dim small text style, goes on any part */
 .icon {
   width: 30px; height: 30px; flex: none; border: 0; border-radius: var(--r-s); background: transparent; color: var(--c-textDim);
   cursor: pointer; display: grid; place-items: center; transition: background var(--m-fast), color var(--m-fast);
@@ -142,6 +142,11 @@ input[type=range] { accent-color: var(--c-accent); width: 160px; }
 
 .live-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .lcard { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--c-line); border-left: 3px solid var(--c-rec); border-radius: 12px; background: var(--c-surfaceRaised); animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(var(--i, 0) * 45ms); }
+.appask { display: flex; flex-direction: column; gap: var(--s-2); max-width: 420px; padding: 12px; border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surfaceRaised); }
+.appask .acts { display: flex; gap: 6px; }
+.micpage { margin: 0; padding: 26px 28px; box-sizing: border-box; font-family: var(--f-family); font-size: var(--f-m); background: var(--c-surface); color: var(--c-text); }
+.micpage h2 { margin: 0 0 8px; }
+.micpage .btn { margin-top: 14px; }
 .lcard.paused { border-left-color: var(--c-stall); }
 .lcard .shot { width: 128px; height: 72px; }
 .lcard .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }

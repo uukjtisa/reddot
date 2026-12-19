@@ -9,13 +9,14 @@ import * as store from './store.js';
 import { attached, broadcast, sessionValue } from './state.js';
 import { getSettings, onSettings } from '../kit/settings.js';
 import { checkUpdate } from './updates.js';
+import { callMenus } from './calls.js';
 
 const HUB = 'hub/hub.html';
 const DAY = 24 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------- hub
 
-// hash: "now" | "unf" | "hist" | "set" | "set/g-about" ...
+// hash: "now" | "now/app" | "unf" | "hist" | "set" | "set/g-about" ...
 export async function openHub(hash = '') {
   const url = chrome.runtime.getURL(HUB) + (hash ? `#${hash}` : '');
   const [open] = await chrome.tabs.query({ url: `${chrome.runtime.getURL(HUB)}*` }).catch(() => []);
@@ -33,6 +34,7 @@ function menus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'reddot-hub', title: 'Open RedDot hub', contexts: ['action'] }, () => void chrome.runtime.lastError);
     chrome.contextMenus.create({ id: 'reddot-hover', title: 'Hover mode on this page', contexts: ['action'] }, () => void chrome.runtime.lastError);
+    callMenus();
   });
 }
 

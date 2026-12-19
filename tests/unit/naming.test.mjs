@@ -54,3 +54,12 @@ test('a page title that names the site is not a video’s name', () => {
   assert.equal(site('Lecture 3 · Laplace', 'https://school.example.com/'), false);
   assert.equal(site('Pasta night', 'https://www.reddit.com/r/pasta/comments/1/pasta_night/'), false);
 });
+
+test('a name that ends in a video extension is not given a second one', () => {
+  assert.equal(outputName('Video Player - OAE-320.mp4'), 'RedDot/Video Player - OAE-320.mp4');
+  assert.equal(outputName('SNOS-093.mp4', { partial: true }), 'RedDot/SNOS-093 (partial).mp4');
+  assert.equal(outputName('clip.MP4.webm', { ext: 'webm' }), 'RedDot/clip.webm');
+  assert.equal(outputName('.mp4'), 'RedDot/video.mp4');
+  assert.equal(outputName('Notes on mp4 files'), 'RedDot/Notes on mp4 files.mp4');
+  assert.equal(outputName('version 2.0'), 'RedDot/version 2.0.mp4');
+});

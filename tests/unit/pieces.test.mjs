@@ -132,3 +132,51 @@ test('a part sent again from earlier on keeps what came before', () => {
   const got = new Set(c.queue.map((p) => p.t));
   for (const p of [...frames(0, 8), ...frames(1, 8)]) assert.ok(got.has(p.t), `frame at ${p.t}`);
 });
+
+// A stretch asked for again is called refused after 12 s of the page's own
+// time. A background tab whose timers run once a minute must not get there
+// on the clock alone (Auto ended with the rest of a 3-hour film missing).
+test('a stretch asked for again is refused by page time, not the clock', () => {
+  const make = () => Object.assign(Object.create(Catcher.prototype), { again: { from: 100, to: 120, at: 0 }, refused: [], v: { currentTime: 0, buffered: { length: 0 } }, sameSource: () => true, buffersAt: () => false });
+  const running = make();
+  for (let t = 400; t <= 12000; t += 400) running.checkAgain(t);
+  assert.ok(running.again, 'not refused at 12 s');
+  for (let t = 12400; t <= 13000; t += 400) running.checkAgain(t);
+  assert.equal(running.again, null);
+  assert.deepEqual(running.refused, [[100, 120]]);
+
+  const slowed = make();
+  for (let t = 60000; t <= 11 * 60000; t += 60000) slowed.checkAgain(t);
+  assert.ok(slowed.again, 'eleven slowed checks, eleven minutes by the clock: still waiting');
+  assert.deepEqual(slowed.refused, []);
+  slowed.checkAgain(12 * 60000);
+  slowed.checkAgain(13 * 60000);
+  assert.equal(slowed.again, null, 'refused once the page itself has had its turns');
+});
+
+// A private window keeps recordings in memory with a limit of its own: the
+// card is told when what is still to come will not fit.
+test('a private window warns when the rest will not fit', async () => {
+  const make = (left, isPrivate = true) => Object.assign(Object.create(Catcher.prototype), {
+    session: { key: { duration: 3600 } }, v: { duration: 3600 }, port: {}, sentBytes: 0, rec: 0,
+    summary() { return { recorded: this.rec }; },
+    request: async () => ({ left, private: isPrivate }),
+  });
+  const tight = make(500e6);
+  await tight.checkRoom(); // the starting point
+  tight.rec = 600; tight.sentBytes = 60e6; // 100 kB a second; 3000 s still to come = 300 MB
+  await tight.checkRoom();
+  assert.equal(tight.room, null, '300 MB still to come fits in 500 MB');
+  const full = make(200e6);
+  await full.checkRoom();
+  full.rec = 600; full.sentBytes = 60e6;
+  await full.checkRoom();
+  assert.deepEqual(full.room, { need: 300e6, left: 200e6 });
+  const normal = make(1e3, false);
+  await normal.checkRoom();
+  normal.rec = 600; normal.sentBytes = 60e6;
+  await normal.checkRoom();
+  assert.equal(normal.room, null);
+  assert.equal(normal.roomOff, true, 'a normal window is not asked again');
+});
+

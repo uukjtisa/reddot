@@ -16,6 +16,7 @@ import { Strip } from './strip.js';
 import { DockHost } from './dock-host.js';
 import { Sight } from './sight.js';
 import { HoverTool } from './hover.js';
+import { Feeds } from './feeds.js';
 import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, seenAt, thumbNow, thumbsFor, fingerprint, forgetNames } from './describe.js';
 import { sameVideo, hamming } from '../kit/names.js';
 import { requestKind } from '../kit/media-id.js';
@@ -45,7 +46,7 @@ const FP_DIFFERENT = 24;
 // which covers agents too old to listen.
 const REPLACED = 'reddot-agent-replaced';
 document.dispatchEvent(new CustomEvent(REPLACED));
-for (const tag of ['reddot-dock', 'reddot-guides', 'reddot-strip', 'reddot-outline']) document.querySelectorAll(tag).forEach((n) => n.remove());
+for (const tag of ['reddot-dock', 'reddot-guides', 'reddot-shield', 'reddot-strip', 'reddot-outline']) document.querySelectorAll(tag).forEach((n) => n.remove());
 
 // False once this copy of the agent belongs to an extension that was
 // reloaded or removed; it then retires instead of throwing every second.
@@ -66,6 +67,7 @@ function retire() {
   recs.clear();
   sight.destroy();
   hover.destroy();
+  feeds?.destroy();
   offSettings?.();
   pageLink.close();
   dock?.destroy();
@@ -100,11 +102,13 @@ getSettings().then((s) => {
   settings = s;
   sight.apply(s);
   hover.apply(s);
+  feeds?.apply(s);
 });
 offSettings = onSettings((s) => {
   settings = s;
   sight.apply(s);
   hover.apply(s);
+  feeds?.apply(s);
 });
 // Hover mode is per tab and kept by the worker: a frame loaded later (or a
 // reload) picks it up.
@@ -123,6 +127,8 @@ const send = (msg) => {
     /* extension reloaded: this agent is an orphan */
   }
 };
+// A call's pictures: Focus, and the ones that get a file of their own.
+const feeds = IS_TOP ? new Feeds({ send, dock: () => dock, settings: () => settings, quiet: () => sight.hide(true) }) : null;
 
 // ------------------------------------------------------------ reporting
 
@@ -247,7 +253,7 @@ async function startRecording(v, opts = {}) {
     } catch {
       /* gone */
     }
-    const code = e instanceof RecError ? e.code : 'error';
+    const code = typeof e?.code === 'string' ? e.code : 'error';
     if (code === 'discarded' && opts.sessionId) {
       dropWant(opts.sessionId);
       return null;
@@ -268,7 +274,8 @@ function onRecEnd(rec, reason) {
     h.strip?.destroy();
     recs.delete(id);
   }
-  if (reason === 'stopped' || reason === 'finished' || reason === 'discarded' || reason === 'error') dropWant(id);
+  if (reason === 'stopped' || reason === 'finished' || reason === 'discarded' || reason === 'error' || reason === 'full') dropWant(id);
+  if (reason === 'full') send({ type: 'rec-error', code: 'full', message: rec.writeError || 'There is no room left to record.', videoId: idOf(rec.v) });
   // Swiped past a reel right after pressing Record: nothing worth keeping.
   if (reason === 'other' && rec.session.key?.reel) {
     const sum = rec.summary();
@@ -401,14 +408,14 @@ for (const type of ['loadedmetadata', 'playing']) {
 
 // ------------------------------------------------------------ dock
 
-function toggleDock(tabId, forceOpen = false) {
+function toggleDock(tabId, forceOpen = false, pill = false) {
   if (!IS_TOP) return;
   if (dock && dock.open) {
     // Still opening (not painted yet): a repeated click must not close it.
     if (!forceOpen && dock.ready) dock.destroy();
     return;
   }
-  dock = new DockHost(tabId);
+  dock = new DockHost(tabId, { pill });
   hover.dockOpen = true;
   dock.onClose = () => {
     dock = null;
@@ -442,7 +449,13 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       toggleDock(msg.tabId);
       break;
     case 'open-dock':
-      toggleDock(msg.tabId, true);
+      toggleDock(msg.tabId, true, !!msg.pill);
+      break;
+    // A call starts recording: the dock would be in its picture.
+    case 'hide-dock':
+      if (!msg.pill) dock?.destroy();
+      else if (dock?.open) dock.minimise();
+      else toggleDock(msg.tabId, true, true);
       break;
     case 'scan':
       report();
@@ -479,7 +492,16 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       }
       break;
     }
-    // Trim's handles: show that moment in the page's own player.
+    // The card's Controls: play or pause the page's own player.
+    case 'playpause': {
+      const v = bySession(msg.sessionId)?.v || (msg.videoId != null ? findVideo(msg.videoId) : null);
+      if (v) {
+        if (msg.play) v.play().catch(() => {});
+        else v.pause();
+      }
+      break;
+    }
+    // Trim's handles and the seek bar: show that moment in the page's own player.
     case 'peek': {
       const rec = bySession(msg.sessionId);
       if (rec) rec.peek(Number(msg.t) || 0);
@@ -508,6 +530,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       bySession(msg.sessionId)?.seek(Number(msg.t) || 0);
       break;
     case 'highlight': {
+      if (feeds?.picking) break; // a picture of the call is being picked
       const v = msg.videoId != null ? findVideo(msg.videoId) : null;
       if (v) sight.show(v, { name: msg.name || nameOf(v), ms: msg.ms || 4000 });
       else sight.hide();
@@ -528,6 +551,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     case 'hover-mode':
       hover.setMode(!!msg.on);
       break;
+    case 'feeds':
+      respond(feeds ? feeds.on(msg) : { ok: false });
+      return false;
     case 'grab':
       hover.grab();
       break;

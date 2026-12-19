@@ -23,7 +23,8 @@ import { serve } from './server.mjs';
 import { analyze, flashes, probe } from './analyze.mjs';
 import { sleep, until, dockOf, activate, frames2, settle, press, pressLoc, openCardNamed, sessionsOf, pressUntil, text, waitText, startRecording, vid, playTo } from './drive.mjs';
 
-const EXT = fileURLToPath(new URL('../../extension/', import.meta.url)).replace(/[\\/]$/, '');
+// REDDOT_EXT: another copy of the extension, for an A/B against a release.
+const EXT = (process.env.REDDOT_EXT || fileURLToPath(new URL('../../extension/', import.meta.url))).replace(/[\\/]$/, '');
 const CHROME = process.env.REDDOT_CHROME || join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1228', 'chrome-win64', 'chrome.exe');
 const SYNC_LIMIT = 0.06;
 
@@ -121,7 +122,7 @@ async function startCatching(dock) {
   await waitText(dock, '#statusText', /Catching|Complete/, 20000);
 }
 // The dock grows when Max is pressed, so the press is checked, not assumed.
-const pressMax = (dock) => pressUntil(dock, '#speed [data-rate="max"]', () => dock.evaluate(() => /max speed|Complete/.test(document.getElementById('statusText').textContent) || document.querySelector('#speed [data-rate="max"]').classList.contains('on')), 'Max');
+const pressMax = (dock) => pressUntil(dock, '#speed [data-rate="max"]', () => dock.evaluate(() => /Auto pace|Complete/.test(document.getElementById('statusText').textContent) || document.querySelector('#speed [data-rate="max"]').classList.contains('on')), 'Max');
 
 const scenarios = {
   // Skip ahead, rewind into the hole, save early: one file in video order,
@@ -227,7 +228,7 @@ const scenarios = {
     await until(() => vid(page, () => [...document.querySelectorAll('video')].filter((v) => !v.paused && v.readyState >= 2).length === 3), { what: 'three clips playing' });
     const dock = await activate(env, page);
     const names = await until(async () => {
-      const n = await dock.locator('.card-name').allTextContents();
+      const n = await dock.locator('#cards .card-name').allTextContents();
       return n.length === 3 && n.some((x) => x.startsWith('@ana_cooks')) && n;
     }, { what: 'three named cards', timeout: 20000 });
     expect(names.includes('@ana_cooks · cooking pasta in 30 seconds'), 'caption and handle name the clip', { names });
@@ -246,7 +247,7 @@ const scenarios = {
     await waitText(dock, '#statusText', /Ready/);
     const detected = await until(() => dock.locator('#name').inputValue().then((v) => v || null), { what: 'the detected name in the box' });
     await dock.locator('#name').fill('My test name');
-    await waitText(dock, '.card-name', /^My test name$/);
+    await waitText(dock, '#cards .card-name', /^My test name$/);
     await sleep(600);
     await page.reload();
     await until(() => vid(page, () => document.querySelector('video')?.readyState >= 2), { what: 'video data after reload' });
@@ -286,7 +287,7 @@ const scenarios = {
     const box = () => dock.locator('#name').inputValue();
     const FIRST = /^127\.0\.0\.1 · (\d{4}-\d\d-\d\d) · (\d\d\.\d\d\.\d\d\.\d{3}) · 20s$/;
     const name = await until(() => box().then((v) => (FIRST.test(v) ? v : null)), { what: 'a name made of parts in the box' });
-    const card = await text(dock, '.card-name');
+    const card = await text(dock, '#cards .card-name');
     expect(/^(Main player|Video 1)$/.test(card), 'the card keeps its short label', { card });
     await sleep(2500);
     expect((await box()) === name, 'the name holds still', { name, now: await box() });
@@ -341,7 +342,7 @@ const scenarios = {
     };
     const file2 = await save();
     expect(file2 === `${second} (partial).mp4` || file2 === `${second}.mp4`, 'the recording is saved under that name', { file2, second });
-    expect(/^(Main player|Video 1)$/.test(await text(dock, '.card-name')), 'a recording card keeps its short label too', { card: await text(dock, '.card-name') });
+    expect(/^(Main player|Video 1)$/.test(await text(dock, '#cards .card-name')), 'a recording card keeps its short label too', { card: await text(dock, '#cards .card-name') });
     await dock.locator('#name').fill('Pasta');
     await sleep(900);
     const file3 = await save();
@@ -374,7 +375,7 @@ const scenarios = {
     await press(dock, '#dcGo');
     await waitText(dock, '#procList .prow', /Downloading/);
     await vid(page, () => document.querySelector('video').remove());
-    await until(async () => (await dock.locator('.card').count()) === 0, { what: 'the card gone with its video' });
+    await until(async () => (await dock.locator('#cards .card').count()) === 0, { what: 'the card gone with its video' });
     const row = await waitText(dock, '#procList .prow', /Downloading/);
     expect(await dock.locator('#procList .prow').isVisible(), 'the copy is still listed', { row });
     // Folded, it is one line that says how far it is.
@@ -731,7 +732,7 @@ const scenarios = {
 
   async catch(env) {
     // Record pressed 5 s in: what had loaded before counts too. Max loads the
-    // rest, the file saves itself, and the player is back where it was.
+    // rest, the file saves itself, and the player is back where it was, paused.
     const page = await openPlayer(env, '/player.html?set=mp4');
     const dock = await activate(env, page);
     await waitText(dock, '#statusSub', /Will catch the site’s own video/);
@@ -748,11 +749,131 @@ const scenarios = {
     checkFile(a, { duration: 40 });
     const back = await vid(page, () => { const v = document.querySelector('video'); return { t: v.currentTime, muted: v.muted, paused: v.paused }; });
     const p = probe(file).streams.find((x) => x.type === 'video');
-    // It plays on from where it was, so the spot depends on how long this took.
-    const on = from + (Date.now() - since) / 1000;
-    expect(back.t < on + 1 && back.t < 30 && !back.muted && !back.paused, 'the player is given back as it was', { ...back, from, on });
+    // Where Max was pressed, paused, sound back: nothing starts playing by itself.
+    // (It was playing then, so the spot is a moment on from where Record was.)
+    const pressedAt = from + (t0 - since) / 1000;
+    expect(Math.abs(back.t - pressedAt) < 1.5 && !back.muted && back.paused, 'the player is given back where it was, paused', { ...back, from, pressedAt });
     expect(took < 25, 'faster than playing it', { took });
     return { early, took, duration: a.duration, sync: a.syncMedian, video: `${p.codec} ${p.width}x${p.height}`, back: back.t };
+  },
+
+  // A gap behind the video, and the video played to its end: the catch is not
+  // done, and Max goes back for the gap, then leaves the video at the end, paused.
+  async catchback(env) {
+    const page = await openPlayer(env, '/player.html?set=mp4');
+    const dock = await activate(env, page);
+    const since = Date.now();
+    await startCatching(dock);
+    await vid(page, () => {
+      const v = document.querySelector('video');
+      v.currentTime = 30;
+      return v.play();
+    });
+    await playTo(page, 39.5, 30000); // this player never ends its stream: it stops at its last frame
+    const before = await text(dock, '#covText');
+    expect(/gap/.test(before) && !/complete/.test(before), 'reaching the end does not finish the catch', { before });
+    await pressMax(dock);
+    const { file } = await newDownload(env, since);
+    const a = analyze(file);
+    checkFile(a, { duration: 40 });
+    await until(() => dock.evaluate(() => !document.querySelector('#speed [data-rate="max"]').classList.contains('on')), { timeout: 10000, what: 'Max to end' });
+    const back = await vid(page, () => { const v = document.querySelector('video'); return { t: v.currentTime, muted: v.muted, paused: v.paused }; });
+    expect(back.t > 38 && back.paused && !back.muted, 'back at the end, paused', back);
+    return { before, duration: a.duration, back: back.t };
+  },
+
+  // The card's bar moves the page's video: a click, the Controls steps, Go to,
+  // play and pause. Scrubbing never presses play. Pace's (i) says what Auto does.
+  async seekbar(env) {
+    const page = await openPlayer(env, '/player.html?set=mp4');
+    const dock = await activate(env, page);
+    await startCatching(dock);
+    const at = () => vid(page, () => { const v = document.querySelector('video'); return { t: v.currentTime, paused: v.paused }; });
+    const near = (t, what) => until(async () => { const v = await at(); return Math.abs(v.t - t) < 1 ? v : null; }, { timeout: 8000, what });
+    await vid(page, () => document.querySelector('video').pause());
+    const bar = await dock.locator('#bar').boundingBox();
+    await dock.locator('#bar').click({ position: { x: bar.width * 0.75, y: bar.height / 2 } });
+    const clicked = await near(30, 'the video at 0:30 after a click on the bar');
+    expect(clicked.paused, 'a click on the bar does not press play', clicked);
+    await press(dock, '#ctlBtn');
+    await dock.locator('#seekctl').waitFor({ state: 'visible' });
+    await press(dock, '#seekctl [data-step="5"]');
+    await near(35, '5 s on');
+    await press(dock, '#seekctl [data-step="-10"]');
+    await near(25, '10 s back');
+    await dock.locator('#goto').fill('0:12');
+    await dock.locator('#goto').press('Enter');
+    await near(12, 'Go to 0:12');
+    await dock.locator('#goto').fill('9:99');
+    await dock.locator('#goto').press('Enter');
+    const bad = await dock.locator('#goto').evaluate((b) => b.classList.contains('bad'));
+    expect(bad && Math.abs((await at()).t - 12) < 1, 'a time past the end is refused', { bad });
+    await dock.locator('#goto').press('Escape');
+    await press(dock, '#playBtn');
+    await until(async () => !(await at()).paused, { timeout: 5000, what: 'play' });
+    await until(() => dock.evaluate(() => document.getElementById('playBtn').classList.contains('playing')), { timeout: 5000, what: 'the button to show pause' });
+    await press(dock, '#playBtn');
+    await until(async () => (await at()).paused, { timeout: 5000, what: 'pause' });
+    await press(dock, '#paceInfo');
+    const note = await text(dock, '#paceNote');
+    expect(/Auto:/.test(note) && /keeps its sound/.test(note), 'Pace’s (i) says what Auto does', { note });
+    const label = await text(dock, '#speed [data-rate="max"]');
+    expect(label === 'Auto', 'the button reads Auto', { label });
+    return { clicked: clicked.t, note: note.slice(0, 60) };
+  },
+
+  async seekready(env) {
+    // Before Record the card has the bar too, plain, and it moves the video;
+    // Settings > Dock > Playback controls on cards takes it all away.
+    const page = await openPlayer(env, '/player.html?set=mp4');
+    const dock = await activate(env, page);
+    await dock.locator('#coverage').waitFor({ state: 'visible', timeout: 10000 });
+    const says = await text(dock, '#covText');
+    expect(/Not recorded yet/.test(says), 'the bar says nothing is recorded', { says });
+    const at = () => vid(page, () => { const v = document.querySelector('video'); return { t: v.currentTime, paused: v.paused }; });
+    const near = (t, what) => until(async () => { const v = await at(); return Math.abs(v.t - t) < 1 ? v : null; }, { timeout: 8000, what });
+    await vid(page, () => document.querySelector('video').pause());
+    const bar = await dock.locator('#bar').boundingBox();
+    await dock.locator('#bar').click({ position: { x: bar.width * 0.5, y: bar.height / 2 } });
+    const clicked = await near(20, 'the video at 0:20 after a click on the bar before Record');
+    expect(clicked.paused, 'a click on the bar does not press play', clicked);
+    await press(dock, '#ctlBtn');
+    await dock.locator('#seekctl').waitFor({ state: 'visible' });
+    await press(dock, '#seekctl [data-step="5"]');
+    await near(25, '5 s on before Record');
+    const line = await dock.locator('#seekPh').evaluate((p) => { const r = p.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+    expect(line.w <= 3 && line.h >= 10, 'the playhead is a thin line, not a knob', line);
+    await env.sw.evaluate(async () => {
+      const { settings = {} } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, dock: { ...(settings.dock || {}), seek: false } } });
+    });
+    await dock.locator('#coverage').waitFor({ state: 'hidden', timeout: 5000 });
+    await startCatching(dock);
+    await dock.locator('#coverage').waitFor({ state: 'visible', timeout: 10000 });
+    const off = await dock.evaluate(() => ({ seek: document.getElementById('trimwrap').classList.contains('seek'), ctl: !document.getElementById('ctlBtn').hidden }));
+    expect(!off.seek && !off.ctl, 'switched off: the recording bar does not seek and Controls is gone', off);
+    return { says, clicked: clicked.t, line };
+  },
+
+  async nowrite(env) {
+    // No room left for the pieces: the catch stops and the card says why,
+    // never a card that counts pieces that were thrown away.
+    await env.sw.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.name === 'chunks') throw new DOMException('No room', 'QuotaExceededError');
+        return put.call(this, value, key);
+      };
+    });
+    const page = await openPlayer(env, '/player.html?set=mp4');
+    const dock = await activate(env, page);
+    await startCatching(dock);
+    await dock.locator('#error').waitFor({ state: 'visible', timeout: 15000 });
+    const says = await text(dock, '#error');
+    expect(/no room left/i.test(says), 'the card says there is no room', { says });
+    const status = await text(dock, '#statusText');
+    expect(!/Catching/.test(status), 'the catch has stopped', { status });
+    return { says: says.slice(0, 50), status };
   },
 
   async catchstall(env) {
@@ -875,7 +996,13 @@ const scenarios = {
     await waitText(dock, '#covText', /0:3[56] of 0:40/, 20000);
     const says = await text(dock, '#covText');
     await until(() => dock.evaluate(() => !document.querySelector('#speed [data-rate="max"]').classList.contains('on')), { timeout: 10000, what: 'Max to end' });
-    return { says, gap: await text(dock, '#gaps') };
+    // It says why it stopped, and Auto waits for a reload instead of flipping back.
+    const told = await until(() => dock.evaluate(() => {
+      const auto = document.querySelector('#speed [data-rate="max"]');
+      const link = document.getElementById('howSwitch');
+      return auto.disabled && !link.hidden && link.textContent === 'Reload page' && /Auto stopped/.test(document.querySelector('#toast span').textContent) ? { title: auto.title } : null;
+    }), { timeout: 10000, what: 'Auto greyed, a Reload page link and a note' });
+    return { says, gap: await text(dock, '#gaps'), autoTitle: told.title };
   },
 
   async catchswitch(env) {
@@ -1097,6 +1224,51 @@ const scenarios = {
   // The floating window (round B): it follows the pointer exactly, at 100%
   // and under page zoom (his "never too small": the same size on screen at
   // any zoom), a double click puts it back, the pill moves by exactly the drag.
+  // His report: clicking the pill and the dock clicked the page's ads. Four
+  // ways an ad gets a click meant for the dock (site/ads.html), each with
+  // the minimise button, the pill, then the open dock.
+  async ads(env) {
+    const out = {};
+    for (const kind of ['cover', 'layer', 'modal', 'blur']) {
+      const page = await openPlayer(env, `/ads.html?kind=${kind}`);
+      const dock = await activate(env, page);
+      await waitText(dock, '#statusText', /Ready/);
+      await sleep(3000); // whatever the ad does, it has done it
+      const width = () => page.evaluate(() => document.querySelector('reddot-dock')?.getBoundingClientRect().width || 0);
+      const got = () => page.evaluate(() => ({ hits: window.hits, popups: window.popups }));
+      const open = await width();
+      const mid = async (sel) => {
+        await settle(dock);
+        const b = await dock.locator(sel).boundingBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      };
+      const why = async (what) => ({ kind, what, ...(await got()), width: await width(), open });
+      await page.mouse.click(...(await mid('#minBtn')));
+      await until(async () => (await width()) < open / 2, { timeout: 4000, what: `the pill (${kind})` }).catch(async () => expect(false, 'minimise is pressed, not the ad', await why('minimise')));
+      await sleep(900);
+      await page.mouse.click(...(await mid('#pWhat')));
+      await until(async () => (await width()) >= open - 1, { timeout: 4000, what: `the dock (${kind})` }).catch(async () => expect(false, 'the pill is pressed, not the ad', await why('pill')));
+      await sleep(900);
+      await page.mouse.click(...(await mid('#statusText')));
+      await sleep(400);
+      const end = await got();
+      expect(end.hits.length === 0 && end.popups === 0, 'no ad got a click', await why('end'));
+      if (kind === 'modal') {
+        await page.evaluate(() => window.closeAd());
+        await sleep(1500);
+        expect((await width()) >= open - 1, 'the dock is still there when the ad closes', await why('closed'));
+      }
+      // The page still gets the clicks that are its own.
+      if (kind === 'blur') {
+        await page.mouse.click(300, 700);
+        expect((await got()).hits.length === 1, 'the rest of the page still works', await why('page'));
+      }
+      out[kind] = 'clean';
+      await page.close();
+    }
+    return out;
+  },
+
   async window(env) {
     const page = await openPlayer(env, '/play.html?src=sync20.mp4');
     const dock = await activate(env, page);
@@ -1316,15 +1488,15 @@ const scenarios = {
     await waitText(dock, '#listTitle', /Playbacks on this page · 3/);
     // Player B's own settings menu has a "Playback settings" heading before its title.
     const cardNames = await until(async () => {
-      const n = (await dock.locator('.card-name').allTextContents()).join(',');
+      const n = (await dock.locator('#cards .card-name').allTextContents()).join(',');
       return n === 'Lecture A,Lecture B,Late clip' && n;
     }, { what: 'cards named by their titles, not the player menu' });
-    const late = dock.locator('.card', { hasText: 'Late clip' }).locator('.card-head');
+    const late = dock.locator('#cards .card', { hasText: 'Late clip' }).locator('.card-head');
     const lateBefore = await until(async () => { const t = await late.textContent(); return /LOADING/.test(t) && t; }, { what: 'late clip loading' });
     const lateAfter = await until(async () => { const t = await late.textContent(); return /READY/.test(t) && /1280x720/.test(t) && /0:30/.test(t) && t; }, { timeout: 15000, what: 'late clip ready without reopening the dock' });
 
     await settle(dock);
-    const head = await dock.locator('.card', { hasText: 'Lecture B' }).locator('.card-head').boundingBox();
+    const head = await dock.locator('#cards .card', { hasText: 'Lecture B' }).locator('.card-head').boundingBox();
     await page.mouse.move(head.x + 30, head.y + head.height / 2);
     const outline = await until(
       () =>
@@ -1344,7 +1516,7 @@ const scenarios = {
       await pressLoc(dock, card.locator('#actions .btn.rec'), 'Record');
       let st = null;
       await until(async () => { st = await card.locator('#statusText').textContent().catch((e) => `(${e.message.split('\n')[0]})`); return /Paused|REC/.test(st); }, { what: `${name} armed` })
-        .catch(async (e) => { throw new Error(`${e.message}; its status read "${st}"; open cards: ${await dock.locator('.card.open .card-name').allTextContents()}; sessions: ${(await sessionsOf(env)).map((s) => `${s.name}:${s.state}`).join(',')}`); });
+        .catch(async (e) => { throw new Error(`${e.message}; its status read "${st}"; open cards: ${await dock.locator('#cards .card.open .card-name').allTextContents()}; sessions: ${(await sessionsOf(env)).map((s) => `${s.name}:${s.state}`).join(',')}`); });
     }
     await vid(page, () => Promise.all([document.querySelector('#a').play(), document.querySelector('#b').play()]));
     await until(() => vid(page, () => document.querySelector('#a').currentTime >= 7 && document.querySelector('#b').currentTime >= 7), { timeout: 30000, what: 'both at 7s' });
@@ -1391,7 +1563,7 @@ const scenarios = {
     await vid(page, () => document.querySelector('video').play());
     await playTo(page, 5);
     await vid(page, () => window.swipe('b'));
-    await until(async () => (await dock.locator('.card').count()) === 2, { what: 'clip a kept as its own card' });
+    await until(async () => (await dock.locator('#cards .card').count()) === 2, { what: 'clip a kept as its own card' });
     await waitText(dock, '#statusText', /Ready/);
     await startRecording(dock);
     await playTo(page, 4);
@@ -1441,7 +1613,7 @@ const scenarios = {
     }, { what: 'two recordings' });
     const links = first.map((s) => s.link.replace(/^.*\/status\//, '')).sort().join(',');
     expect(links === '1000,1001', 'each post keeps its own link', { links });
-    const names = (await dock.locator('.card-name').allTextContents()).join(',');
+    const names = (await dock.locator('#cards .card-name').allTextContents()).join(',');
     await page.evaluate(() => window.scrollTo(0, 900));
     await sleep(3500);
     const later = (await sessionsOf(env)).filter((x) => x.attached);
@@ -1579,7 +1751,8 @@ const scenarios = {
     await until(async () => /REC/.test(await card.locator('#statusText').textContent()), { what: 'Post 0 recording' });
     await sleep(2000);
     await vid(page, () => history.pushState(null, '', '/u9/status/1999'));
-    await sleep(6500); // the link report runs every 5 s
+    // The link report runs every 5 s: wait for it to name the new page.
+    await until(async () => (await sessionsOf(env)).some((x) => (x.links || []).some((l) => /u9\/status\/1999$/.test(l.url || ''))), { timeout: 15000, what: 'the page moved on to, reported' });
     await page.close();
 
     const page2 = await env.ctx.newPage();
@@ -1968,24 +2141,52 @@ async function fastpath(env, path, label, duration) {
 
 // ------------------------------------------------------------ main
 
+// Each scenario has a browser, profile, servers and downloads of its own, so
+// LANES=2 or 3 runs several side by side. One at a time is the default: on
+// the 6-core PC this is built on, 3 lanes failed 12 scenarios that pass
+// alone (the worker's 10 s limit for opening a recording ran out under the
+// load), so lanes trade accuracy for time there. The QUIET ones film the page
+// and then count its frames or measure its sync; with lanes they run alone,
+// after the rest. A new scenario that films and counts frames joins QUIET.
+const QUIET = new Set(['smooth', 'phone', 'nodl', 'timeline', 'speed', 'stall', 'redirect', 'newtab', 'inlinead', 'trim', 'midstart', 'multi', 'reel', 'closetab', 'crossorigin']);
+const LANES = Math.max(1, Number(process.env.LANES) || 1);
+
+async function runOne(name) {
+  const t0 = Date.now();
+  let env = null;
+  let r;
+  try {
+    if (!scenarios[name]) throw new Error('no scenario by that name');
+    env = await setup(); // a browser that fails to start fails this scenario, not the run
+    r = { name, ok: true, facts: await scenarios[name](env) };
+  } catch (e) {
+    r = { name, ok: false, error: e.message, logs: env?.logs.slice(-25) || [] };
+  } finally {
+    await env?.close();
+  }
+  r.secs = (Date.now() - t0) / 1000;
+  // Printed whole when done, so lanes never interleave a scenario's lines.
+  if (r.ok) console.log(`PASS ${name} (${r.secs.toFixed(1)} s)`, JSON.stringify(r.facts));
+  else console.log(`FAIL ${name} (${r.secs.toFixed(1)} s): ${r.error}${r.logs.length ? `\n${r.logs.join('\n')}` : ''}`);
+  return r;
+}
+
+async function inLanes(list, lanes) {
+  const queue = [...list];
+  const out = [];
+  const lane = async () => {
+    while (queue.length) out.push(await runOne(queue.shift()));
+  };
+  await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, lane));
+  return out;
+}
+
 const pick = process.argv.slice(2);
 const names = pick.length ? pick : Object.keys(scenarios);
-const results = [];
-for (const name of names) {
-  const env = await setup();
-  const t0 = Date.now();
-  try {
-    const facts = await scenarios[name](env);
-    results.push({ name, ok: true, secs: ((Date.now() - t0) / 1000).toFixed(1), facts });
-    console.log(`PASS ${name}`, JSON.stringify(facts));
-  } catch (e) {
-    results.push({ name, ok: false, error: e.message });
-    console.log(`FAIL ${name}: ${e.message}`);
-    if (env.logs.length) console.log(env.logs.slice(-25).join('\n'));
-  } finally {
-    await env.close();
-  }
-}
+const t0 = Date.now();
+const results = [...(await inLanes(names.filter((n) => !QUIET.has(n)), LANES)), ...(await inLanes(names.filter((n) => QUIET.has(n)), 1))];
 const failed = results.filter((r) => !r.ok);
-console.log(`\n${results.length - failed.length}/${results.length} scenarios passed`);
+const slow = [...results].sort((a, b) => b.secs - a.secs).slice(0, 8);
+console.log(`\nslowest: ${slow.map((r) => `${r.name} ${r.secs.toFixed(0)} s`).join(', ')}`);
+console.log(`${results.length - failed.length}/${results.length} scenarios passed in ${((Date.now() - t0) / 60000).toFixed(1)} min (${LANES} lane${LANES > 1 ? 's' : ''}, quiet ones alone)`);
 process.exit(failed.length ? 1 : 0);

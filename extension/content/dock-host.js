@@ -10,16 +10,21 @@
 //   - tells the dock the page's viewport size (and when it changes),
 //   - places the frame where the dock asks (page CSS px),
 //   - draws the snap guides along the screen's edges,
+//   - keeps it above everything on the page, ads included, so a click on the
+//     dock is never a click on something else (see "above everything"),
 //   - carries the window's surface: background, glass blur, corners and
 //     shadow. A frame cannot blur the page behind it, so the frame itself is
 //     transparent and the blur is this element's.
 
 import { tokens } from '../kit/tokens.js';
 
+const CHECK_MS = 1000;
+const RAISE_MS = 150; // two things that both want to be on top take turns no faster
+const SHIELD_MS = 450; // the second half of a double click comes within this
 const GUIDE = 'position:fixed;pointer-events:none;opacity:0;border-radius:2px;transition:opacity 150ms;';
 
 export class DockHost {
-  constructor(tabId) {
+  constructor(tabId, { pill = false } = {}) {
     this.tabId = tabId;
     this.host = document.createElement('reddot-dock');
     this.host.style.cssText = [
@@ -39,16 +44,18 @@ export class DockHost {
       // backdrop behind a frame whose colour scheme differs.
       'color-scheme: dark',
     ].join(';');
+    this.host.popover = 'manual';
     this.ready = false;
     const root = this.host.attachShadow({ mode: 'closed' });
     this.frame = document.createElement('iframe');
-    this.frame.src = `${chrome.runtime.getURL('dock/dock.html')}?tab=${tabId}`;
+    this.frame.src = `${chrome.runtime.getURL('dock/dock.html')}?tab=${tabId}${pill ? '&pill=1' : ''}`;
     this.frame.setAttribute('allowtransparency', 'true');
     this.frame.style.cssText = 'all: initial; display: block; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: dark;';
     root.append(this.frame);
     // The guides live outside the host (it clips): in their own fixed layer.
     this.guideLayer = document.createElement('reddot-guides');
     this.guideLayer.style.cssText = `all: initial; position: fixed; inset: 0; pointer-events: none; z-index: ${tokens.z}; display: block;`;
+    this.guideLayer.popover = 'manual';
     const groot = this.guideLayer.attachShadow({ mode: 'closed' });
     this.guides = {};
     for (const k of ['l', 'r', 't', 'b']) {
@@ -65,6 +72,7 @@ export class DockHost {
         this.host.style.visibility = 'visible';
         this.sendViewport();
       } else if (d.reddot === 'place') {
+        this.minimised = !!d.min;
         this.placeAt(d);
       } else if (d.reddot === 'look') {
         this.look(d);
@@ -73,6 +81,7 @@ export class DockHost {
       } else if (d.reddot === 'want-viewport') {
         this.sendViewport();
       } else if (d.reddot === 'close') {
+        this.shield(this.rect());
         this.destroy();
       }
     };
@@ -94,6 +103,118 @@ export class DockHost {
       this.host.style.visibility = 'visible';
     }, 1500);
     this.place();
+    this.stayOnTop();
+  }
+
+  // ---------------------------------------------------- above everything
+  //
+  // A z-index is no rank: an ad uses the highest one too, and whichever came
+  // last is on top, often without showing it. The browser's top layer (where
+  // popovers and dialogs go) is above every z-index, so the dock lives there,
+  // and comes back up when something else is put on top of it.
+
+  // Where it has to hang to be seen and clicked: inside what is full screen,
+  // or inside an open modal dialog, which makes everything outside it dead to
+  // the mouse. Otherwise the page itself.
+  home() {
+    const fs = document.fullscreenElement;
+    if (fs && !(fs instanceof HTMLMediaElement)) return fs;
+    return [...document.querySelectorAll('dialog:modal')].pop() || document.documentElement;
+  }
+
+  hang(el, parent) {
+    if (el.parentNode === parent) return;
+    // A frame that is moved loads again, unless it can be moved alive.
+    try {
+      if (el.isConnected && parent.moveBefore) return parent.moveBefore(el, null);
+    } catch {
+      /* the old way, then */
+    }
+    parent.append(el);
+  }
+
+  // Shown again, so it is the newest in the top layer. Its frame keeps the
+  // keyboard if it had it (a name being typed).
+  raise(els = [this.host, this.guideLayer]) {
+    this.raisedAt = performance.now();
+    if (document.fullscreenElement instanceof HTMLMediaElement) return; // a video alone on the screen stays alone
+    const typing = document.activeElement === this.host;
+    for (const el of els) {
+      if (!el.isConnected) continue;
+      if (el.matches(':popover-open')) el.hidePopover();
+      el.showPopover();
+    }
+    if (typing && document.activeElement !== this.host) this.frame.focus({ preventScroll: true });
+  }
+
+  // Would a click on the dock reach something else?
+  covered() {
+    const r = this.rect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    return [[x, y], [r.left + 6, y], [r.right - 6, y], [x, r.top + 6], [x, r.bottom - 6]].some(([a, b]) => {
+      const hit = document.elementFromPoint(a, b);
+      return !!hit && hit !== this.host;
+    });
+  }
+
+  keepTop() {
+    if (!this.ready || document.hidden) return;
+    const wait = RAISE_MS - (performance.now() - this.raisedAt);
+    if (wait > 0) {
+      this.later ||= setTimeout(() => {
+        this.later = 0;
+        this.keepTop();
+      }, wait);
+      return;
+    }
+    if (this.host.parentNode !== this.home() || this.covered()) this.place();
+  }
+
+  // Inside the window's rounded shape (its corners belong to the page).
+  holds(x, y) {
+    const r = this.rect();
+    const c = Math.min(parseFloat(this.host.style.borderRadius) || 0, r.width / 2, r.height / 2);
+    const wide = x >= r.left && x <= r.right;
+    const tall = y >= r.top && y <= r.bottom;
+    return wide && tall && ((x >= r.left + c && x <= r.right - c) || (y >= r.top + c && y <= r.bottom - c));
+  }
+
+  stayOnTop() {
+    this.life = new AbortController();
+    const at = { capture: true, signal: this.life.signal };
+    const ours = (t) => t === this.host || t === this.guideLayer;
+    // Something opened or closed in the top layer.
+    for (const type of ['toggle', 'close']) document.addEventListener(type, (e) => !ours(e.target) && this.keepTop(), at);
+    // The page feels a pointer where the dock is: it is covered. A press there
+    // is the dock's, so the thing on top does not get it either.
+    let eaten = false;
+    const press = (e) => {
+      if (e.type === 'pointerdown') eaten = this.ready && !ours(e.target) && this.holds(e.clientX, e.clientY);
+      if (!eaten) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.keepTop();
+    };
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick']) window.addEventListener(type, press, at);
+    window.addEventListener('pointermove', (e) => !e.buttons && !ours(e.target) && this.holds(e.clientX, e.clientY) && this.keepTop(), { ...at, passive: true });
+    this.check = setInterval(() => this.keepTop(), CHECK_MS);
+  }
+
+  // The dock shrank or closed under the pointer: for a moment the place it
+  // leaves takes the rest of a double click, not the page. A frame, because
+  // what happens in one never reaches the page's own listeners.
+  shield(r) {
+    if (!r.width) return;
+    const el = document.createElement('reddot-shield');
+    el.style.cssText = `all: initial; position: fixed; left: ${r.left}px; top: ${r.top}px; width: ${r.width}px; height: ${r.height}px; z-index: ${tokens.z}; display: block;`;
+    el.popover = 'manual';
+    const f = document.createElement('iframe');
+    f.style.cssText = 'all: initial; display: block; width: 100%; height: 100%; border: 0; background: transparent;';
+    el.attachShadow({ mode: 'closed' }).append(f);
+    this.home().append(el);
+    el.showPopover();
+    setTimeout(() => el.remove(), SHIELD_MS);
   }
 
   // The frame's own window: told the page's viewport (page CSS px).
@@ -113,7 +234,12 @@ export class DockHost {
   placeAt(d) {
     const s = this.host.style;
     const ms = d.ms || 320;
-    const was = d.anim ? this.host.getBoundingClientRect() : null;
+    const before = this.rect();
+    const was = d.anim ? before : null;
+    if (this.ready && d.w * d.h < before.width * before.height * 0.6) {
+      this.shield(before);
+      this.raise(); // the pill is above it
+    }
     s.transition = 'none';
     s.right = 'auto';
     s.left = `${d.x}px`;
@@ -146,7 +272,10 @@ export class DockHost {
   }
 
   showGuides(d) {
-    if (!this.guideLayer.isConnected) (document.fullscreenElement && !(document.fullscreenElement instanceof HTMLMediaElement) ? document.fullscreenElement : document.documentElement).append(this.guideLayer);
+    if (!this.guideLayer.isConnected) {
+      this.home().append(this.guideLayer);
+      this.raise([this.guideLayer]);
+    }
     const m = d.m ?? 4;
     const set = (g, css, on) => {
       Object.assign(g.style, css);
@@ -159,10 +288,20 @@ export class DockHost {
   }
 
   place() {
-    const fs = document.fullscreenElement;
-    const parent = fs && !(fs instanceof HTMLMediaElement) ? fs : document.documentElement;
-    if (this.host.parentNode !== parent) parent.append(this.host);
-    if (this.guideLayer.isConnected && this.guideLayer.parentNode !== parent) parent.append(this.guideLayer);
+    const parent = this.home();
+    this.hang(this.host, parent);
+    if (this.guideLayer.isConnected) this.hang(this.guideLayer, parent);
+    this.raise();
+  }
+
+  // Down to the pill, as its own button does.
+  minimise() {
+    this.frame.contentWindow?.postMessage({ reddot: 'minimise' }, '*');
+  }
+
+  // Back to the window (after picking a picture of a call, content/feeds.js).
+  restore() {
+    this.frame.contentWindow?.postMessage({ reddot: 'restore' }, '*');
   }
 
   // Where the dock is on the page (page CSS px): a phone's held entry
@@ -177,6 +316,9 @@ export class DockHost {
 
   destroy() {
     clearTimeout(this.fallback);
+    clearTimeout(this.later);
+    clearInterval(this.check);
+    this.life.abort();
     window.removeEventListener('message', this.onMessage);
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('fullscreenchange', this.onFs);

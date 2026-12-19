@@ -71,6 +71,7 @@
         "<all_urls>"
       ],
       "js": [
+        "content/focus-guard.js",
         "content/catch-page.js"
       ],
       "run_at": "document_start",

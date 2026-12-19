@@ -110,7 +110,7 @@ html.touch .rz.nw::after { left: 4px; top: 4px; border-right: 0; border-bottom: 
 html.touch .rz.ne::after { right: 4px; top: 4px; border-left: 0; border-bottom: 0; border-radius: 0 4px 0 0; }
 html.touch .rz.se::after { right: 4px; bottom: 4px; border-left: 0; border-top: 0; border-radius: 0 0 4px 0; }
 html.touch .rz.sw::after { left: 4px; bottom: 4px; border-right: 0; border-top: 0; border-radius: 0 0 0 4px; }
-.ph-only { display: none; }
+.ph-only { display: none; } /* standard-ok: a phone-only marker, goes on any part */
 html.touch .ph-only { display: initial; }
 html.touch .pc-only { display: none !important; }
 html.touch .hdl { width: 22px; height: 34px; margin-left: -11px; top: 12px; }
@@ -154,7 +154,7 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 
 /* ------------------------------------------------------------ shared bits */
 
-.playbacks, .caughtsec, .block { display: flex; flex-direction: column; gap: 10px; }
+.playbacks, .caughtsec, .callsec, .block { display: flex; flex-direction: column; gap: 10px; }
 .sec { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: 0 var(--s-1); }
 .sec-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--f-s); font-weight: var(--f-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--c-textDim); }
 .sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; }
@@ -176,6 +176,7 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .pill.ready, .pill.done { background: var(--c-coveredSoft); color: var(--c-covered); }
 .pill.fast { background: var(--c-accentSoft); color: var(--c-accent); }
 .pill.maybe { background: var(--c-stallSoft); color: var(--c-stall); }
+.pill.call { background: var(--c-accentSoft); color: var(--c-accent); }
 .pill.caught { background: var(--c-accent); color: var(--c-onAccent); }
 @keyframes blink { 50% { opacity: .35; } }
 
@@ -246,6 +247,7 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .card-body { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-top: 1px solid var(--c-line); }
 .status { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--f-medium); }
 .status-text { flex: 1; min-width: 0; }
+.sub.under { margin-top: calc(-1 * var(--s-2)); }
 .status .gbtn { margin-left: auto; }
 
 .coverage { display: flex; flex-direction: column; gap: 6px; }
@@ -276,6 +278,43 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .hdl.dragging { transform: scale(1.15); }
 .card.trim .hdl { display: block; }
 .hdl .tip { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); font: 650 10px var(--f-mono); color: var(--c-accent); white-space: nowrap; pointer-events: none; }
+/* The coverage bar is also the video's seek bar (design standard: Coverage bar, Controls row). */
+.trimwrap.seek { cursor: pointer; touch-action: none; }
+.trimwrap.seek::before { content: ''; position: absolute; left: -4px; right: -4px; top: -8px; bottom: -8px; }
+.card.trim .trimwrap.seek::before { top: 14px; }
+.trimwrap.seek .bar { transition: transform var(--m-fast) var(--e-out); }
+.trimwrap.seek:hover .bar, .trimwrap.seek.drag .bar { transform: scaleY(1.35); }
+.skph { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: var(--c-text); pointer-events: none; z-index: 3; display: none; }
+.trimwrap.seek .skph { display: block; }
+.card.trim .skph { top: 19px; height: 18px; }
+.skph.glide { transition: left 250ms linear; }
+.skph.jump { transition: left var(--m-fast) var(--e-out); }
+.skph .tip, .skhov .tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); font: 650 10px var(--f-mono); color: var(--c-text); background: var(--c-surfaceRaised); border: 1px solid var(--c-line); border-radius: 4px; padding: 1px 4px; white-space: nowrap; display: none; }
+.trimwrap.seek.drag .skph .tip { display: block; }
+.skhov { position: absolute; top: -3px; height: 14px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--c-text); opacity: .5; display: none; pointer-events: none; z-index: 2; }
+.card.trim .skhov { top: 19px; height: 18px; }
+.trimwrap.seek.hov:not(.drag) .skhov, .trimwrap.seek.hov:not(.drag) .skhov .tip { display: block; }
+.covrow { display: flex; align-items: center; gap: 8px; }
+.covrow #covText { flex: 1; min-width: 0; }
+.ctlbtn { height: 22px; padding: 0 8px; }
+.ctlbtn svg { width: 9px; height: 9px; }
+.ctlbtn[aria-expanded="true"] { color: var(--c-text); border-color: var(--c-lineStrong); }
+.ctlbtn[aria-expanded="true"] .caret { transform: rotate(180deg); }
+.seekctl { display: flex; flex-direction: column; gap: 6px; animation: drop var(--m-med) var(--e-out); }
+.skips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.gbtn.st { padding: 0; gap: 2px; justify-content: center; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.gbtn.st .ar { width: 11px; height: 11px; }
+.gbtn.st:disabled { opacity: .45; cursor: default; transform: none; }
+#playBtn .pz { display: none; }
+#playBtn.playing .pl { display: none; }
+#playBtn.playing .pz { display: block; }
+.gorow { display: flex; align-items: center; gap: 6px; }
+.gorow .label { font-size: var(--f-s); }
+.goto { height: 24px; box-sizing: border-box; }
+.goto.bad { border-color: var(--c-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-danger) 25%, transparent); }
+html.touch .gbtn.st, html.touch .ctlbtn { height: 32px; }
+html.touch .goto { height: 32px; }
+
 .trimctl { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; padding: 8px 10px; border: 1px solid var(--c-accentSoft); border-radius: var(--r-s); background: var(--c-accentWash); animation: drop var(--m-med) var(--e-out); }
 .trow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .trow .label { width: 34px; }
@@ -301,6 +340,14 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .seg button { border: 0; background: transparent; border-radius: 4px; padding: 3px var(--s-3); cursor: pointer; color: var(--c-textDim); transition: background var(--m-fast), color var(--m-fast); }
 .seg button.on { background: var(--c-buttonHover); color: var(--c-text); }
 .seg button:disabled { opacity: .5; cursor: default; }
+.pacel { display: inline-flex; align-items: center; gap: 5px; }
+.ibtn { width: 15px; height: 15px; flex: none; border-radius: 50%; border: 1px solid var(--c-lineStrong); background: transparent; color: var(--c-textDim); font: italic 700 9.5px/1 var(--f-family); padding: 0; cursor: pointer; display: grid; place-items: center; }
+.ibtn:hover { color: var(--c-text); border-color: var(--c-textDim); }
+.ibtn.on { color: var(--c-accent); border-color: var(--c-accent); background: var(--c-accentSoft); }
+html.touch .ibtn { width: 22px; height: 22px; font-size: 12px; }
+.pacenote { grid-column: 1 / -1; animation: drop var(--m-med) var(--e-out); }
+.pacenote p { margin: 0; }
+.pacenote p + p { margin-top: 4px; }
 
 /* Text field: the name box */
 .field { position: relative; display: flex; align-items: center; min-width: 0; }

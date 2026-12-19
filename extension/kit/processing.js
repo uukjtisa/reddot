@@ -26,7 +26,7 @@ export function shareOf(j) {
   return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : null;
 }
 
-const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e7 ? `${Math.round(n / 1e6)} MB` : `${Math.max(0.1, n / 1e6).toFixed(1)} MB`);
+export const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e7 ? `${Math.round(n / 1e6)} MB` : `${Math.max(0.1, n / 1e6).toFixed(1)} MB`);
 
 // What it is doing, in a few words. still: seconds without progress, once
 // that is long enough to say.

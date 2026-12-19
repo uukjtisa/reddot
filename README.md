@@ -45,6 +45,7 @@ paid tier coming. Nothing is locked, and nothing ever will be.
 - [What RedDot is](#what-reddot-is)
 - [A glimpse of it](#a-glimpse-of-it)
 - [How it works](#how-it-works)
+  - [Recording a call](#recording-a-call)
 - [Installing it](#installing-it)
 - [Updating it](#updating-it)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -65,7 +66,7 @@ pause doesn't end up in the file. When you save, you get an MP4.
 
 - **The site's own video** - where a site sends its video in pieces (YouTube, X, TikTok, Instagram,
   Pinterest, Vimeo and others that work the same way), Record keeps those pieces instead of filming the picture: no
-  quality lost, no missed frames, and **Max** loads it faster than it plays. One link switches to
+  quality lost, no missed frames, and **Auto** pace fetches it faster than it plays. One link switches to
   normal recording, and where a site can't be caught RedDot records as before.
 - **Several at once** - every video on a page gets a card, and recordings keep going in other tabs
   and windows.
@@ -83,6 +84,11 @@ pause doesn't end up in the file. When you save, you get an MP4.
 - **File names you choose** - a video with no name is saved as its site, date, time and length instead of
   "Video 1". Pick the parts and their order in Settings, with one list for videos that have a name and
   one for those that don't.
+- **Live calls** - classes, meetings and video calls, in a browser tab (Zoom, Google Meet, Teams,
+  Messenger and others), in Messenger's own window, or in a desktop app. One file with the whole call:
+  everything on screen and everyone's sound, and your microphone if you turn it on. **Focus** zooms the
+  file in on one picture (the teacher's slides) and back out when it's gone; up to four people can get a
+  file of their own. On a computer.
 - **Hover tool** - hover mode catches previews (feeds, thumbnails that play on hover) into the dock,
   holds them playing and records them. Alt+Shift+D grabs the video under the pointer. On a phone:
   press and hold.
@@ -123,6 +129,15 @@ offers to re-pass it)
 <p align="center"><sub>
 <b>Hover tool</b>: a feed preview caught into the dock, the sight on it &middot; a <b>direct
 copy</b> of the stream the page plays, part way through
+</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/call.png" width="100%" alt="A study call with a shared slide and three people, recording: the dock's call card shows the recorded time, a meter moving with the call's sound, the microphone switch, Pause, and Stop and save">
+</p>
+
+<p align="center"><sub>
+A <b>live call</b> recording, whole: the slide, the people and their sound. The dock is open here for the
+picture; while a call records it shrinks to the small REC pill
 </sub></p>
 
 <p align="center">
@@ -171,10 +186,54 @@ Each playback gets a card. Open one and press **Record**, then play the video. T
 is recorded; the gaps show what isn't, with **go fill** to jump to them. **Save now** saves what you
 have, at any point, and recording carries on. At 100% it saves by itself (a setting).
 
+The bar is also the video's seek bar, handy when ads cover the page's own controls: click or drag
+anywhere on it and the video goes there. **Controls** opens a row under it with steps of 1, 5 and
+10 seconds either way, play and pause, and **Go to** for a typed time. A card shows the bar before
+you press Record too, plain, as long as the video has a length. Settings › Dock › **Playback
+controls on cards** turns all of it off.
+
+**Pace** is how fast the video plays while RedDot records it, never how fast the file plays (its
+**i** explains it). 1x, 1.5x and 2x only set the player's speed; you can still skip around. When
+catching, **Auto** moves the video itself and fetches every gap, including the ones behind it, as
+fast as the site sends them, with the player muted meanwhile (the file keeps its sound). Then it
+puts you back where you were, paused. Every catch starts at 1x. If a player won't send a stretch a
+second time, Auto says so and offers **Reload page**: Record on the fresh page carries on.
+
 The line under **Ready** says how Record will do it: **catch** the site's own video, or **record**
 the picture as it plays. **Record instead** and **Catch instead** switch between the two. Picking a
 different Output size always records, since that means making the picture again. A page that was open
 before RedDot was installed or updated needs a reload before it can be caught.
+
+### Recording a call
+
+Join the call in your browser. RedDot's pill appears at the side and says **Call found**; open it and
+press **Record call**. The first time, it asks you to agree that you'll ask everyone first, and links
+the recording law of your country.
+
+- While it records, the dock shrinks to the small **REC** pill; open it for Pause, Stop and save, and the
+  sound meters. The pill is in the video, so drag it to a corner. To keep RedDot out of the video, turn on
+  **Keep RedDot out of the video** in Settings › Calls: the dock hides instead, and the RedDot icon (REC)
+  brings it back.
+- You can switch tabs. If the call's tab closes, what was recorded saves by itself.
+- If the card shows **one more click** (step 2), click the RedDot icon, the one with **GO** on it: the browser
+  hands a tab over only after a click on RedDot itself. If RedDot isn't pinned, it's under the puzzle-piece
+  button. Alt+Shift+R does the same.
+- **In a call window without a toolbar** (Messenger's), step 2 is right-clicking the page: **Record this call**.
+  There is no icon there, so the pill stays even with Keep RedDot out of the video on.
+- **Picture:** **Whole call** records everything the tab shows. **⌖ Focus**, then click a picture on the page
+  (the teacher's shared screen), and the file shows only that picture, filling the frame. When it goes away
+  (sharing ends), the file goes back to the whole call by itself. With **Follow share** on, the whole call
+  zooms in by itself on a picture the call makes far bigger than the rest, and back out when it shrinks.
+  A picture is only as sharp as it is on your screen, so make the shared screen big in the call.
+- **People:** **+ Add**, then click someone's picture, and they get a file of their own as well, with the
+  call's sound (up to four). It's saved with the call, named after it plus "Person 1".
+- **In a desktop app**, right-click the RedDot icon: **Record a call in an app**. The browser asks which
+  window to share, and whether to share its sound. Not every app's sound can be shared this way; if it
+  can't, the file has the picture only, and the meter shows it.
+- **A call RedDot didn't notice:** right-click its icon, **Record the call in this tab**.
+
+A long call needs room: about 2 GB an hour at 1080p while something moves, much less for slides, and the
+same again while the file is being built.
 
 The **hub** (the grid button in the dock, or right-click the RedDot icon) has every recording in
 every tab, the unfinished ones, the history of everything saved, and the settings.
@@ -199,7 +258,10 @@ its unfinished recordings and settings with it.
 
 **Private windows:** the browser switches extensions off there unless you allow it. Turn on
 **Allow in private** (Allow in InPrivate on Edge) on RedDot's details page; Settings › Private
-windows shows whether it's on.
+windows shows whether it's on. A private window keeps what RedDot records in memory, with a limit
+of its own that freeing disk space doesn't raise, so a long film may not fit: the card says so
+while there's time to save, and a normal window has the whole disk. Wherever the room runs out,
+recording stops and says why, and what it has so far can still be saved.
 
 **Phones:** Android browsers that can load Chrome extensions run RedDot with a phone-sized dock.
 Phone browsers pause a video whose tab isn't in front, so a phone records the tab you're looking at.
@@ -243,6 +305,7 @@ npm test                          # unit tests
 npm run check                     # the design standard's checker
 node scripts/make-test-media.mjs  # once, needs ffmpeg: the e2e suite's test videos
 npm run e2e                       # end-to-end, in Playwright's Chromium
+npm run e2e:call                  # live calls, end to end
 npm run shots                     # the README's pictures, on the demo site (needs ffmpeg)
 ```
 
@@ -262,11 +325,12 @@ with ffmpeg: duration, frame order and audio sync. The look follows
 | Downloads, and opening downloads | Saving files, and Open / Show in folder in History |
 | Web requests and navigation | Spotting the video files and streams a page loads (for direct copies), and following a recording across redirects |
 | Declarative net request | Letting RedDot read a video served from another site, when the page itself can't hand it over |
-| Tab capture | Keeping a background tab's video running while it records (the browser pauses it otherwise). Nothing is recorded from it |
-| Offscreen | A hidden page where files are written and saved |
+| Tab capture | Recording a call's tab when you press Record call, and keeping a background tab's video running while it records (the browser pauses it otherwise; nothing is recorded from that) |
+| Offscreen | A hidden page where files are written and saved, and calls are recorded |
 | Storage | Settings, recordings in progress, and the history |
 | Alarms | The daily tidy-up and update check below |
-| Context menus | Open RedDot hub and Hover mode on the icon's right-click menu |
+| Context menus | The items on the icon's right-click menu, and Record this call on the pages of call sites |
+| Microphone | Not asked for until you turn **My mic** on for a call, and used only while one records |
 
 ### What runs without you asking
 
@@ -275,6 +339,8 @@ with ffmpeg: duration, frame order and audio sync. The look follows
   you pressed it. They stay in that page's memory and are gone when the video or the page is.
 - **Once a day** - unfinished recordings older than your setting (14 days by default) are deleted,
   and, if the daily check is on, one request goes to GitHub for the latest release.
+- **On every page, while "Show RedDot when a call starts" is on** - a small script notices that the page is
+  in a live call, so the pill can appear. It hears and reads nothing of the call. Settings › Calls turns it off.
 - **If you turn on "Open by itself when a page plays a video"** - a small script watches pages for
   a playing video and opens the dock once per page.
 
@@ -291,6 +357,9 @@ to, is up to you:
 - **Save only what you're allowed to:** your own videos, videos whose licence allows it, or
   videos the site lets you download.
 - **RedDot doesn't break DRM.** Protected video (most paid streaming) is refused, not recorded.
+- **Ask everyone in a call before you record it.** In many places that's the law, not only manners. RedDot
+  reminds you and links your country's rules (it guesses the country from your computer's clock; change it
+  if it's wrong). It can't tell you whether you may.
 - **Recording a video doesn't make it yours.** Copyright and each site's terms still apply to the
   file you save.
 

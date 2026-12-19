@@ -207,7 +207,7 @@ export async function startFastpath(candidate, { title, file = '', tabId = null,
   const rule = how.way === 'named' ? await sendReferrer(how.urls, referrer).catch(() => null) : null;
   await ensureSink();
   await setJob(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, duration: base.duration, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
   return jobId;
 }
 

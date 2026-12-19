@@ -44,9 +44,14 @@ export function fileClock(s) {
 export const partSuffix = (range) => (range ? ` (${fileClock(range.from)} → ${fileClock(range.to)})` : '');
 
 // The saved file's path inside Downloads. base: the name, already built by
-// fileBase(); folder: the folder inside Downloads ('' for none).
+// fileBase(); folder: the folder inside Downloads ('' for none). A name that
+// already ends in a video file's extension (a player that shows its file
+// name, "OAE-320.mp4") loses it, so the file is never "OAE-320.mp4.mp4" or
+// "OAE-320.mp4 (partial).mp4".
+const MEDIA_EXT = /(\.(mp4|m4v|webm|mov|mkv|m4a|mp3|ts|m3u8|mpd|avi|flv|wmv))+$/i;
 export function outputName(base, { partial = false, ext = 'mp4', suffix = '', folder = FOLDER } = {}) {
-  const file = `${safeTitle(base)}${suffix}${partial ? ' (partial)' : ''}.${ext}`;
+  const name = safeTitle(safeTitle(base).replace(MEDIA_EXT, ''));
+  const file = `${name}${suffix}${partial ? ' (partial)' : ''}.${ext}`;
   return folder ? `${safeFolder(folder)}/${file}` : file;
 }
 
