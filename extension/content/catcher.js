@@ -32,7 +32,7 @@ const AGAIN_MS = 4000; // long enough for a stretch asked for again to show up
 const REFUSED_MS = 12000; // a stretch asked for again and not sent by then, in the page's own time
 const STEP_MAX_MS = 1000; // the most one check adds to that wait (see checkAgain)
 const SOUND_SLIVER = 0.15; // sound missing for less than this is not a hole
-const BATCH = 4 * 1024 * 1024; // of base64 per message to the worker
+const BATCH = 3 * 1024 * 1024; // bytes of pieces per message to the worker
 
 // Max: the playhead waits this far behind the end of what is loaded, so the
 // player always has something to load and never runs dry (running dry makes
@@ -236,7 +236,7 @@ export class Catcher extends Recorder {
     on(v, 'pause', () => (this.metaDirty = true));
     on(window, 'pagehide', () => {
       this.pageHidden = true;
-      this.flush();
+      this.flush(true);
       this.sendMeta(true);
     });
     on(window, 'pageshow', (e) => {
@@ -251,6 +251,7 @@ export class Catcher extends Recorder {
     this.link.detach(this.url, this);
     this.link.say({ op: 'quality-back' });
     super.shutdown(reason);
+    this.pipe?.close();
     // The encoder's flush closes the port in a recording; there is none here.
     this.port?.disconnect();
     this.port = null;
@@ -285,7 +286,7 @@ export class Catcher extends Recorder {
     this.link.detach(this.url, this);
     await Promise.race([this.work, new Promise((r) => setTimeout(r, 3000))]);
     this.wanted = false;
-    this.flush();
+    this.flush(true);
     this.sendMeta(true);
     this.post({ op: 'stop', session: this.session.id });
     this.shutdown('stopped');
@@ -553,7 +554,7 @@ export class Catcher extends Recorder {
       run.h = h;
       run.n = 0;
     }
-    for (const p of list) this.queue.push({ r: run.id, k: 'v', q: run.n++, t: p.t, d: p.d, key: p.key, b64: toB64(p.data) });
+    for (const p of list) this.queue.push({ r: run.id, k: 'v', q: run.n++, t: p.t, d: p.d, key: p.key, data: p.data });
     for (const p of [...list].sort((a, b) => a.t - b.t)) {
       tl.extend(run, p.t);
       if (p.key) tl.addKey(run, p.t);
@@ -604,7 +605,7 @@ export class Catcher extends Recorder {
         run.n = 0;
         tl.addKey(run, p.t);
       }
-      this.queue.push({ r: run.id, k: 'a', q: run.n++, t: p.t, d: p.d, key: true, b64: toB64(p.data) });
+      this.queue.push({ r: run.id, k: 'a', q: run.n++, t: p.t, d: p.d, key: true, data: p.data });
       tl.extend(run, p.t);
       run.hold = p.d;
     }
@@ -622,7 +623,7 @@ export class Catcher extends Recorder {
         run = { id: this.aruns.reduce((m, a) => Math.max(m, a.id), 0) + 1, c, s: p.t, e: p.t, n: 0 };
         this.aruns.push(run);
       }
-      this.queue.push({ r: SOUND_RUNS + run.id, k: 'a', q: run.n++, t: p.t, d: p.d, key: true, b64: toB64(p.data) });
+      this.queue.push({ r: SOUND_RUNS + run.id, k: 'a', q: run.n++, t: p.t, d: p.d, key: true, data: p.data });
       run.e = p.t + p.d;
     }
   }
@@ -829,13 +830,15 @@ export class Catcher extends Recorder {
 
   // ------------------------------------------------------------ outbound
 
-  flush() {
+  // In batches: a catch at Max brings pieces in far faster than a recorder.
+  flush(byPort = false) {
+    if (!this.session) return;
+    this.takeBack(byPort);
     while (this.queue.length && this.session && this.port) {
       let n = 0;
       let size = 0;
-      while (n < this.queue.length && size < BATCH) size += this.queue[n++].b64.length;
-      if (!this.post({ op: 'chunks', session: this.session.id, items: this.queue.slice(0, n) })) return;
-      this.countSent(this.queue.slice(0, n));
+      while (n < this.queue.length && size < BATCH) size += this.queue[n++].data.byteLength;
+      if (!this.sendBatch(this.queue.slice(0, n), byPort)) return;
       this.queue.splice(0, n);
     }
   }

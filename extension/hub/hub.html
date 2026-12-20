@@ -16,8 +16,7 @@
   <header class="hub-top">
     <div class="brand"><span class="logo" id="brandLogo"></span><span class="title">RedDot</span><span class="tagl">stream capture</span></div>
     <nav class="tabs" id="tabs">
-      <button class="tab" data-tab="now">Active <span class="n" id="nNow" hidden></span></button>
-      <button class="tab" data-tab="unf">Unfinished <span class="n" id="nUnf" hidden></span></button>
+      <button class="tab" data-tab="now">Recordings <span class="n" id="nNow" hidden></span></button>
       <button class="tab" data-tab="hist">History <span class="n" id="nHist" hidden></span></button>
       <button class="tab" data-tab="set">Settings</button>
       <span class="tabline" id="tabline"></span>
@@ -33,7 +32,7 @@
   <main class="hub-body" id="hubBody">
     <div class="saving" id="saving" hidden><h3>Saving</h3><div id="savingList"></div></div>
     <section class="pane" data-pane="now" hidden>
-      <div class="ph"><h2>Active</h2><span class="sub">Everything running right now, from every tab.</span></div>
+      <div class="ph"><h2>Recordings</h2><span class="phr"><span class="sub">Everything running now, from every tab, and what was left unfinished.</span><button class="btn small" id="freeNow" title="Frees what RedDot holds besides your recordings: built files kept for Try again, leftover pieces, the save engine's memory. Never deletes a recording.">Free up space</button></span></div>
       <div class="asec" id="secApp" hidden><h3>Record a call in an app</h3><div class="appask">
         <div id="appAsk"></div>
         <div class="sub" id="appSay"></div>
@@ -42,13 +41,8 @@
       <div class="asec" id="secLive" hidden><h3>Recording now <span id="cLive"></span></h3><div class="live-grid" id="liveGrid"></div></div>
       <div class="asec" id="secBuild" hidden><h3>Building <span id="cBuild"></span></h3><div class="plist" id="buildList"></div></div>
       <div class="asec" id="secDown" hidden><h3>Downloading <span id="cDown"></span></h3><div class="plist" id="downList"></div></div>
-      <div class="empty" id="nowEmpty" hidden><b>Nothing is running</b><span class="sub">Recordings, files being built and direct copies show here while they run. Start one from the dock (the RedDot icon, or Alt+Shift+R) on a page with a video.</span></div>
-    </section>
-
-    <section class="pane" data-pane="unf" hidden>
-      <div class="ph"><h2>Unfinished</h2><span class="sub" id="unfSub">Kept after their tab closed.</span></div>
-      <div id="unfList"></div>
-      <div class="empty" id="unfEmpty" hidden><b>No unfinished recordings</b><span class="sub">A recording that isn't saved when its tab closes waits here.</span></div>
+      <div class="asec" id="secUnf" hidden><h3>Unfinished <span id="cUnf"></span></h3><div class="sub usub" id="unfSub">Kept after their tab closed.</div><div id="unfList"></div></div>
+      <div class="empty" id="nowEmpty" hidden><b>Nothing is running</b><span class="sub">Recordings, files being built and direct copies show here while they run, and a recording not saved when its tab closes waits here. Start one from the dock (the RedDot icon, or Alt+Shift+R) on a page with a video.</span></div>
     </section>
 
     <section class="pane" data-pane="hist" hidden>
@@ -125,7 +119,7 @@
           <div class="group" id="g-store"><h3>Storage &amp; history</h3>
             <div class="srow"><div class="txt"><b>Keep a history of saves</b></div><div class="ctl"><button class="tg" data-set="store.history"></button></div></div>
             <div class="srow"><div class="txt"><b>Delete unfinished recordings after</b></div><div class="ctl"><select class="select narrow" data-sel="store.keepDays" data-num><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="0">Never</option></select></div></div>
-            <div class="srow"><div class="txt"><b>Space used</b><div class="space" id="space"><i class="sp-rec"></i><i class="sp-hist"></i></div><span class="sub" id="spaceT">Measuring…</span></div><div class="ctl"><button class="btn small" id="clearUnf">Clear unfinished</button><button class="btn small" id="clearHist">Clear history</button></div></div>
+            <div class="srow"><div class="txt"><b>Space used</b><div class="space" id="space"><i class="sp-rec"></i><i class="sp-hist"></i></div><span class="sub" id="spaceT">Measuring…</span><span class="sub" id="spaceHeld"></span></div><div class="ctl"><button class="btn small" id="freeSpace" title="Frees what RedDot holds besides your recordings: built files kept for Try again, leftover pieces, the save engine's memory. Never deletes a recording.">Free up space</button><button class="btn small" id="clearUnf">Clear unfinished</button><button class="btn small" id="clearHist">Clear history</button></div></div>
           </div>
 
           <div class="group" id="g-look"><h3>Appearance</h3><div class="gsub">Changes apply at once, here and in every open dock.</div>
@@ -161,10 +155,9 @@
     </section>
   </main>
 
-  <!-- phone: the same four tabs, evenly spaced -->
+  <!-- phone: the same three tabs, evenly spaced -->
   <nav class="pnav" id="pnav">
-    <button data-tab="now"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg></span>Active<span class="bd live" id="bNow" hidden></span></button>
-    <button data-tab="unf"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 4v4l2.5 1.5"/><circle cx="8" cy="8" r="6"/></svg></span>Unfinished<span class="bd" id="bUnf" hidden></span></button>
+    <button data-tab="now"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg></span>Recordings<span class="bd live" id="bNow" hidden></span></button>
     <button data-tab="hist"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 6.2v3.6L9.6 8z" fill="currentColor"/></svg></span>History</button>
     <button data-tab="set"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"/></svg></span>Settings</button>
   </nav>

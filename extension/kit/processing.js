@@ -34,11 +34,23 @@ export function stateOf(j, still = 0) {
   if (j.phase === 'saved') return `✓ Saved${j.partial ? ' (partial)' : ''}${j.bytes ? ` · ${size(j.bytes)}` : ''}`;
   if (j.phase === 'error') return `Failed: ${j.message || 'unknown error'}`;
   if (j.phase === 'cancelled') return 'Cancelled';
+  if (j.phase === 'waiting') return waitingText(j);
   if (still) return `Not moving for ${still} s`;
   if (j.phase === 'writing') return 'Writing the file';
   if (j.phase === 'start') return 'Starting';
   return j.direct ? 'Downloading' : j.kind === 'part' ? 'Building the part' : 'Building MP4';
 }
+
+// A save waiting its turn (kit/room.js): how many go before it, and why.
+export function waitingText(j) {
+  if (j.group) return 'Waiting: too big for one file in a private window';
+  const turn = j.ahead > 0 ? `Waiting: ${j.ahead} save${j.ahead > 1 ? 's' : ''} ahead` : 'Waiting its turn';
+  return j.waitWhy === 'private' ? `${turn} · a private window builds big files one at a time` : turn;
+}
+// On a waiting row: why big saves take turns.
+export const TURNS = 'Big files are built and downloaded a couple at a time (one at a time on a phone), so the browser keeps up. Small ones go side by side.';
+// On a row of a save made in parts.
+export const IN_PARTS = 'Too big for one file in a private window, so it is saved in parts. Long recordings are safer in a normal window.';
 
 const nameOf = (j) => j.name || j.title || (j.direct ? 'Direct copy' : 'Recording');
 
@@ -88,8 +100,8 @@ function updateRow(row, j, { still = 0, site = '', thumb = '' } = {}) {
   row.site.hidden = !site;
   put(row.pct, on && share != null ? `${Math.round(share * 100)}%` : '');
   put(row.what, stateOf(j, still));
-  row.what.title = j.phase === 'error' ? stateOf(j) : '';
-  row.bar.hidden = !on;
+  row.what.title = j.phase === 'error' ? stateOf(j) : j.group ? IN_PARTS : j.phase === 'waiting' ? TURNS : '';
+  row.bar.hidden = !on || j.phase === 'waiting';
   row.bar.classList.toggle('busy', on && share == null);
   row.bar.firstChild.style.width = `${Math.max(2, Math.round((share || 0) * 100))}%`;
   const pic = j.thumb || thumb || '';
@@ -125,7 +137,7 @@ export function paintRows(box, jobs, act, about = () => ({})) {
 export function watchStill(limitMs) {
   const seen = new Map();
   return (j, now = Date.now()) => {
-    if (!running(j) || j.phase === 'writing') {
+    if (!running(j) || j.phase === 'writing' || j.phase === 'waiting') {
       seen.delete(j.jobId);
       return 0;
     }

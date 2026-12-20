@@ -101,6 +101,7 @@
         "content/*",
         "kit/*",
         "dock/*",
+        "relay/*",
         "vendor/*"
       ],
       "matches": [

@@ -38,6 +38,12 @@ export function openDb() {
       req.onsuccess = () => {
         clearTimeout(timer);
         req.result.onclose = forget; // the browser closed it under us
+        // Free up space makes the store anew (startFresh): every other
+        // context's connection steps aside for it, and opens the new one.
+        req.result.onversionchange = () => {
+          req.result.close();
+          forget();
+        };
         resolve(req.result);
         if (!dbPromise) mine = dbPromise = Promise.resolve(req.result);
       };
@@ -156,13 +162,50 @@ export async function putChunks(session, items) {
   if (!(await alive(db, session))) return false;
   const tx = db.transaction('chunks', 'readwrite');
   const store = tx.objectStore('chunks');
-  for (const { key, pack } of packsOf(items)) store.put(pack, [session, ...key]);
+  let bytes = 0;
+  for (const { key, pack } of packsOf(items)) {
+    store.put(pack, [session, ...key]);
+    bytes += pack.data.byteLength;
+  }
   await done(tx);
-  if (await alive(db, session)) return true;
+  if (await alive(db, session)) {
+    await countBytes(db, session, bytes);
+    return true;
+  }
   const gone = db.transaction('chunks', 'readwrite');
   gone.objectStore('chunks').delete(IDBKeyRange.bound([session], [session, []]));
   await done(gone);
   return false;
+}
+
+// How much a recording holds (session.bytes), counted as it is stored: a
+// private window plans its saves by it (kit/room.js). Written now and then,
+// not with every batch, so the list of recordings is rarely held up by it; a
+// piece stored again (a part asked for again) counts twice, so it is never
+// less than the truth.
+const counted = new Map(); // session -> { bytes not yet written, since }
+const COUNT_BYTES = 4 * 1024 * 1024;
+const COUNT_MS = 5000;
+
+async function countBytes(db, session, bytes, now = false) {
+  const c = counted.get(session) || { bytes: 0, since: Date.now() };
+  c.bytes += bytes;
+  counted.set(session, c);
+  if (!now && c.bytes < COUNT_BYTES && Date.now() - c.since < COUNT_MS) return;
+  counted.delete(session);
+  if (!c.bytes) return;
+  const tx = db.transaction('sessions', 'readwrite');
+  const store = tx.objectStore('sessions');
+  const current = await request(store.get(session));
+  if (current) store.put({ ...current, bytes: (current.bytes || 0) + c.bytes });
+  await done(tx);
+}
+
+// What is counted and not yet written, written now: a save is about to
+// plan by it (only this context's count: the worker's, for page recordings).
+export async function flushBytes(session) {
+  if (!counted.has(session)) return;
+  await countBytes(await openDb(), session, 0, true);
 }
 
 // Pieces of one run and kind, in sequence order, read a few rows at a time
@@ -202,4 +245,74 @@ export async function deleteSession(id) {
   tx.objectStore('sessions').delete(id);
   tx.objectStore('chunks').delete(IDBKeyRange.bound([id], [id, []]));
   await done(tx);
+}
+
+// ---------------------------------------------------------------- free up space
+
+// Pieces whose recording is gone (a crash between two writes, an older
+// version): found by skipping from one recording's pieces to the next, in
+// one transaction with the list of recordings, so a recording that is just
+// starting is never taken for one. remove: they are deleted too. Returns
+// { bytes, recordings } of what was found.
+export async function leftovers({ remove = false } = {}) {
+  const db = await openDb();
+  const tx = db.transaction(['sessions', 'chunks'], remove ? 'readwrite' : 'readonly');
+  const chunks = tx.objectStore('chunks');
+  const known = new Set(await request(tx.objectStore('sessions').getAllKeys()));
+  const lost = [];
+  await new Promise((resolve, reject) => {
+    const req = chunks.openKeyCursor();
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return resolve();
+      const id = c.key[0];
+      if (!known.has(id)) lost.push(id);
+      c.continue([id, []]);
+    };
+    req.onerror = () => reject(req.error);
+  });
+  let bytes = 0;
+  for (const id of lost) {
+    const range = IDBKeyRange.bound([id], [id, []]);
+    await new Promise((resolve, reject) => {
+      const req = chunks.openCursor(range);
+      req.onsuccess = () => {
+        const c = req.result;
+        if (!c) return resolve();
+        bytes += c.value?.data?.byteLength || 0;
+        c.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    if (remove) chunks.delete(range);
+  }
+  await done(tx);
+  return { bytes, recordings: lost.length };
+}
+
+// With nothing left in it, the store is made anew: the browser then gives
+// back at once the room deleted recordings took, which it may otherwise keep
+// a while. Only when it holds no recording at all; false when it does, or
+// another context would not let go.
+export async function startFresh() {
+  const db = await openDb();
+  const tx = db.transaction(['sessions', 'chunks'], 'readonly');
+  const [ns, nc] = await Promise.all([request(tx.objectStore('sessions').count()), request(tx.objectStore('chunks').count())]);
+  if (ns || nc) return false;
+  // Closed and deleted in one go: nothing can open it in between.
+  db.close();
+  dbPromise = null;
+  counted.clear();
+  return new Promise((resolve) => {
+    const req = indexedDB.deleteDatabase(DB);
+    const timer = setTimeout(() => resolve(false), OPEN_MS);
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    req.onerror = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+  });
 }

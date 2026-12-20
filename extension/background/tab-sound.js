@@ -85,6 +85,8 @@ export async function startTabSound({ tabId, card }) {
 }
 
 // The click the browser wanted. True when a tab-sound recording waited for it.
+export const soundWaiting = async (tabId) => !!(await sessionValue(WAIT(tabId)));
+
 export async function tabSoundClick(tabId) {
   const wait = await sessionValue(WAIT(tabId));
   if (!wait) return false;

@@ -18,14 +18,14 @@ import { fromB64 } from '../kit/b64.js';
 import { sameVideo } from '../kit/names.js';
 import { Timeline } from '../content/timeline.js';
 import { attached, enqueue, broadcast, settle, liveTabs, filmedTabs, sessionValue } from './state.js';
-import { startSave, startFastpath, cancelJob, retryJob, dropJob, handOff, listJobs, noteSinkJob, savedDirect, sideFile, startImages, imagesDone } from './jobs.js';
-import { startTabSound, tabSoundClick, cancelTabSound, tabSoundInfo, tabSoundAct, tabSoundEnded, tabSoundStatus } from './tab-sound.js';
-import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup, imageMenu, pressImageItem } from './extras.js';
+import { startSave, startFastpath, cancelJob, retryJob, dropJob, handOff, listJobs, noteSinkJob, savedDirect, sideFile, startImages, imagesDone, jobsTest } from './jobs.js';
+import { startTabSound, tabSoundClick, soundWaiting, cancelTabSound, tabSoundInfo, tabSoundAct, tabSoundEnded, tabSoundStatus } from './tab-sound.js';
+import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup, imageMenu, pressImageItem, spaceNow, freeSpace } from './extras.js';
 import { checkUpdate } from './updates.js';
 import { allowReading, dropTabRules } from './net.js';
 import { candidates, forgetTab } from './manifests.js';
 import { peek } from './peeks.js';
-import { installCalls, callInfo, callSeen, callStatus, callAct, callEnded, callClick, cancelCall, callFeeds, callViews, startCall, startApp, dropCall, settleCalls, micState, micAsk } from './calls.js';
+import { installCalls, callInfo, callSeen, callStatus, callAct, callEnded, callClick, callWaiting, cancelCall, callFeeds, callViews, startCall, startApp, dropCall, settleCalls, micState, micAsk } from './calls.js';
 import {
   ensureKeepAlive,
   releaseSoon,
@@ -64,9 +64,11 @@ async function inject(tabId, frameIds) {
 }
 
 // The dock lives in the top frame, so only that frame has to be ready before
-// it opens; the other frames get the agent afterwards, in the background (on
-// a page full of ad frames, waiting for all of them took seconds). A message
-// to a top frame that already has the agent opens it at once.
+// it opens; the other frames get the agent afterwards, when the dock asks for
+// them (dock.js, after it has painted). On a page full of ad frames, waiting
+// for all of them took seconds, and loading them while the dock loaded slowed
+// the dock on a phone, where a page and its frames share one main thread. A
+// message to a top frame that already has the agent opens it at once.
 const toTop = (tabId, msg) =>
   chrome.tabs.sendMessage(tabId, msg, { frameId: 0 }).then(
     () => true,
@@ -76,7 +78,6 @@ const toTop = (tabId, msg) =>
 async function showDock(tabId, type, how = {}) {
   let ok = await toTop(tabId, { type, tabId, ...how });
   if (!ok && (await inject(tabId, [0]))) ok = await toTop(tabId, { type, tabId, ...how });
-  inject(tabId);
   return ok;
 }
 
@@ -103,8 +104,11 @@ async function openDock(tabId, { pill = false } = {}) {
 // without one takes it and keeps the dock open instead of toggling it.
 async function clickIcon(tab) {
   if (tab?.id == null) return;
-  if (await callClick(tab.id)) return; // Record call was waiting for this click
-  if (await tabSoundClick(tab.id)) return; // so was a tab's sound (Continue anyway)
+  // Both waits read at once: on a phone each read is a trip through the
+  // browser's busy main thread, and this is before the dock can even start.
+  const [call, sound] = await Promise.all([callWaiting(tab.id), soundWaiting(tab.id)]);
+  if (call && (await callClick(tab.id))) return; // Record call was waiting for this click
+  if (sound && (await tabSoundClick(tab.id))) return; // so was a tab's sound (Continue anyway)
   if (filmedTabs().has(tab.id) && !(await keepState(tab.id)).held && (await ensureKeepAlive(tab.id))) {
     await openDock(tab.id);
     return;
@@ -341,6 +345,59 @@ async function summaries() {
 
 const failedWrites = new Set(); // sessions already told a piece could not be stored
 
+// Pieces into the store, in arrival order per recording. A piece that can't
+// be stored (no room left) must not vanish while the card still counts it:
+// the page stops and the card says why. What is stored so far stays, so Save
+// still works. Returns the write's place in the queue.
+function storeChunks(session, items, port) {
+  return enqueue(session, () =>
+    store.putChunks(session, items).catch((e) => {
+      if (!failedWrites.has(session)) {
+        failedWrites.add(session);
+        try {
+          port?.postMessage({ op: 'write-failed', message: storageTrouble(e) });
+        } catch {
+          /* gone */
+        }
+      }
+      throw e;
+    }),
+  );
+}
+
+// A recorder's pieces as binary, from its relay frame (relay/relay.js,
+// content/pipe.js): taken only from the extension's own relay page, with the
+// token this recording's port was given, and answered once queued for
+// storage, so the recorder knows what it need not send again by the port.
+const RELAY = chrome.runtime.getURL('relay/');
+const pipeStats = { batches: 0, byPort: 0 };
+const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+function givePipe(port, sessionId) {
+  const h = attached.get(sessionId);
+  if (!h) return;
+  h.token = newToken();
+  try {
+    port.postMessage({ op: 'pipe', token: h.token });
+  } catch {
+    /* gone */
+  }
+}
+self.addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m || typeof m.session !== 'string' || !Array.isArray(m.items) || !String(e.source?.url || '').startsWith(RELAY)) return;
+  const h = attached.get(m.session);
+  if (!h?.token || m.token !== h.token || !m.items.every((it) => it?.data instanceof ArrayBuffer)) return;
+  if (jobsTest().dropPipe) return; // tests: a pipe that loses its batches
+  pipeStats.batches += 1;
+  const queued = storeChunks(m.session, m.items, h.port);
+  e.waitUntil?.(queued.catch(() => {}));
+  try {
+    e.source.postMessage({ pid: m.pid, ack: m.seq });
+  } catch {
+    /* the page is gone */
+  }
+});
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'reddot-rec') return;
   const tabId = port.sender?.tab?.id ?? -1;
@@ -366,6 +423,7 @@ chrome.runtime.onConnect.addListener((port) => {
           recordingStarted(tabId);
         }
         reply(msg.rid, res);
+        if (res.session) givePipe(port, sessionId);
         break;
       }
       case 'attach': {
@@ -382,30 +440,18 @@ chrome.runtime.onConnect.addListener((port) => {
         attached.set(sessionId, { port, tabId, frameId, method: msg.method || 'rec' });
         enqueue(sessionId, () => store.patchSession(sessionId, { state: 'recording', tabId, closedAt: null }));
         reply(msg.rid, { ok: true });
+        givePipe(port, sessionId);
         break;
       }
       case 'chunks': {
-        const items = msg.items.map((it) => ({ ...it, data: fromB64(it.b64).buffer }));
-        // A piece that can't be stored (no room left) must not vanish while
-        // the card still counts it: the page stops and the card says why.
-        // What is stored so far stays, so Save still works.
-        enqueue(msg.session, () =>
-          store.putChunks(msg.session, items).catch((e) => {
-            if (!failedWrites.has(msg.session)) {
-              failedWrites.add(msg.session);
-              try {
-                port.postMessage({ op: 'write-failed', message: storageTrouble(e) });
-              } catch {
-                /* gone */
-              }
-            }
-            throw e;
-          }),
-        );
+        // By the port: base64 (content/pipe.js says when, and why).
+        pipeStats.byPort += 1;
+        storeChunks(msg.session, msg.items.map(({ b64, ...it }) => ({ ...it, data: fromB64(b64).buffer })), port);
         break;
       }
       case 'room': {
-        reply(msg.rid, { left: await roomLeft(), private: PRIVATE });
+        const t = jobsTest(); // tests stand in for a private window running out
+        reply(msg.rid, { left: t.roomLeft ?? (await roomLeft()), private: PRIVATE || !!t.private });
         break;
       }
       case 'meta': {
@@ -558,6 +604,33 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'stop':
         await stopSession(msg.sessionId);
         return { ok: true };
+      // The hub's Stop and Save now: through the recorder in its tab, as the
+      // dock's are. Telling only the store left the recorder going, listed
+      // nowhere (stopped, yet still attached), and a save missed what the
+      // recorder still held. With no recorder there, from the store.
+      case 'rec-act': {
+        const act = msg.act === 'stop' ? 'stop' : 'save';
+        const s = await store.getSession(msg.sessionId);
+        if (s?.method === 'tab') return tabSoundAct({ sessionId: msg.sessionId, act });
+        const h = attached.get(msg.sessionId);
+        if (h?.port && h.tabId != null) {
+          const sent = await chrome.tabs.sendMessage(h.tabId, { type: act, sessionId: msg.sessionId }, { frameId: h.frameId ?? 0 }).then(
+            () => true,
+            () => false,
+          );
+          if (sent) return { ok: true };
+        }
+        if (act === 'stop') {
+          await stopSession(msg.sessionId);
+          return { ok: true };
+        }
+        return { jobId: await startSave(msg.sessionId, { finish: false }) };
+      }
+      // Settings > Storage & history, and Free up space (extras.js).
+      case 'space':
+        return spaceNow();
+      case 'free-space':
+        return freeSpace();
       case 'continue':
         return continueSession(msg.sessionId, msg.url || null);
       // The name box: the recording (and its file) takes the name; typed
@@ -728,4 +801,4 @@ installExtras({ inject, openDock, startImages });
 installCalls({ openDock, openHub });
 
 // Test hook for the end-to-end suite (harmless in normal use).
-globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, callInfo, startCall, startSave, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }), pressImageItem };
+globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, callInfo, startCall, startSave, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }), pressImageItem, jobsTest, pipeStats };

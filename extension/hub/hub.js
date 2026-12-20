@@ -14,7 +14,9 @@ import { applyTheme, isLight } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, get } from '../kit/settings.js';
 import { getHandle, setHandle, dropHandle, canPickFolders, folderState } from '../kit/fs-store.js';
 import { clock, fileBase, cleanParts, NAME_PARTS, SOUND_SEP } from '../kit/names.js';
-import { processing, running, paintRows, watchStill, ENDED } from '../kit/processing.js';
+import { processing, running, paintRows, watchStill, ENDED, stateOf, shareOf } from '../kit/processing.js';
+import { recLine, recPill, recNotes, fileLine, heldLine, freedLine } from '../kit/rec-status.js';
+import { coarse, coarsePoints } from '../kit/ranges.js';
 import { platform } from '../kit/platform.js';
 import { SIGHT_CSS } from '../content/sight.js';
 import { RELEASES, newer } from '../background/updates.js';
@@ -31,9 +33,10 @@ const PLAT = platform();
 
 const S = {
   set: null,
-  tab: 'unf',
+  tab: 'now',
   group: null, // the settings group open on a phone
   sessions: [],
+  status: new Map(), // sessionId -> what its recorder last said (Recorder.status), with when
   jobs: new Map(), // jobId -> save, of every tab
   history: [],
   exists: new Map(), // downloadId -> the file is still there
@@ -165,7 +168,9 @@ function openPop(anchor, html, onAct) {
 
 // ------------------------------------------------------------ layout and routing
 
-const TITLES = { now: 'Active', unf: 'Unfinished', hist: 'History', set: 'Settings' };
+// Unfinished was a tab of its own until 2026-12-20: #unf still opens
+// Recordings, at its Unfinished section.
+const TITLES = { now: 'Recordings', hist: 'History', set: 'Settings' };
 const GROUPS = [
   ['g-save', 'Saving', '<path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"/>'],
   ['g-media', 'Audio & images', '<circle cx="5" cy="11.5" r="2"/><path d="M7 11.5V3.5l6-1.5v8"/><circle cx="11" cy="10" r="2"/>'],
@@ -189,7 +194,7 @@ function layout() {
 
 function route() {
   const [tab, group] = location.hash.replace(/^#/, '').split('/');
-  const t = TITLES[tab] ? tab : PLAT.mobile ? 'unf' : 'now';
+  const t = TITLES[tab] ? tab : 'now';
   S.tab = t;
   S.group = t === 'set' && group && GROUPS.some((g) => g[0] === group) ? group : null;
   closePop();
@@ -200,6 +205,7 @@ function route() {
     calls.askApp();
   }
   showTab();
+  if (tab === 'unf') setTimeout(() => $('secUnf')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   if (S.tab === 'set' && S.group && !narrow()) {
     setTimeout(() => $(S.group)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
     markNav(S.group);
@@ -240,7 +246,6 @@ function markNav(id) {
 
 function paintPane() {
   if (S.tab === 'now') paintNow();
-  if (S.tab === 'unf') paintUnf();
   if (S.tab === 'hist') paintHist();
   if (S.tab === 'set') paintSettings();
   paintSaving();
@@ -293,7 +298,6 @@ async function refreshSessions() {
   );
   paintCounts();
   if (S.tab === 'now') paintNow();
-  if (S.tab === 'unf') paintUnf();
 }
 
 function paintCounts() {
@@ -305,12 +309,11 @@ function paintCounts() {
     e.textContent = v;
     e.classList.toggle('live', !!isLive);
   };
-  const now = live + [...S.jobs.values()].filter((j) => running(j) || j.phase === 'error').length;
+  // Everything the Recordings tab lists; red while something records.
+  const now = live + unf + [...S.jobs.values()].filter((j) => running(j) || j.phase === 'error').length;
   n('nNow', now, live > 0);
-  n('nUnf', unf);
   n('nHist', S.history.length);
   n('bNow', now, live > 0);
-  n('bUnf', unf);
   placeTabline(); // a count makes its tab wider
   $('brandLogo').classList.toggle('live', live > 0);
   $('phLogo').classList.toggle('live', live > 0);
@@ -321,18 +324,21 @@ const calls = createCalls(S, { $, esc, clock, toSw, toast, nameOf, shotStyle, re
 let myWindow = null;
 chrome.windows?.getCurrent().then((w) => (myWindow = w.id)).catch(() => {});
 
-// The Active tab: recordings, then files being built from them, then direct
-// copies. A section with nothing in it is not shown.
+// The Recordings tab: recordings, then files being built from them, then
+// direct copies, then the unfinished ones. A section with nothing in it is
+// not shown.
 function paintNow() {
   const live = liveOf(S.sessions);
   const jobs = processing(S.jobs.values());
   const down = jobs.filter((j) => j.direct);
   const build = jobs.filter((j) => !j.direct);
-  for (const [sec, count, n] of [['secLive', 'cLive', live.length], ['secBuild', 'cBuild', build.length], ['secDown', 'cDown', down.length]]) {
+  const unf = unfinishedOf(S.sessions);
+  for (const [sec, count, n] of [['secLive', 'cLive', live.length], ['secBuild', 'cBuild', build.length], ['secDown', 'cDown', down.length], ['secUnf', 'cUnf', unf.length]]) {
     $(sec).hidden = !n;
     $(count).textContent = n ? `· ${n}` : '';
   }
-  $('nowEmpty').hidden = live.length + jobs.length > 0 || calls.asking;
+  $('nowEmpty').hidden = live.length + jobs.length + unf.length > 0 || calls.asking;
+  paintUnf();
   const about = (j) => ({ still: stillFor(j), site: j.site, thumb: S.sessions.find((s) => s.id === j.sessionId)?.thumb });
   paintRows($('buildList'), build, actJob, about);
   paintRows($('downList'), down, actJob, about);
@@ -354,38 +360,125 @@ async function actJob(what, j) {
 function paintLive(live) {
   const grid = $('liveGrid');
   const ids = live.map((s) => s.id).join('|');
-  if (grid._ids === ids) {
-    for (const s of live) {
-      const card = grid.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
-      if (!card) continue;
-      if (s.method === 'call') {
-        calls.update(card, s);
-        continue;
-      }
-      const pct = s.duration ? Math.min(100, (s.recorded / s.duration) * 100) : 0;
-      card.querySelector('.bar i').style.width = `${pct.toFixed(1)}%`;
-      card.querySelector('[data-f="time"]').textContent = timeLine(s);
-      card.querySelector('[data-f="where"]').textContent = whereLine(s);
-      const nm = card.querySelector('.card-name');
-      if (nm.textContent !== nameOf(s)) nm.textContent = nameOf(s);
-    }
-    return;
+  if (grid._ids !== ids) {
+    grid._ids = ids;
+    grid.innerHTML = live.map((s, i) => (s.method === 'call' ? calls.card(s, i) : liveCard(s, i))).join('');
   }
-  grid._ids = ids;
-  grid.innerHTML = live
-    .map((s, i) => {
-      if (s.method === 'call') return calls.card(s, i);
-      const pct = s.duration ? Math.min(100, (s.recorded / s.duration) * 100) : 0;
-      return `<div class="lcard" style="--i:${i}" data-id="${esc(s.id)}">
-        <span class="shot${s.thumb ? '' : ' none'}" style="${shotStyle(s.thumb)}"></span>
-        <div class="body"><div class="card-name" title="${esc(nameOf(s))}">${esc(nameOf(s))}</div>
-        <div class="sub" data-f="where">${esc(whereLine(s))}</div>
-        <div class="bar"><i class="live" style="width:${pct.toFixed(1)}%"></i></div>
-        <div class="sub" data-f="time">${esc(timeLine(s))}</div>
-        <div class="acts"><button class="btn small" data-a="tab">Go to tab</button><button class="btn small primary" data-a="save">Save now</button><button class="btn small" data-a="stop">Stop</button></div></div></div>`;
-    })
-    .join('');
-  for (const s of live) if (s.method === 'call') calls.update(grid.querySelector(`[data-id="${CSS.escape(s.id)}"]`), s);
+  for (const s of live) {
+    const card = grid.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
+    if (!card) continue;
+    if (s.method === 'call') calls.update(card, s);
+    else updateLive(card, s);
+  }
+}
+
+// A recording's card: what the dock's card says about it (kit/rec-status.js),
+// from what its recorder says about once a second; until it has said
+// anything, what the store knows. Updated in place.
+function liveCard(s, i) {
+  return `<div class="lcard" style="--i:${i}" data-id="${esc(s.id)}">
+    <span class="shot${s.thumb ? '' : ' none'}" style="${shotStyle(s.thumb)}"></span>
+    <div class="body">
+      <div class="lhead"><div class="card-name"></div><span class="pill rec" data-f="pill">REC</span><span class="sub" data-f="size"></span></div>
+      <div class="sub" data-f="where"></div>
+      <div class="lstat"><span class="dot rec"></span><span data-f="line"></span></div>
+      <div class="lcov"></div>
+      <div class="lscale"><span>0:00</span><span data-f="end"></span></div>
+      <div class="sub" data-f="time"></div>
+      <div class="sub lnote" data-f="notes"></div>
+      <div class="sub ljob" data-f="job"></div>
+      <div class="acts"><button class="btn small" data-a="tab">Go to tab</button><button class="btn small primary" data-a="save">Save now</button><button class="btn small" data-a="stop">Stop</button></div>
+    </div></div>`;
+}
+
+// What its recorder last said; a word older than 6 s is not trusted (the
+// tab may be asleep, or the recorder gone).
+const statusOf = (s) => {
+  const st = S.status.get(s.id);
+  return st && Date.now() - st.seen < 6000 ? st : null;
+};
+
+// Its save's own line: the running one, else the latest that ended.
+function jobOf(s) {
+  const mine = processing(S.jobs.values()).filter((j) => j.sessionId === s.id && !j.direct);
+  return mine.find(running) || mine.sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+}
+
+function jobLine(j) {
+  if (j.phase === 'saved') return `✓ Saved · ${(j.path || j.filename || '').split(/[\\/]/).pop() || nameOf(j)}`;
+  if (j.phase === 'error') return `Failed: ${j.message || 'unknown error'}`;
+  const share = shareOf(j);
+  return `Saving · ${stateOf(j).toLowerCase()}${share != null ? ` ${Math.round(share * 100)}%` : ''}`;
+}
+
+function updateLive(card, s) {
+  const st = statusOf(s);
+  const sum = st?.summary || null;
+  const put = (f, text) => {
+    const n = card.querySelector(`[data-f="${f}"]`);
+    if (n.textContent !== text) n.textContent = text;
+  };
+  const nm = card.querySelector('.card-name');
+  if (nm.textContent !== nameOf(s)) {
+    nm.textContent = nameOf(s);
+    nm.title = nameOf(s);
+  }
+  const recorded = sum?.recorded ?? s.recorded ?? 0;
+  const duration = sum?.duration ?? s.duration ?? null;
+  const [pc, pl] = st ? recPill(st, sum) : ['rec', 'REC'];
+  const pill = card.querySelector('[data-f="pill"]');
+  if (pill.className !== `pill ${pc}`) pill.className = `pill ${pc}`;
+  put('pill', pl);
+  const share = duration ? `${Math.min(100, Math.floor((recorded / duration) * 100))}% recorded` : `${clock(recorded)} recorded`;
+  put('size', [st?.out ? `${st.out.w}x${st.out.h}` : '', share].filter(Boolean).join(' · '));
+  put('where', whereLine(s));
+  const line = st ? recLine(st, sum) : { text: 'Recording', cls: 'dot rec' };
+  const dot = card.querySelector('.dot');
+  if (dot.className !== line.cls) dot.className = line.cls;
+  put('line', line.text);
+  card.classList.toggle('paused', line.cls === 'dot pause');
+  // The coverage bar, in the dock's colours: before the recorder has said
+  // anything, what is recorded from the start.
+  const scale = sum?.scale || duration || Math.max(recorded, 1);
+  const covered = sum?.covered || (recorded ? [[0, recorded]] : []);
+  const sig = JSON.stringify([scale, covered, sum?.stalls || [], sum?.rough || []]);
+  const bar = card.querySelector('.lcov');
+  if (bar.dataset.sig !== sig) {
+    bar.dataset.sig = sig;
+    const at = (t) => `${(t / scale) * 100}%`;
+    bar.innerHTML = [
+      ...coarse(covered, scale).map(([a, b]) => `<div class="seg-covered" style="left:${at(a)};width:${at(b - a)}"></div>`),
+      ...coarse(sum?.rough || [], scale).map(([a, b]) => `<div class="seg-rough" style="left:${at(a)};width:${Math.max(0.6, ((b - a) / scale) * 100)}%"></div>`),
+      ...coarsePoints(sum?.stalls || [], scale).map((t) => `<div class="seg-stall" style="left:${at(t)}"></div>`),
+    ].join('');
+  }
+  put('end', duration ? clock(duration) : `${clock(scale)} (live)`);
+  const gaps = sum?.gaps || [];
+  const gap = gaps.length ? `gap ${clock(gaps[0][0])}–${clock(gaps[0][1])}${gaps.length > 1 ? ` +${gaps.length - 1} more` : ''}` : !sum && s.gaps ? `${s.gaps} gap${s.gaps > 1 ? 's' : ''}` : sum?.complete ? 'complete' : '';
+  put('time', [`${clock(recorded)}${duration ? ` of ${clock(duration)}` : ''} recorded`, gap, st ? fileLine(st) : ''].filter(Boolean).join(' · '));
+  put('notes', st ? recNotes(st, sum).join(' ') : '');
+  const j = jobOf(s);
+  const jl = card.querySelector('[data-f="job"]');
+  const jc = `sub ljob${j?.phase === 'saved' ? ' done' : j?.phase === 'error' ? ' failed' : ''}`;
+  if (jl.className !== jc) jl.className = jc;
+  put('job', j ? jobLine(j) : '');
+  const saving = !!st?.saving || (!!j && running(j));
+  const save = card.querySelector('[data-a="save"]');
+  save.disabled = saving;
+  const label = saving ? 'Saving…' : 'Save now';
+  if (save.textContent !== label) save.textContent = label;
+}
+
+// The recorders say what they are doing about once a second, to every
+// extension page: the cards follow, a few times a second at most.
+let livePaint = 0;
+function noteStatus(msg) {
+  S.status.set(msg.sessionId, { ...msg, seen: Date.now() });
+  if (S.tab !== 'now' || livePaint) return;
+  livePaint = setTimeout(() => {
+    livePaint = 0;
+    paintLive(liveOf(S.sessions));
+  }, 250);
 }
 
 function whereLine(s) {
@@ -394,7 +487,6 @@ function whereLine(s) {
   const bg = t && !t.active ? 'background tab, kept recording' : where;
   return [s.key?.host || '', bg].filter(Boolean).join(' · ');
 }
-const timeLine = (s) => `${clock(s.recorded)}${s.duration ? ` of ${clock(s.duration)}` : ''} recorded${s.gaps ? ` · ${s.gaps} gap${s.gaps > 1 ? 's' : ''}` : ''}`;
 
 $('liveGrid').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-a]');
@@ -404,14 +496,19 @@ $('liveGrid').addEventListener('click', async (e) => {
   if (!s) return;
   if (s.method === 'call' && (await calls.press(b.dataset.a, s))) return;
   if (b.dataset.a === 'tab') toSw({ op: 'focus-tab', tabId: s.attached.tabId });
+  // Through the recorder in its tab, as the dock's buttons are: it stops for
+  // real (before, only the store was told, and the recording went on, listed
+  // nowhere), and a save takes in what it still held.
   if (b.dataset.a === 'save') {
-    const r = await toSw({ op: 'save', sessionId: id, finish: false });
-    toast(r?.jobId ? `Saving ${nameOf(s)}… it keeps recording` : r?.error || 'Could not save');
+    const r = await toSw({ op: 'rec-act', act: 'save', sessionId: id });
+    toast(r?.ok || r?.jobId ? `Saving ${nameOf(s)}…` : r?.error || 'Could not save');
+    refreshJobs();
   }
   if (b.dataset.a === 'stop') {
-    await toSw({ op: 'stop', sessionId: id });
-    toast(`Stopped · ${nameOf(s)} is kept until you save or discard it`);
-    refreshSessions();
+    const r = await toSw({ op: 'rec-act', act: 'stop', sessionId: id });
+    toast(r?.ok ? `Stopped · ${nameOf(s)} is kept until you save or discard it` : r?.error || 'Could not stop it');
+    setTimeout(refreshSessions, 400);
+    setTimeout(refreshSessions, 1500);
   }
 });
 
@@ -419,7 +516,6 @@ function paintUnf() {
   const rows = unfinishedOf(S.sessions);
   const days = Number(S.set?.store.keepDays);
   $('unfSub').textContent = `Kept after their tab closed. ${days > 0 ? `Deleted after ${days} days` : 'Kept until you delete them'} (Settings, Storage & history).`;
-  $('unfEmpty').hidden = rows.length > 0;
   keyedHtml(
     $('unfList'),
     rows.map((s, i) => {
@@ -828,15 +924,34 @@ async function paintKeys() {
 // ------------------------------------------------------------ settings: Storage & history
 
 async function paintSpace() {
-  const est = await navigator.storage?.estimate?.().catch(() => null);
+  // The worker's view (extras.js spaceNow): the store, files kept for Try
+  // again, pieces left of no recording, the room left.
+  const sp = await toSw({ op: 'space' });
   const hist = new Blob([JSON.stringify(S.history)]).size;
-  const rec = est?.usage || 0;
+  const rec = sp?.usage || 0;
   const sum = rec + hist || 1;
   $('space').querySelector('.sp-rec').style.width = `${(rec / sum) * 100}%`;
   $('space').querySelector('.sp-hist').style.width = `${(hist / sum) * 100}%`;
   const unf = unfinishedOf(S.sessions).length;
   $('spaceT').textContent = `${bytes(rec)} recordings (${unf} unfinished) · ${bytes(hist)} history`;
+  $('spaceHeld').textContent = heldLine(sp);
 }
+
+// Free up space, in Settings and atop the Recordings tab: never a recording
+// (Clear unfinished does that), and it says what it freed.
+async function freeUp(btn) {
+  const was = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Freeing…';
+  const res = await toSw({ op: 'free-space' });
+  btn.disabled = false;
+  btn.textContent = was;
+  toast(freedLine(res));
+  await refreshSessions();
+  if (S.tab === 'set') paintSpace();
+}
+$('freeSpace').addEventListener('click', (e) => freeUp(e.currentTarget));
+$('freeNow').addEventListener('click', (e) => freeUp(e.currentTarget));
 
 $('clearUnf').addEventListener('click', async (e) => {
   const rows = unfinishedOf(S.sessions);
@@ -1119,8 +1234,18 @@ function noteJob(msg) {
   if (!was) return refreshJobs();
   if (ENDED.has(was.phase) && !ENDED.has(msg.phase)) return;
   S.jobs.set(msg.jobId, { ...was, ...msg });
-  paintJobs();
+  paintJobsSoon();
   if (ENDED.has(msg.phase)) refreshSessions();
+}
+// Several saves send progress together: one repaint for all of them, at
+// most five a second, instead of one per message.
+let jobPaint = 0;
+function paintJobsSoon() {
+  if (jobPaint) return;
+  jobPaint = setTimeout(() => {
+    jobPaint = 0;
+    paintJobs();
+  }, 200);
 }
 function paintJobs() {
   paintCounts();
@@ -1147,6 +1272,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'job') noteJob(msg);
   if (msg.type === 'job-gone') refreshJobs();
   if (msg.type === 'call-status') calls.status(msg);
+  if (msg.type === 'status' && msg.sessionId) noteStatus(msg);
   if (msg.type === 'mic') calls.paintSettings();
 });
 chrome.storage.onChanged.addListener((ch, area) => {
@@ -1161,7 +1287,7 @@ onSettings((s) => {
   S.set = s;
   applyLook();
   if (S.tab === 'set') paintSettings();
-  if (S.tab === 'unf') paintUnf();
+  if (S.tab === 'now') paintUnf();
   if (S.tab === 'hist') paintHist();
   paintUpd();
 });
@@ -1181,7 +1307,7 @@ document.addEventListener('visibilitychange', () => {
 // Recording time moves while the page is open.
 setInterval(() => {
   if (document.hidden) return;
-  if (S.tab === 'now' || S.tab === 'unf' || (S.tab === 'set' && S.group === 'g-store')) refreshSessions();
+  if (S.tab === 'now' || (S.tab === 'set' && S.group === 'g-store')) refreshSessions();
 }, 1500);
 
 async function init() {

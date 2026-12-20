@@ -92,8 +92,9 @@ pause doesn't end up in the file. When you save, you get an MP4, or the sound in
   the full file a thumbnail links to, the one a lazy page hasn't loaded yet. It's saved as the site
   sent it, with the page's link written into the file.
 - **You see what's running** - every download and build is listed at the bottom of the dock and on the
-  hub's **Active** tab, from every tab, until it's saved. A clip you scrolled past or a tab you closed
-  doesn't take its download with it.
+  hub's **Recordings** tab, from every tab, until it's saved, with the recordings left unfinished under them.
+  Big saves take turns (two at a time, one on a phone) so the browser keeps up; small ones go side by side.
+  A clip you scrolled past or a tab you closed doesn't take its download with it.
 - **File names you choose** - a video with no name is saved as its site, date, time and length instead of
   "Video 1". Pick the parts and their order in Settings, with one list for videos that have a name and
   one for those that don't.
@@ -155,12 +156,12 @@ picture; while a call records it shrinks to the small REC pill
 
 <p align="center">
   <img src="docs/screenshots/pill.png" width="49%" alt="The dock minimised to its pill in the corner of the page while it records: REC, the recorded time and a ring for how much is recorded">
-  <img src="docs/screenshots/hub-active.png" width="49%" alt="The hub page's Active tab: a file being built at 41%, a download at 62%, and one that failed, with Try again">
+  <img src="docs/screenshots/hub-active.png" width="49%" alt="The hub page's Recordings tab: a file being built at 41%, a download at 62%, and one that failed, with Try again">
 </p>
 
 <p align="center"><sub>
-<b>Minimised</b> to a pill that keeps counting &middot; the hub's <b>Active</b> tab: everything
-being built and downloaded, from every tab
+<b>Minimised</b> to a pill that keeps counting &middot; the hub's <b>Recordings</b> tab: everything
+recording, being built and downloaded, from every tab
 </sub></p>
 
 <p align="center">
@@ -174,12 +175,12 @@ being built and downloaded, from every tab
 
 <p align="center">
   <img src="docs/screenshots/phone-dock.png" width="24%" alt="The dock on a phone, recording the video above it">
-  <img src="docs/screenshots/phone-active.png" width="24%" alt="The hub's Active tab on a phone: a build, a download and a failed one">
+  <img src="docs/screenshots/phone-active.png" width="24%" alt="The hub's Recordings tab on a phone: a build, a download and a failed one">
   <img src="docs/screenshots/phone-appearance.png" width="24%" alt="Appearance on a phone: theme, palette, and the highlight's style, animation, colour and thickness with a live preview">
 </p>
 
 <p align="center"><sub>
-On a <b>phone</b>: the dock, the Active tab and the settings
+On a <b>phone</b>: the dock, the Recordings tab and the settings
 </sub></p>
 
 <p align="center"><sub>
@@ -287,7 +288,11 @@ its unfinished recordings and settings with it.
 windows shows whether it's on. A private window keeps what RedDot records in memory, with a limit
 of its own that freeing disk space doesn't raise, so a long film may not fit: the card says so
 while there's time to save, and a normal window has the whole disk. Wherever the room runs out,
-recording stops and says why, and what it has so far can still be saved.
+recording stops and says why, and what it has so far can still be saved. Files are built in memory
+there too: short ones save side by side, a big one waits for the one before it, and one too big
+even on its own is saved in parts ("part 1 of 2"), cut so that no second is lost or repeated.
+Settings › Storage & history shows what RedDot holds, and Free up space clears everything in it
+that isn't a recording.
 
 **Phones:** Android browsers that can load Chrome extensions run RedDot with a phone-sized dock.
 Phone browsers pause a video whose tab isn't in front, so a phone records the tab you're looking at.

@@ -102,6 +102,7 @@ input[type=range] { accent-color: var(--c-accent); width: 160px; }
 @keyframes paneIn { from { opacity: 0; transform: translateY(6px); } }
 .ph { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .ph h2 { font-size: 17px; letter-spacing: -.01em; }
+.phr { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .empty { display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; padding: 56px 20px; border: 1px dashed var(--c-line); border-radius: 14px; }
 .empty b { font-weight: var(--f-medium); }
 .shot { position: relative; flex: none; border-radius: 8px; background: var(--c-scrim) center / cover no-repeat; overflow: hidden; }
@@ -151,6 +152,25 @@ input[type=range] { accent-color: var(--c-accent); width: 160px; }
 .lcard .shot { width: 128px; height: 72px; }
 .lcard .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .lcard .acts, .urow .acts { display: flex; gap: 6px; margin-top: auto; align-items: center; flex-wrap: wrap; }
+/* The live card says what the dock's card says (kit/rec-status.js). */
+.lhead { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.lhead .card-name { flex: 0 1 auto; min-width: 0; }
+.lhead .sub { flex: none; margin-left: auto; font-family: var(--f-mono); }
+.lstat { display: flex; align-items: center; gap: var(--s-2); font-size: var(--f-m); font-weight: var(--f-bold); }
+.dot { width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--c-missing); flex: none; display: inline-block; }
+.dot.rec { background: var(--c-rec); }
+.dot.pause { background: var(--c-stall); }
+.dot.done { background: var(--c-covered); }
+.lcov { position: relative; height: 8px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.seg-covered { position: absolute; top: 0; bottom: 0; background: var(--c-covered); }
+.seg-stall { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--c-stall); }
+.seg-rough { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--c-stall) 0 3px, var(--c-roughLine) 3px 6px); }
+.lscale { display: flex; justify-content: space-between; color: var(--c-textDim); font-size: var(--f-s); font-family: var(--f-mono); margin-top: -2px; }
+.lnote:empty, .ljob:empty { display: none; }
+.ljob { color: var(--c-text); }
+.ljob.done { color: var(--c-covered); }
+.ljob.failed { color: var(--c-stall); }
+.usub { margin: -4px 0 8px; }
 
 /* Unfinished */
 .urow { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surfaceRaised); margin-bottom: 10px; animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(var(--i, 0) * 40ms); }

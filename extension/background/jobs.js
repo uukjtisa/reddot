@@ -8,12 +8,13 @@
 import { caps } from './caps.js';
 import * as store from './store.js';
 import { Timeline } from '../content/timeline.js';
-import { outputName, copyExt, legacyBase } from '../kit/names.js';
+import { outputName, copyExt, legacyBase, partSuffix } from '../kit/names.js';
 import { getSettings } from '../kit/settings.js';
 import { attached, broadcast, settle, ensureSink, sessionValue } from './state.js';
 import { sendReferrer, dropRules } from './net.js';
 import { howToFetch } from './manifests.js';
 import { ENDED } from '../kit/processing.js';
+import { ROOM, ONE_FILE_MAX, HEAVY_PC, HEAVY_PHONE, SMALL, estimate, copyEstimate, plan, partsFor, cutTimes, partRanges } from '../kit/room.js';
 
 const JOB_KEEP_MS = 10 * 60 * 1000;
 const FAILED_KEEP_MS = 24 * 60 * 60 * 1000; // listed until tried again or dismissed
@@ -28,7 +29,8 @@ const DL = (id) => `dl:${id}`;
 
 let jobWrite = Promise.resolve();
 const lastPhase = new Map(); // jobId -> { bucket, at }: phase and tenth last written, to skip needless writes
-const keepFor = (j) => (j.phase === 'error' ? FAILED_KEEP_MS : ENDED.has(j.phase) ? JOB_KEEP_MS : SILENT_KEEP_MS);
+// A failed one, and one waiting its turn, stay until they are dealt with.
+const keepFor = (j) => (j.phase === 'error' || j.phase === 'waiting' ? FAILED_KEEP_MS : ENDED.has(j.phase) ? JOB_KEEP_MS : SILENT_KEEP_MS);
 
 export function setJob(jobId, patch, { quiet = false } = {}) {
   jobWrite = jobWrite
@@ -41,6 +43,8 @@ export function setJob(jobId, patch, { quiet = false } = {}) {
       // it was cancelled must not bring it back to life.
       if (ENDED.has(was.phase) && patch.phase && !ENDED.has(patch.phase)) return;
       jobs[jobId] = { ...was, ...patch, jobId, at: now };
+      // A save that ends makes room: one waiting its turn may start.
+      if (ENDED.has(jobs[jobId].phase) && !ENDED.has(was.phase)) setTimeout(pump, 0);
       const done = ENDED.has(jobs[jobId].phase) ? jobs[jobId].rules : null;
       if (done) jobs[jobId].rules = [];
       await chrome.storage.session.set({ jobs });
@@ -55,6 +59,10 @@ export function setJob(jobId, patch, { quiet = false } = {}) {
 // only when the phase (or a tenth of progress) changes, and now and then in
 // between: a row that looks silent counts as a dead save (beginSave).
 export function noteSinkJob(msg) {
+  if (msg.phase === 'error' && msg.tooBig) {
+    tooBig(msg).catch((e) => console.warn('[RedDot] job', e));
+    return;
+  }
   const bucket = `${msg.phase}|${Math.floor((msg.pct || 0) * 10)}`;
   const last = lastPhase.get(msg.jobId);
   if (last?.bucket === bucket && Date.now() - last.at < BEAT_MS) return;
@@ -99,8 +107,9 @@ export function startSave(sessionId, opts = {}) {
 
 const saveKey = (sessionId, { finish = false, range = null }) => JSON.stringify([sessionId, !!finish && !range, range]);
 
-async function beginSave(sessionId, { what, finish = false, auto = false, range = null } = {}) {
+async function beginSave(sessionId, { what, finish = false, auto = false, range = null, group = null } = {}) {
   await settle(sessionId, 5000);
+  await store.flushBytes(sessionId).catch(() => {});
   const jobId = crypto.randomUUID();
   const s = await store.getSession(sessionId);
   if (auto) {
@@ -114,11 +123,16 @@ async function beginSave(sessionId, { what, finish = false, auto = false, range 
       return jobId;
     }
   }
-  // A save silent for 2 minutes counts as dead.
-  const running = Object.values(await jobsNow()).find((j) => j.what === what && !ENDED.has(j.phase) && Date.now() - (j.at || 0) < 120000);
+  // A save silent for 2 minutes counts as dead (one waiting its turn is not).
+  const running = Object.values(await jobsNow()).find((j) => j.what === what && !ENDED.has(j.phase) && (j.phase === 'waiting' || Date.now() - (j.at || 0) < 120000));
   if (running) return running.jobId;
-  await ensureSink();
-  await setJob(jobId, {
+  const est = estimate(s?.bytes, shareOf(s, range));
+  // Too big for one file in a private window: saved in parts instead.
+  if (isPrivate() && !group && splittable(s) && partsFor(est, oneFileMax()) > 1) {
+    const first = await splitSave(s, { finish, range, est });
+    if (first) return first;
+  }
+  const row = {
     sessionId,
     what,
     phase: 'start',
@@ -127,10 +141,175 @@ async function beginSave(sessionId, { what, finish = false, auto = false, range 
     range: range || null,
     started: Date.now(),
     ...rowOf(s),
-    again: { finish: !!finish, range: range || null },
-  });
-  broadcast({ to: 'sink', op: 'save', jobId, sessionId, finish: range ? false : finish, range: range || null });
+    again: { finish: !!finish, range: range || null, group },
+    mem: true,
+    est,
+    group,
+  };
+  if (group) row.name = `${row.name || 'Recording'}${partSuffix(null, group)}`;
+  await admit(jobId, row, { to: 'sink', op: 'save', jobId, sessionId, finish: range ? false : finish, range: range || null, group });
   return jobId;
+}
+
+// ---------------------------------------------------------------- private windows
+
+// In a private window every file being built is held in memory, all of them
+// within one allowance (kit/room.js): a save starts when its file fits beside
+// those being built, else it waits its turn. tests: jobsTest() sets these.
+const test = { private: null, room: null, oneFileMax: null, failNext: '', roomLeft: null, dropPipe: false, heavyMax: null, small: null };
+export const jobsTest = (patch = {}) => Object.assign(test, patch);
+const isPrivate = () => test.private ?? !!chrome.extension?.inIncognitoContext;
+const roomNow = () => test.room ?? ROOM;
+const oneFileMax = () => test.oneFileMax ?? ONE_FILE_MAX;
+// Big saves at a time, in any window: one on a phone, two on a computer.
+const heavyMax = () => test.heavyMax ?? (caps.mobile ? HEAVY_PHONE : HEAVY_PC);
+const planNow = (rows) => plan(rows, { room: roomNow(), memory: isPrivate(), heavyMax: heavyMax(), small: test.small ?? SMALL });
+
+// Admission and the queue go one at a time, so two saves asked for together
+// can't both see room for one.
+let queueTurn = Promise.resolve();
+const inTurn = (fn) => {
+  const run = queueTurn.then(fn);
+  queueTurn = run.catch((e) => console.warn('[RedDot] queue', e));
+  return run;
+};
+
+// Starts a save in the sink now, or lists it as waiting its turn. The
+// planner decides (kit/room.js), the new one counted as the last in the
+// queue: big saves take turns in any window (a phone's browser froze with
+// several at once), and a private window also keeps every file within its
+// memory, freeing kept files for the new one when it must.
+function admit(jobId, row, msg) {
+  return inTurn(() => schedule({ jobId, row, msg }));
+}
+
+// Starts what now fits, oldest first; a failed save's kept file gives up its
+// memory when a waiting one needs it.
+export const pump = () => inTurn(() => schedule());
+
+async function schedule(add = null) {
+  await jobWrite;
+  const rows = Object.values(await jobsNow()).filter((r) => r.jobId !== add?.jobId);
+  const at = Date.now();
+  if (add) rows.push({ ...add.row, jobId: add.jobId, phase: 'waiting', queuedAt: at });
+  if (!rows.some((j) => j.phase === 'waiting')) return;
+  const { start, release, ahead } = planNow(rows);
+  for (const id of release) {
+    const j = rows.find((r) => r.jobId === id);
+    if (j) await unkeep(j);
+  }
+  for (const id of start) {
+    if (id === add?.jobId) {
+      await ensureSink();
+      await setJob(id, add.row);
+      broadcast({ ...add.msg, private: isPrivate() });
+      continue;
+    }
+    const now = (await jobsNow())[id];
+    if (now?.phase !== 'waiting' || !now.queued) continue;
+    await ensureSink();
+    await setJob(id, { phase: 'start', pct: 0, queued: null });
+    broadcast({ ...now.queued, private: isPrivate() });
+  }
+  const why = isPrivate() ? 'private' : 'busy';
+  if (add && !start.includes(add.jobId)) await setJob(add.jobId, { ...add.row, phase: 'waiting', queuedAt: at, queued: add.msg, ahead: ahead[add.jobId] ?? 0, waitWhy: why });
+  // The others still waiting: how many go before them now.
+  for (const [id, n] of Object.entries(ahead)) {
+    if (id === add?.jobId) continue;
+    const j = rows.find((r) => r.jobId === id);
+    if (j && (j.ahead !== n || j.waitWhy !== why)) await setJob(id, { ahead: n, waitWhy: why });
+  }
+}
+// A worker woken again picks up saves that were left waiting.
+setTimeout(() => pump(), 1000);
+
+// A kept file let go: its row keeps Try again, which then builds it anew.
+async function unkeep(j) {
+  if (j.heldJob?.url) broadcast({ to: 'sink', op: 'revoke', url: j.heldJob.url });
+  await setJob(j.jobId, { held: false, heldJob: null, message: j.why || j.message || '' });
+}
+
+// Free up space (extras.js): every file kept for Try again goes. Returns the
+// bytes they held.
+export function letKeptGo() {
+  return inTurn(async () => {
+    await jobWrite;
+    let bytes = 0;
+    for (const j of Object.values(await jobsNow())) {
+      if (!j.held) continue;
+      bytes += j.heldBytes || 0;
+      await unkeep(j);
+    }
+    return bytes;
+  });
+}
+
+// What share of a recording a save takes: all of it, or Trim's part.
+function shareOf(s, range) {
+  if (!s || !range) return 1;
+  try {
+    const t = new Timeline(s);
+    const len = (spans) => spans.reduce((n, x) => n + Math.max(0, x.end - x.start), 0);
+    const all = len(t.spans());
+    return all > 0 ? len(t.spans(range)) / all : 1;
+  } catch {
+    return 1;
+  }
+}
+
+// A video recording can be cut into parts; a sound file or a call is not.
+const splittable = (s) => !!s && !s.output && (s.method || 'rec') !== 'call' && ['rec', 'catch'].includes(s.method || 'rec');
+
+// A save in parts, cut on key frames (kit/room.js): each part is a save of
+// its own (Trim's machinery), named "(part 1 of 2)", waiting its turn. When
+// the save was to finish the recording, the last part to be saved does.
+// Returns the first part's job, or null when there is no key frame to cut on.
+async function splitSave(s, { finish = false, range = null, est = null }) {
+  const n = partsFor(est, oneFileMax());
+  const ranges = partRanges(cutTimes(new Timeline(s).spans(range), n), range);
+  if (ranges.length < 2) return null;
+  const id = crypto.randomUUID();
+  let first = null;
+  for (let i = 0; i < ranges.length; i++) {
+    const group = { id, n: i + 1, of: ranges.length, finish: !!finish && !range };
+    const jobId = await beginSave(s.id, { what: saveKey(s.id, { range: ranges[i] }), range: ranges[i], group });
+    first ??= jobId;
+  }
+  return first;
+}
+
+// The sink found its built file broken: the window's memory ran out. In a
+// private window a whole recording is then saved in parts instead; a part,
+// or anything else, fails with the reason.
+async function tooBig(msg) {
+  const job = (await jobsNow())[msg.jobId];
+  if (!job || ENDED.has(job.phase)) return;
+  const s = job.sessionId && !job.direct ? await store.getSession(job.sessionId) : null;
+  if (isPrivate() && !job.group && splittable(s)) {
+    // Its row goes first: a part must not wait for the build it replaces.
+    await removeJob(job.jobId);
+    const est = Math.max(msg.bytes || 0, job.est || 0, oneFileMax() + 1);
+    const first = await splitSave(s, { finish: !!job.again?.finish, range: job.range || null, est });
+    if (first) return;
+  }
+  await setJob(msg.jobId, { ...job, phase: 'error', message: msg.message || 'The browser ran out of memory for this file' });
+  if (job.sessionId) tellHolder(job.sessionId, { op: 'save-ended' });
+}
+
+// A row taken out whatever its phase: a save replaced by its parts, or a
+// failed one tried again from its kept file.
+function removeJob(jobId) {
+  jobWrite = jobWrite
+    .then(async () => {
+      const jobs = await sessionValue('jobs', {});
+      if (!jobs[jobId]) return;
+      delete jobs[jobId];
+      await chrome.storage.session.set({ jobs });
+      broadcast({ type: 'job-gone', jobId });
+      setTimeout(pump, 0); // what it held is free
+    })
+    .catch((e) => console.warn('[RedDot] job', e));
+  return jobWrite;
 }
 
 // What its row in the Processing list shows (kit/processing.js): the save is
@@ -142,11 +321,23 @@ const rowOf = (s) => ({ name: s?.name || s?.title || '', site: s?.key?.host || '
 export async function retryJob(jobId) {
   const job = (await jobsNow())[jobId];
   if (!job?.again || !ENDED.has(job.phase)) return { error: 'That save can’t be started again.' };
+  // Its built file is still kept and whole: only the writing is done again.
+  if (job.held && job.heldJob?.url) {
+    const res = await chrome.runtime.sendMessage({ to: 'sink', op: 'whole', url: job.heldJob.url }).catch(() => null);
+    if (res?.whole) {
+      const next = crypto.randomUUID();
+      const { jobId: _id, phase: _p, message: _m, why: _w, held: _h, heldBytes: _b, heldJob, at: _at, downloadId: _d, ...rest } = job;
+      await setJob(next, { ...rest, phase: 'writing', pct: 1, wpct: 0, started: Date.now() });
+      await removeJob(jobId);
+      await download({ ...heldJob, jobId: next });
+      return { jobId: next };
+    }
+  }
   let next;
   if (job.direct) next = await startFastpath(job.again.candidate, { ...job.again, thumb: job.thumb });
   else {
     if (!(await store.getSession(job.sessionId))) return { error: 'That recording is gone.' };
-    next = await startSave(job.sessionId, job.again);
+    next = await startSave(job.sessionId, { ...job.again, what: undefined });
   }
   await dropJob(jobId);
   return { jobId: next };
@@ -158,6 +349,7 @@ export async function dropJob(jobId) {
     .then(async () => {
       const jobs = await sessionValue('jobs', {});
       if (!jobs[jobId] || !ENDED.has(jobs[jobId].phase)) return;
+      if (jobs[jobId].heldJob?.url) broadcast({ to: 'sink', op: 'revoke', url: jobs[jobId].heldJob.url });
       delete jobs[jobId];
       await chrome.storage.session.set({ jobs });
       broadcast({ type: 'job-gone', jobId });
@@ -207,9 +399,10 @@ export async function startFastpath(candidate, { title, file = '', tabId = null,
     return jobId;
   }
   const rule = how.way === 'named' ? await sendReferrer(how.urls, referrer).catch(() => null) : null;
-  await ensureSink();
-  await setJob(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, duration: base.duration, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' || candidate.video === false ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site, name: title || '', referrer, thumb, tags: tags ? { ...tags, link: referrer || '' } : { link: referrer || '' }, output });
+  // Fetched by the extension, the copy is held in memory until written: in a
+  // private window it waits its turn like a built file (kit/room.js).
+  const est = copyEstimate({ size: how.size, bandwidth: candidate.bandwidth, duration: base.duration });
+  await admit(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0, mem: true, est }, { to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, duration: base.duration, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' || candidate.video === false ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site, name: title || '', referrer, thumb, tags: tags ? { ...tags, link: referrer || '' } : { link: referrer || '' }, output });
   return jobId;
 }
 
@@ -334,20 +527,29 @@ const PAGE_TYPE = /^(text\/html|text\/xml|application\/(json|xml|xhtml\+xml))/i;
 async function settleDownload(id) {
   const job = await sessionValue(DL(id));
   if (!job || claimed.has(id)) return;
-  const [item] = await chrome.downloads.search({ id }).catch(() => []);
-  if (!item) return;
-  if (item.state === 'in_progress') {
+  const [found] = await chrome.downloads.search({ id }).catch(() => []);
+  if (!found) return;
+  if (found.state === 'in_progress') {
     // Progress of the browser writing it: a direct file's download is the
     // copy itself (pct); a built file's is the writing step (wpct).
-    if (item.totalBytes > 0) {
-      const share = item.bytesReceived / item.totalBytes;
+    if (found.totalBytes > 0) {
+      const share = found.bytesReceived / found.totalBytes;
       await setJob(job.jobId, job.external ? { pct: share } : { wpct: share }, { quiet: true });
     }
     return;
   }
   claimed.add(id);
   await chrome.storage.session.remove(DL(id));
-  if (!job.external) broadcast({ to: 'sink', op: 'revoke', url: job.url });
+  let item = found;
+  if (test.failNext && item.state === 'complete' && !job.external) {
+    // tests: the writing fails as a full disk would (jobsTest).
+    item = { ...item, state: 'interrupted', error: test.failNext };
+    test.failNext = '';
+    await chrome.downloads.removeFile(id).catch(() => {});
+  }
+  // A built file is let go once written or cancelled; one whose writing
+  // failed is kept a while if it is whole, so Try again only writes it.
+  if (!job.external && (item.state === 'complete' || item.error === 'USER_CANCELED')) broadcast({ to: 'sink', op: 'revoke', url: job.url });
   if (item.state === 'complete' && job.external && (PAGE_TYPE.test(item.mime || '') || (job.size && item.fileSize !== job.size))) {
     // Not the file that was looked at: an error page is no copy.
     await chrome.downloads.removeFile(id).catch(() => {});
@@ -362,8 +564,12 @@ async function settleDownload(id) {
   } else if (job.external && !job.fellBack) {
     await fetchInstead(job);
   } else {
-    const why = job.fellBack ? 'the site refused the copy both ways' : item.error || 'interrupted';
-    await setJob(job.jobId, { phase: 'error', message: `Download failed (${why})` });
+    const why = `Download failed (${job.fellBack ? 'the site refused the copy both ways' : item.error || 'interrupted'})`;
+    const kept = job.external ? null : await chrome.runtime.sendMessage({ to: 'sink', op: 'hold', url: job.url }).catch(() => null);
+    if (kept?.held) {
+      const { jobId: _id, ...heldJob } = job;
+      await setJob(job.jobId, { phase: 'error', why, message: `${why} · the built file is kept for 30 min: Try again only writes it`, held: true, heldBytes: kept.bytes || job.bytes || 0, heldJob });
+    } else await setJob(job.jobId, { phase: 'error', message: why });
     if (job.sessionId) tellHolder(job.sessionId, { op: 'save-ended' });
   }
 }
@@ -420,10 +626,7 @@ async function afterSaved(job, path, bytes) {
           /* gone */
         }
       };
-      if (job.part) {
-        // Trim's Save part: the recording itself goes on as it was.
-        tell({ op: 'save-ended' });
-      } else if (job.finish || (s.state === 'stopped' && everything)) {
+      const finished = async () => {
         tell({ op: 'finished', path });
         attached.delete(job.sessionId);
         // Finished with rough stretches: kept (not deleted) so they can be
@@ -431,6 +634,14 @@ async function afterSaved(job, path, bytes) {
         // clean, when it is kept as it is, or after the unfinished period.
         if (sum.rough?.length) await store.patchSession(job.sessionId, { state: 'finished', finishedAt: Date.now(), savedRecorded: job.recorded, savedPath: path });
         else await store.deleteSession(job.sessionId);
+      };
+      if (job.part) {
+        // Trim's Save part: the recording itself goes on as it was. A save
+        // made in parts that was to finish it does so with its last part.
+        tell({ op: 'save-ended' });
+        if (job.group?.finish && (await lastPart(s, job.group))) await finished();
+      } else if (job.finish || (s.state === 'stopped' && everything)) {
+        await finished();
       } else {
         await store.patchSession(job.sessionId, { savedRecorded: job.recorded });
         tell({ op: 'saved', recorded: job.recorded, path });
@@ -440,6 +651,16 @@ async function afterSaved(job, path, bytes) {
   }
   await remember(job, session, path, bytes);
   await setJob(job.jobId, { phase: 'saved', path, bytes, partial: !!job.partial, pct: 1 });
+}
+
+// Which parts of a save in parts are saved, kept on the recording (the job
+// rows of early parts may be gone by the time the last one is): true when
+// this one was the last.
+async function lastPart(s, group) {
+  const had = s.partsSaved?.[group.id] || [];
+  const now = [...new Set([...had, group.n])];
+  await store.patchSession(s.id, { partsSaved: { ...(s.partsSaved || {}), [group.id]: now } });
+  return now.length >= group.of;
 }
 
 // History for the extension's hub page: one entry per saved file (unless

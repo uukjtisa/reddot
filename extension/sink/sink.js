@@ -23,8 +23,12 @@ import { getHandle, writeInto } from '../kit/fs-store.js';
 import { CallRecorder } from './call.js';
 import { TabSound } from './tab-sound.js';
 import { saveImages } from './images.js';
+import { KEEP_MS } from '../kit/room.js';
+import { ENDED as ENDED_PHASES } from '../kit/processing.js';
 
 const urls = new Set();
+const files = new Map(); // blob URL of a built file -> its Blob, while it is being written or kept
+const kept = new Map(); // blob URL -> timer: a file whose writing failed, kept for Try again
 const controllers = new Map(); // jobId -> AbortController, while a save runs
 const keeps = new Map(); // tabId -> MediaStream
 const calls = new Map(); // sessionId -> CallRecorder
@@ -137,8 +141,20 @@ async function callAct({ act, sessionId, on }) {
 
 // Throws once the job was cancelled, so the build or copy loop stops at its
 // next progress report.
+// Progress goes to every page of the extension (each tab's dock, the hub,
+// the worker), through the browser's own main thread. A copy reported every
+// network chunk sent hundreds a second per save, enough to freeze a phone's
+// browser ("isn't responding"): a step is said at once, progress inside it
+// at most every PROGRESS_MS.
+const PROGRESS_MS = 250;
+const lastSaid = new Map(); // jobId -> { phase, at }
 function progress(job, phase, pct, extra = {}) {
   if (controllers.get(job.jobId)?.signal.aborted && phase !== 'cancelled') throw new DOMException('Cancelled', 'AbortError');
+  const last = lastSaid.get(job.jobId);
+  const now = Date.now();
+  if (last && last.phase === phase && now - last.at < PROGRESS_MS && !Object.keys(extra).length) return;
+  if (ENDED_PHASES.has(phase)) lastSaid.delete(job.jobId);
+  else lastSaid.set(job.jobId, { phase, at: now });
   chrome.runtime.sendMessage({ type: 'job', jobId: job.jobId, sessionId: job.sessionId || null, phase, pct, ...extra }).catch(() => {});
 }
 
@@ -150,12 +166,46 @@ function progress(job, phase, pct, extra = {}) {
 // has none, and gets one from its title.
 // side: a file that goes with the saved one (its cover .jpg), saved beside
 // it with the same name, and not followed as a save of its own.
+// Whether a built file can be read back. In a private window the browser
+// holds every file being built in memory, within one limit; past it the file
+// comes out broken (any read fails), and the browser's writing it fails at
+// the end with NETWORK_FAILED. Reading a byte at each end tells it at once.
+async function whole(blob) {
+  if (!blob?.size) return true;
+  try {
+    await blob.slice(0, 1).arrayBuffer();
+    await blob.slice(blob.size - 1).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function checkWhole(job, blob) {
+  if (await whole(blob)) return;
+  const e = new Error(
+    job.private
+      ? 'This private window ran out of memory for the file. Long recordings are safer in a normal window.'
+      : 'The browser ran out of memory for the file. Try again once the other saves are done.',
+  );
+  e.tooBig = true;
+  e.bytes = blob.size;
+  throw e;
+}
+
+function letGo(url) {
+  clearTimeout(kept.get(url));
+  kept.delete(url);
+  files.delete(url);
+  if (urls.delete(url)) URL.revokeObjectURL(url);
+}
+
 async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', file = '', call = false, side = null } = {}) {
   const set = await getSettings();
   // Typed by its ending, or Chrome renames it (an MP3 typed as MP4 is saved as .mp4).
   blob = typedAs(blob, ext);
   if (side) side = { ...side, blob: typedAs(side.blob, side.ext) };
-  const parts = { partial: !!extra.partial, suffix: partSuffix(job.range), ext };
+  const parts = { partial: !!extra.partial, suffix: partSuffix(job.range, job.group), ext };
   const base = file || legacyBase(set.save, title, site);
   // Calls can have a folder of their own (Settings, Calls); without one they go where everything goes.
   const own = call && set.call.folder;
@@ -179,6 +229,7 @@ async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', 
   const filename = outputName(base, { ...parts, folder: set.save.phFolder || 'RedDot' });
   const url = URL.createObjectURL(blob);
   urls.add(url);
+  files.set(url, blob);
   chrome.runtime.sendMessage({ to: 'sw', op: 'download', jobId: job.jobId, sessionId: job.sessionId || null, url, filename, bytes: blob.size, fellBackFolder: fellBack, ...extra }).catch(() => {});
   if (side) sideFile(side.blob, outputName(base, { ...parts, ext: side.ext, folder: set.save.phFolder || 'RedDot' }));
 }
@@ -246,12 +297,13 @@ async function save(job) {
     ext = result.ext;
     if (mp3) ({ blob: result.blob, ext } = await finishSound(job, result.blob, ext, tags, true, onProgress));
   } else result = await (session.method === 'catch' ? muxCaught : muxSession)(session, { ...opts, tags });
+  await checkWhole(job, result.blob);
   progress(job, 'writing', 1);
   await handOver(
     job,
     result.blob,
     session.title,
-    { recorded: result.recorded, partial: result.partial, finish: !!job.finish, part: !!job.range },
+    { recorded: result.recorded, partial: result.partial, finish: !!job.finish, part: !!job.range, group: job.group || null },
     { ext, site: session.key?.host || '', file: session.file || '', call: session.method === 'call', side: sound ? coverSide(art, set.media) : null },
   );
 }
@@ -287,6 +339,7 @@ async function fastpath(job) {
       console.warn('[RedDot sink] tags left out:', e);
     }
   }
+  await checkWhole(job, blob);
   progress(job, 'writing', 1);
   await handOver(job, blob, job.title, {}, { ext, site: job.site || '', file: job.file || '', side: sound ? coverSide(art, set.media) : null });
 }
@@ -306,12 +359,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       document.body.append(a);
       a.click();
       a.remove();
-      setTimeout(() => {
-        if (urls.has(msg.url)) {
-          URL.revokeObjectURL(msg.url);
-          urls.delete(msg.url);
-        }
-      }, 120000);
+      setTimeout(() => letGo(msg.url), 120000);
       respond({ ok: true });
     } catch (e) {
       respond({ ok: false, error: String(e?.message || e) });
@@ -342,6 +390,19 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     (msg.op === 'sound-open' ? soundOpen : soundAct)(msg).then(respond);
     return true;
   }
+  // Free up space (worker extras.js freeSpace): the files kept for Try
+  // again go, and the answer says whether anything here is still in use (a
+  // save, a file being written, a background tab kept drawing, a call, a
+  // tab's sound). Idle, the worker may close this document.
+  if (msg.op === 'tidy') {
+    let freed = 0;
+    for (const url of [...kept.keys()]) {
+      freed += files.get(url)?.size || 0;
+      letGo(url);
+    }
+    respond({ freed, busy: controllers.size + files.size + keeps.size + calls.size + sounds.size > 0 });
+    return false;
+  }
   if (msg.op === 'call-list') {
     respond([...calls.values()].map((c) => c.status()));
     return false;
@@ -357,14 +418,36 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
           return;
         }
         console.error('[RedDot sink]', err);
-        progress(msg, 'error', 0, { message: String(err?.message || err) });
+        progress(msg, 'error', 0, { message: String(err?.message || err), tooBig: !!err?.tooBig, bytes: err?.bytes || 0 });
       })
       .finally(() => controllers.delete(msg.jobId));
   } else if (msg.op === 'cancel') {
     controllers.get(msg.jobId)?.abort();
   } else if (msg.op === 'revoke' && urls.has(msg.url)) {
-    URL.revokeObjectURL(msg.url);
-    urls.delete(msg.url);
+    letGo(msg.url);
+  } else if (msg.op === 'hold' || msg.op === 'whole') {
+    // hold: the browser's writing failed; keep the file a while if it is
+    // whole (Try again then only writes it), else let it go. whole: is a
+    // kept one still here and readable?
+    const blob = files.get(msg.url);
+    (blob ? whole(blob) : Promise.resolve(false)).then((ok) => {
+      if (msg.op === 'whole') {
+        // Being written again: no longer on a timer (written, it is let go).
+        if (ok) {
+          clearTimeout(kept.get(msg.url));
+          kept.delete(msg.url);
+        }
+        return respond({ whole: ok });
+      }
+      if (!ok) {
+        letGo(msg.url);
+        return respond({ held: false });
+      }
+      clearTimeout(kept.get(msg.url));
+      kept.set(msg.url, setTimeout(() => letGo(msg.url), KEEP_MS));
+      respond({ held: true, bytes: blob.size });
+    });
+    return true;
   }
   return false;
 });

@@ -14,9 +14,11 @@ import { Timeline } from './timeline.js';
 import { readable, unlock } from './unlock.js';
 import { AudioPlacer, OUT_RATE, planar } from './audio-place.js';
 import { toB64 } from '../kit/b64.js';
+import { Pipe } from './pipe.js';
 import { videoKey, sameVideo } from '../kit/names.js';
 import { tokens } from '../kit/tokens.js';
 import { getSettings } from '../kit/settings.js';
+import { LONG_S } from '../kit/room.js';
 import { fitSize, pickVideoConfig, pickAudioConfig, mbVideoCodec, mbAudioCodec } from '../kit/encode.js';
 
 const SEND_MS = 250;
@@ -135,7 +137,8 @@ export class Recorder {
     }
     this.connect();
     this.post({ op: 'attach', session: this.session.id, method: this.session.method || 'rec' });
-    this.flush();
+    // What the pipe sent while the worker was away may never have arrived.
+    this.flush(true);
   }
 
   post(msg) {
@@ -179,6 +182,9 @@ export class Recorder {
     } else if (msg.op === 'save-ended') {
       // Cancelled, failed or skipped: Save works again.
       this.saving = null;
+    } else if (msg.op === 'pipe') {
+      // The worker's token for sending pieces as binary (content/pipe.js).
+      (this.pipe ??= new Pipe()).open(msg.token);
     }
   }
 
@@ -362,7 +368,7 @@ export class Recorder {
     on(window, 'pagehide', () => {
       this.pageHidden = true;
       this.endRun('left');
-      this.flush();
+      this.flush(true);
       this.sendMeta(true);
     });
     on(window, 'pageshow', (e) => {
@@ -374,7 +380,7 @@ export class Recorder {
   shutdown(reason) {
     if (this.closed) return;
     this.endRun(reason);
-    this.flush();
+    this.flush(true);
     this.sendMeta(true);
     this.closed = true;
     this.wanted = false;
@@ -401,7 +407,8 @@ export class Recorder {
         } catch {
           /* closed */
         }
-        this.flush();
+        this.flush(true);
+        this.pipe?.close();
         try {
           this.port?.disconnect();
         } catch {
@@ -436,7 +443,7 @@ export class Recorder {
     this.wanted = false;
     this.endRun('stopped');
     await Promise.allSettled([...this.aflushes, this.venc?.flush()]);
-    this.flush();
+    this.flush(true);
     this.sendMeta(true);
     this.post({ op: 'stop', session: this.session.id });
     this.shutdown('stopped');
@@ -448,7 +455,7 @@ export class Recorder {
     if (!this.session || this.saving) return;
     this.saving = { at: Date.now() };
     if (this.run) this.judge(this.run, false);
-    this.flush();
+    this.flush(true);
     this.sendMeta(true);
     this.post({ op: 'save', session: this.session.id, finish: range ? false : finish, auto, range });
   }
@@ -733,7 +740,7 @@ export class Recorder {
     if (meta?.decoderConfig) this.noteVideoConfig(meta.decoderConfig);
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
-    this.queue.push({ r: p.run.id, k: 'v', q: p.run.vseq++, t: p.m, d: 0, key: chunk.type === 'key', b64: toB64(data) });
+    this.queue.push({ r: p.run.id, k: 'v', q: p.run.vseq++, t: p.m, d: 0, key: chunk.type === 'key', data });
   }
 
   noteVideoConfig(cfg) {
@@ -988,22 +995,40 @@ export class Recorder {
     }
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
-    this.queue.push({ r: run.id, k: 'a', q: run.aseq++, t: chunk.timestamp / 1e6, d: (chunk.duration || 0) / 1e6, key: true, b64: toB64(data) });
+    this.queue.push({ r: run.id, k: 'a', q: run.aseq++, t: chunk.timestamp / 1e6, d: (chunk.duration || 0) / 1e6, key: true, data });
   }
 
   // ------------------------------------------------------------ outbound
 
-  flush() {
-    if (!this.queue.length || !this.session) return;
-    if (this.post({ op: 'chunks', session: this.session.id, items: this.queue })) {
-      this.countSent(this.queue);
-      this.queue = [];
-    }
+  // Pieces go to the worker as binary through the pipe (content/pipe.js),
+  // else by the port as base64. byPort: before Save, Stop, leaving the page
+  // and the end, everything goes by the port, the pipe's unanswered batches
+  // first, so the port's order puts every piece ahead of what follows.
+  flush(byPort = false) {
+    if (!this.session) return;
+    this.takeBack(byPort);
+    if (!this.queue.length) return;
+    if (this.sendBatch(this.queue, byPort)) this.queue = [];
   }
 
-  // Bytes handed to the worker in this run (base64 is 4 characters a 3 bytes).
+  takeBack(byPort) {
+    const back = this.pipe?.takeBack(byPort) || [];
+    if (back.length) this.queue = back.concat(this.queue);
+  }
+
+  sendBatch(items, byPort = false) {
+    const sent = (!byPort && !!this.port && !!this.pipe?.send(this.session.id, items)) || this.post({ op: 'chunks', session: this.session.id, items: items.map(asText) });
+    if (sent) this.countSent(items);
+    return sent;
+  }
+
+  // Bytes handed to the worker in this run (a piece sent again counts once).
   countSent(items) {
-    for (const it of items) this.sentBytes = (this.sentBytes || 0) + (it.b64?.length || 0) * 0.75;
+    for (const it of items) {
+      if (it.counted) continue;
+      it.counted = true;
+      this.sentBytes = (this.sentBytes || 0) + (it.data?.byteLength || 0);
+    }
   }
 
   // A private window keeps recordings in memory, with a limit of its own.
@@ -1029,6 +1054,7 @@ export class Recorder {
       this.room = null;
       return;
     }
+    this.private = true;
     const dur = this.session.key?.duration || (Number.isFinite(this.v.duration) ? this.v.duration : null);
     const need = dur ? (bytes / gained) * Math.max(0, dur - sum.recorded) : 0;
     this.room = res.left != null && need > res.left * 0.9 ? { need: Math.round(need), left: Math.round(res.left) } : null;
@@ -1112,7 +1138,14 @@ export class Recorder {
       backlog: st.backlog,
       error: this.error,
       room: this.room || null,
+      // Long, in a private window: the card says a normal window is safer (kit/room.js).
+      long: !!this.private && (sum?.recorded || 0) >= LONG_S,
       ...this.statusExtra(),
     });
   }
+}
+
+// A piece as the port carries it: JSON, so its bytes as base64.
+export function asText({ data, counted: _c, ...it }) {
+  return { ...it, b64: toB64(data instanceof ArrayBuffer ? new Uint8Array(data) : data) };
 }

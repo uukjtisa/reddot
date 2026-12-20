@@ -486,7 +486,7 @@ const scenarios = {
     const hub = await env.ctx.newPage();
     await hub.goto(`chrome-extension://${id}/hub/hub.html#now`);
     const tab = (await hub.locator('.tab[data-tab="now"]').textContent()).trim();
-    expect(/^Active/.test(tab), 'the tab is called Active', { tab });
+    expect(/^Recordings/.test(tab), 'the tab is called Recordings', { tab });
     const down = await until(async () => { const t = await hub.locator('#downList .prow').first().textContent(); return /Downloading/.test(t) && t; }, { what: 'the copy under Downloading' });
     expect(!(await hub.locator('#secLive').isVisible()) && !(await hub.locator('#secBuild').isVisible()), 'empty sections are hidden', {});
     await hub.evaluate(() => (location.hash = 'hist'));
@@ -1541,6 +1541,66 @@ const scenarios = {
     return { items, unf, set };
   },
 
+  // The hub watches and controls recordings in other tabs. His 2026-12-20
+  // report: Stop in the hub made a recording vanish from the list (only the
+  // store was told; the recorder went on, stopped yet still attached, so in
+  // neither list) until he went to its tab and stopped it there. Now Stop and
+  // Save now go through the recorder; its card says what the dock's says,
+  // from the recorder's status; Recordings holds Unfinished as a section.
+  async hubcontrol(env) {
+    const p1 = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const d1 = await activate(env, p1);
+    await waitText(d1, '#statusText', /Ready/);
+    await startRecording(d1);
+    await vid(p1, () => document.querySelector('video').play());
+    await playTo(p1, 3);
+    const p2 = await openPlayer(env, '/player.html?set=mp4');
+    const d2 = await activate(env, p2);
+    await startCatching(d2);
+    await playTo(p2, 4);
+    const id = new URL(env.sw.url()).host;
+    const hub = await env.ctx.newPage();
+    const errors = [];
+    hub.on('pageerror', (e) => errors.push(e.message));
+    hub.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    await hub.goto(`chrome-extension://${id}/hub/hub.html#now`);
+    const tabs = await hub.locator('#tabs .tab').allTextContents();
+    expect(tabs.length === 3 && /Recordings/.test(tabs[0]), 'three tabs, Recordings first', { tabs });
+    // Both cards say what the recorder says: the dock's status line, its pill, the coverage bar.
+    const lines = await until(
+      async () => {
+        const got = await hub.locator('#liveGrid .lcard [data-f="line"]').allTextContents();
+        const segs = await hub.locator('#liveGrid .lcard .lcov .seg-covered').count();
+        return got.length === 2 && got.every((t) => /following the timeline|Paused/.test(t)) && segs >= 2 && got;
+      },
+      { timeout: 20000, what: 'two live cards with the recorders’ own status' },
+    );
+    const sessions = await sessionsOf(env);
+    const caught = sessions.find((x) => x.method === 'catch');
+    const filmed = sessions.find((x) => x.method !== 'catch');
+    const card = (sid) => hub.locator(`#liveGrid .lcard[data-id="${sid}"]`);
+    const detail = await card(caught.id).locator('[data-f="time"]').textContent();
+    expect(/recorded/.test(detail) && /MP4/.test(detail), 'the card says what is recorded and what the file will be', { detail });
+    // Save now: the card follows the save to its end, the recording goes on.
+    const since = Date.now();
+    await card(filmed.id).locator('[data-a="save"]').click();
+    const saved = await until(async () => { const t = await card(filmed.id).locator('[data-f="job"]').textContent(); return /✓ Saved/.test(t) && t; }, { timeout: 60000, what: 'the card’s own save line saying Saved' });
+    await newDownload(env, since);
+    // Stop: the recorder in that tab stops, and the card moves to Unfinished, without going to the tab.
+    await card(caught.id).locator('[data-a="stop"]').click();
+    await until(async () => (await card(caught.id).count()) === 0 && (await hub.locator(`#unfList .urow[data-id="${caught.id}"]`).count()) === 1, { timeout: 8000, what: 'the stopped recording in Unfinished' });
+    const after = (await sessionsOf(env)).find((x) => x.id === caught.id);
+    expect(after && !after.attached && after.state === 'stopped', 'stopped for real: the recorder let go of it', { after: after && { attached: after.attached, state: after.state } });
+    const dockSays = await text(d2, '#statusText');
+    expect(!/Catching|REC/.test(dockSays), 'its own dock no longer says it is catching', { dockSays });
+    expect(!(await hub.locator('#secUnf').isHidden()), 'Unfinished is a section of Recordings', {});
+    // The old Unfinished address still opens Recordings.
+    await hub.evaluate(() => (location.hash = 'unf'));
+    await until(async () => !(await hub.locator('[data-pane="now"]').isHidden()), { what: '#unf opening Recordings' });
+    expect(errors.length === 0, 'no errors on the hub page', { errors });
+    return { lines, detail, saved, dockSays };
+  },
+
   // Record pressed while the video is already playing, on a machine with no
   // stored audio latency: the calibration seek keeps sync exact.
   async midstart(env) {
@@ -1743,6 +1803,275 @@ const scenarios = {
     return { label };
   },
 
+  // Start over starts nothing and deletes nothing (his ask, 2026-12-20): the
+  // button becomes a fresh Record, "continue instead" undoes it, and the
+  // unfinished recording goes only when Record is pressed.
+  async startover(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#statusText', /Ready/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await playTo(page, 4);
+    await vid(page, () => document.querySelector('video').pause());
+    await press(dock, '#actions .btn:not(.primary)');
+    await waitText(dock, '#actions', /Continue recording/, 15000);
+    await until(async () => (await sessionsOf(env)).length === 1, { what: 'one unfinished recording' });
+    const [old] = await sessionsOf(env);
+    await waitText(dock, '#continueRow', /start over instead/);
+    await press(dock, '#continueRow .link');
+    const fresh = await waitText(dock, '#actions .btn.rec', /^Record$/);
+    const line = await waitText(dock, '#continueRow', /^New recording\. The unfinished one \(0:0\d\) is replaced when you press Record\. continue instead$/);
+    await sleep(2000);
+    const st = await text(dock, '#statusText');
+    expect(!/^REC|^Paused/.test(st), 'Start over started nothing', { st });
+    const still = await sessionsOf(env);
+    expect(still.length === 1 && still[0].id === old.id, 'and deleted nothing', { still: still.map((x) => x.id), old: old.id });
+    await press(dock, '#continueRow .link');
+    await waitText(dock, '#actions', /Continue recording/);
+    await press(dock, '#continueRow .link');
+    await waitText(dock, '#actions .btn.rec', /^Record$/);
+    await startRecording(dock);
+    await vid(page, () => document.querySelector('video').play());
+    await waitText(dock, '#statusText', /^REC/, 15000);
+    const now = await until(async () => { const l = await sessionsOf(env); return l.length === 1 && l[0].id !== old.id && l; }, { what: 'the unfinished one replaced by the new one' });
+    return { fresh, line, st, now: now.length };
+  },
+
+  // The dock opens before the page's other frames get RedDot (his phone was
+  // slow to show it, 2026-12-20: loading every ad frame alongside the dock
+  // slowed it). The frames' videos still come in once it has painted, and
+  // the page's size arrives in the dock's address, not by a question.
+  async framevideos(env) {
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    await page.evaluate(() =>
+      Promise.all(
+        [0, 1, 2].map(
+          (j) =>
+            new Promise((done) => {
+              const f = document.createElement('iframe');
+              f.src = `/play.html?src=sync30.mp4&f=${j}`;
+              f.width = 400;
+              f.height = 225;
+              // The clip fills its frame (the page's own style is 960 px wide).
+              f.onload = () => {
+                f.contentDocument.querySelector('video').style.cssText = 'width:100%;height:100%;margin:0';
+                done();
+              };
+              document.body.append(f);
+            }),
+        ),
+      ),
+    );
+    await sleep(1500);
+    const dock = await activate(env, page);
+    const src = dock.url();
+    expect(/[?&]vw=\d+/.test(src) && /[?&]vh=\d+/.test(src), 'the page size goes in the dock address', { src });
+    let n = 0;
+    await until(async () => (n = await dock.locator('#cards .card').count()) === 4, { timeout: 20000, what: 'the three framed videos listed beside the page one' }).catch(() => {});
+    expect(n === 4, 'every frame gets RedDot after the dock opens, and its video is listed', { n });
+    return { cards: n };
+  },
+
+  // Many saves at once (his phone's browser froze, 2026-12-20). A copy says
+  // its progress a few times a second, not once per network chunk (every
+  // message goes to every page of the extension); big saves take turns, two
+  // at a time on a computer, and the rest say how many go before them.
+  async busysaves(env) {
+    const id = new URL(env.sw.url()).host;
+    const hub = await env.ctx.newPage();
+    await hub.goto(`chrome-extension://${id}/hub/hub.html#now`);
+    await hub.evaluate(() => {
+      const seen = (globalThis.__jobMsgs = {});
+      chrome.runtime.onMessage.addListener((m) => {
+        if (m?.type === 'job' && m.jobId) seen[m.jobId] = (seen[m.jobId] || 0) + 1;
+      });
+    });
+    try {
+      const file = await openPlayer(env, '/play.html?src=sync30.mp4');
+      const fdock = await activate(env, file);
+      await waitText(fdock, '#dcTitle', /Video file/, 20000);
+      let since = Date.now();
+      await press(fdock, '#dcGo');
+      await newDownload(env, since);
+      await sleep(500);
+      const counts = await hub.evaluate(() => Object.values(globalThis.__jobMsgs));
+      expect(counts.length === 1 && counts[0] <= 15, 'a copy says its progress a few times, not once per chunk', { counts });
+
+      await env.sw.evaluate(() => {
+        globalThis.__reddot.jobsTest({ small: 0 });
+        const log = (globalThis.__busyLog = []);
+        const ended = ['saved', 'error', 'cancelled', 'skipped', 'waiting'];
+        chrome.storage.onChanged.addListener((ch, area) => {
+          if (area !== 'session' || !ch.jobs) return;
+          const rows = Object.values(ch.jobs.newValue || {});
+          log.push({ live: rows.filter((j) => j.mem && !ended.includes(j.phase)).length, ahead: rows.filter((j) => j.phase === 'waiting').map((j) => j.ahead) });
+        });
+      });
+      const pages = [];
+      for (const n of [1, 2, 3]) {
+        const p = await env.ctx.newPage();
+        await p.goto(`${env.base}/stream.html?manifest=${encodeURIComponent(`/slow/hls/master.m3u8?n=${n}`)}`);
+        pages.push(p);
+      }
+      const docks = [];
+      for (const p of pages) {
+        const d = await activate(env, p);
+        await waitText(d, '#dcTitle', /HLS 720p/, 20000);
+        docks.push(d);
+      }
+      since = Date.now();
+      await Promise.all(docks.map((d) => d.evaluate(() => document.getElementById('dcGo').click())));
+      await hub.bringToFront();
+      let said = '';
+      let rows = [];
+      for (const t0 = Date.now(); Date.now() - t0 < 30000 && !said; await sleep(300)) {
+        const t = (await hub.locator('#downList').textContent().catch(() => '')) || '';
+        if (/Waiting: 2 saves ahead/.test(t)) said = t;
+        rows = await env.sw.evaluate(async () => Object.values((await chrome.storage.session.get('jobs')).jobs || {}).map((j) => ({ id: j.jobId.slice(0, 4), phase: j.phase, est: j.est, ahead: j.ahead, direct: !!j.direct, key: String(j.candKey || '').slice(-40) })));
+      }
+      expect(!!said, 'the third copy waits its turn, and the hub says how many go first', { rows, hub: ((await hub.locator('#downList').textContent().catch(() => '')) || '').slice(0, 300) });
+      await downloadsSince(env, since, 3, 180000);
+      const log = await env.sw.evaluate(() => globalThis.__busyLog);
+      const most = Math.max(0, ...log.map((x) => x.live));
+      expect(most <= 2, 'never more than two big saves at once on a computer', { most });
+      return { counts, most, said: said.replace(/\s+/g, ' ').slice(0, 120) };
+    } finally {
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ small: null }));
+    }
+  },
+
+  // Pieces go to the worker as binary through the relay frame (content/
+  // pipe.js), not as base64 by the port; a pipe that loses its batches is
+  // given up and the port carries them, so the file still has every frame.
+  async pipe(env) {
+    const stats = () => env.sw.evaluate(() => ({ ...globalThis.__reddot.pipeStats }));
+    const catchOne = async () => {
+      const page = await openPlayer(env, '/player.html?set=mp4');
+      const dock = await activate(env, page);
+      await startCatching(dock);
+      const since = Date.now();
+      await pressMax(dock);
+      const { file } = await newDownload(env, since, 90000);
+      await page.close();
+      return analyze(file);
+    };
+    try {
+      const s0 = await stats();
+      const a = await catchOne();
+      const s1 = await stats();
+      checkFile(a, { duration: 40 });
+      const piped = s1.batches - s0.batches;
+      const ported = s1.byPort - s0.byPort;
+      expect(piped > 0 && piped > ported, 'pieces went by the pipe', { piped, ported });
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ dropPipe: true }));
+      const b = await catchOne();
+      const s2 = await stats();
+      checkFile(b, { duration: 40 });
+      expect(a.flashes === b.flashes, 'the port took over without losing a piece', { a: a.flashes, b: b.flashes });
+      expect(s2.byPort - s1.byPort > 0, 'the port carried them', { s1, s2 });
+      return { piped, ported, fallback: s2.byPort - s1.byPort, flashes: [a.flashes, b.flashes] };
+    } finally {
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ dropPipe: false }));
+    }
+  },
+
+  // Free up space frees what is not a recording (his ask, 2026-12-20): a built
+  // file kept for Try again, pieces left of no recording, the save engine
+  // when idle; with no recording left the store is made anew, and recording
+  // and saving work after it. It never deletes a recording.
+  async freespace(env) {
+    const ghosts = (put) =>
+      env.sw.evaluate(
+        (put) =>
+          new Promise((resolve, reject) => {
+            const req = indexedDB.open('reddot');
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction('chunks', 'readwrite');
+              const st = tx.objectStore('chunks');
+              if (put) st.put({ pack: 1, data: new ArrayBuffer(3e6) }, ['ghost', 0, 'v', 0]);
+              const n = st.count(IDBKeyRange.bound(['ghost'], ['ghost', []]));
+              tx.oncomplete = () => {
+                db.close();
+                resolve(n.result);
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+            req.onerror = () => reject(req.error);
+          }),
+        put,
+      );
+    try {
+      // A failed write whose built file is kept, and pieces of a recording that is gone.
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ failNext: 'FILE_NO_SPACE' }));
+      const page = await openPlayer(env, '/player.html?set=mp4');
+      const dock = await activate(env, page);
+      await startCatching(dock);
+      await pressMax(dock);
+      const failed = await until(
+        () => env.sw.evaluate(async () => Object.values((await chrome.storage.session.get('jobs')).jobs || {}).find((j) => j.phase === 'error' && j.held) || null),
+        { timeout: 90000, what: 'a failed write whose file is kept' },
+      );
+      expect((await ghosts(true)) === 1, 'leftover pieces planted', {});
+      const kept = (await sessionsOf(env)).length;
+
+      const id = new URL(env.sw.url()).host;
+      const hub = await env.ctx.newPage();
+      await hub.goto(`chrome-extension://${id}/hub/hub.html#set/g-store`);
+      const before = await waitText(hub, '#spaceHeld', /of built files kept for Try again · 3\.0 MB of leftover pieces · room for/);
+      await hub.locator('#freeSpace').click();
+      const said = await waitText(hub, '#toast', /^Freed \d/);
+      const after = await waitText(hub, '#spaceHeld', /^No built files kept · no leftovers · room for/);
+      const row = await env.sw.evaluate(async (jobId) => (await chrome.storage.session.get('jobs')).jobs?.[jobId], failed.jobId);
+      expect(row?.phase === 'error' && !row.held && !/kept for 30 min/.test(row.message || ''), 'the failed save keeps Try again, which now builds it anew', { row });
+      expect((await ghosts(false)) === 0, 'the leftover pieces are gone', {});
+      const left = (await sessionsOf(env)).length;
+      expect(kept > 0 && left === kept, 'no recording was deleted', { kept, left });
+      const sinks = await env.sw.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).then((c) => c.length));
+      expect(sinks === 0, 'the idle save engine was closed', { sinks });
+
+      // The dock's low-room note offers the same.
+      await page.bringToFront();
+      await dock.evaluate(() => {
+        const b = document.getElementById('howSwitch');
+        b.dataset.act = 'free';
+        b.click();
+      });
+      const docked = await waitText(dock, '#toast', /^(Freed|Nothing hidden to free)/);
+
+      // With no recording left, the store is made anew, and works.
+      await page.close();
+      await hub.bringToFront();
+      await hub.evaluate(() => (location.hash = 'now'));
+      await until(
+        async () => {
+          for (const s of await sessionsOf(env)) await hub.evaluate((sid) => chrome.runtime.sendMessage({ to: 'sw', op: 'discard', sessionId: sid }), s.id);
+          return (await sessionsOf(env)).length === 0;
+        },
+        { what: 'every recording deleted' },
+      );
+      await hub.locator('#freeNow').click();
+      await waitText(hub, '#toast', /^(Freed|Nothing hidden to free)/);
+      const res = await hub.evaluate(() => chrome.runtime.sendMessage({ to: 'sw', op: 'free-space' }));
+      expect(res?.fresh === true, 'an empty store is made anew', { res });
+      const p2 = await openPlayer(env, '/play.html?src=sync20.mp4');
+      const d2 = await activate(env, p2);
+      await waitText(d2, '#statusText', /Ready/);
+      await startRecording(d2);
+      await vid(p2, () => document.querySelector('video').play());
+      await playTo(p2, 4);
+      const since = Date.now();
+      await press(d2, '#actions .btn.primary');
+      const { file } = await newDownload(env, since);
+      const c = analyze(file);
+      expect(c.duration >= 3, 'recording and saving work on the new store', { duration: c.duration });
+      return { before, said, after, docked, saved: c.duration };
+    } finally {
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ failNext: '' }));
+    }
+  },
+
   // The dock shows "Saved" right when the file is written, not seconds later.
   async jobs(env) {
     const page = await openPlayer(env, '/play.html?src=sync20.mp4');
@@ -1769,6 +2098,75 @@ const scenarios = {
     }, (await sessionsOf(env))[0].id);
     expect(ids[0] && ids[0] === ids[1] && ids[2] && ids[2] !== ids[0], 'one running save per ask', { ids });
     return { lagMs: lag };
+  },
+
+  // A private window (jobsTest stands in for one; the harness can't open
+  // one with the extension in it): files being built share one allowance of
+  // memory there. His 2026-12-20 report: two 40-minute saves built at once,
+  // one failed with NETWORK_FAILED after the whole build; one at a time they
+  // saved. A file too big even on its own is saved in parts cut on key
+  // frames, named "(part 1 of 2)", none of it lost or repeated, and the
+  // recording is finished by its last part. Then a save whose writing fails
+  // (a full disk) keeps its built file: Try again only writes it.
+  async privatesave(env) {
+    await watchNames(env);
+    await env.sw.evaluate(() => {
+      globalThis.__reddot.jobsTest({ private: true, room: 1, oneFileMax: 1000 });
+      const log = (globalThis.__jobLog = []);
+      const ended = ['saved', 'error', 'cancelled', 'skipped', 'waiting'];
+      chrome.storage.onChanged.addListener((ch, area) => {
+        if (area !== 'session' || !ch.jobs) return;
+        const rows = Object.values(ch.jobs.newValue || {});
+        log.push({ live: rows.filter((j) => j.mem && !ended.includes(j.phase)).length, waiting: rows.filter((j) => j.phase === 'waiting').length, phases: rows.map((j) => `${j.jobId.slice(0, 4)}${j.group ? `/p${j.group.n}` : ''}:${j.phase}`) });
+      });
+    });
+    try {
+      const page = await openPlayer(env, '/player.html?set=mp4');
+      const dock = await activate(env, page);
+      await startCatching(dock);
+      const [{ id }] = await sessionsOf(env);
+      const since = Date.now();
+      await pressMax(dock);
+      const files = await downloadsSince(env, since, 2, 90000);
+      const names = (await askedNames(env)).map((n) => n.split('/').pop());
+      const log = await env.sw.evaluate(() => globalThis.__jobLog);
+      const most = Math.max(0, ...log.map((x) => x.live));
+      expect(names.some((n) => / \(part 1 of 2\)\.mp4$/.test(n)) && names.some((n) => / \(part 2 of 2\)\.mp4$/.test(n)), 'saved in two parts, named by which they are', { names });
+      expect(most <= 1, 'never two big files built at once', { most });
+      expect(log.some((x) => x.waiting > 0), 'the second part waited its turn', { log: log.slice(-8) });
+      const [a, b] = files.map((f) => analyze(f.file));
+      expect(a.streams.some((x) => x.type === 'audio') && b.streams.some((x) => x.type === 'audio'), 'both parts have sound', { a: a.streams, b: b.streams });
+      expect(Math.abs(a.duration + b.duration - 40) <= 0.8, `the parts add up to the recording: ${a.duration.toFixed(2)} + ${b.duration.toFixed(2)} s`, { a: a.duration, b: b.duration });
+      expect(Math.abs(a.flashes + b.flashes - 40) <= 1, `nothing lost or repeated at the cut: ${a.flashes} + ${b.flashes} flashes`, { a: a.flashes, b: b.flashes });
+      const left = (await sessionsOf(env)).find((x) => x.id === id);
+      expect(!left || left.finished, 'the last part finished the recording', { left: left && { state: left.state, finished: left.finished } });
+
+      // The writing fails once the file is built (as a full disk would).
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ private: false, failNext: 'FILE_NO_SPACE' }));
+      const page2 = await openPlayer(env, '/player.html?set=mp4');
+      const dock2 = await activate(env, page2);
+      await startCatching(dock2);
+      await pressMax(dock2);
+      const failed = await until(
+        () => env.sw.evaluate(async () => Object.values((await chrome.storage.session.get('jobs')).jobs || {}).find((j) => j.phase === 'error' && j.held) || null),
+        { timeout: 90000, what: 'a failed write whose file is kept' },
+      );
+      expect(/Try again only writes it/.test(failed.message), 'the row says its file is kept', { message: failed.message });
+      await new Promise((r) => setTimeout(r, 1500));
+      await env.sw.evaluate(() => (globalThis.__jobLog.length = 0));
+      const since2 = Date.now();
+      const res = await dock2.evaluate((jobId) => chrome.runtime.sendMessage({ to: 'sw', op: 'retry-job', jobId }), failed.jobId);
+      const { file } = await newDownload(env, since2);
+      const after = await env.sw.evaluate(() => globalThis.__jobLog);
+      const mine = res?.jobId?.slice(0, 4);
+      const rebuilt = after.flatMap((x) => x.phases).filter((p) => p.startsWith(mine) && /:(start|building)$/.test(p));
+      expect(mine && !rebuilt.length, 'Try again wrote the kept file without building it again', { res, rebuilt });
+      const c = analyze(file);
+      checkFile(c, { duration: 40 });
+      return { names, parts: [a.duration, b.duration], flashes: [a.flashes, b.flashes], retried: c.duration };
+    } finally {
+      await env.sw.evaluate(() => globalThis.__reddot.jobsTest({ private: null, room: null, oneFileMax: null, failNext: '' }));
+    }
   },
 
   // A save outlives its tab. A recording whose tab is closed stays listed

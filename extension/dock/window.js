@@ -342,6 +342,10 @@ export function createWindow({ tabId, root, win, pill, probe, onScale }) {
 
   // ------------------------------------------------------------ api
 
+  // Its place and the tab's zoom are asked for as it is made, so they arrive
+  // alongside what the dock asks for (dock.js init), not after it.
+  const early = Promise.all([load(), readZoom()]);
+
   const api = {
     get min() {
       return W.min;
@@ -362,7 +366,7 @@ export function createWindow({ tabId, root, win, pill, probe, onScale }) {
     wire,
     async init(settings) {
       W.settings = settings;
-      await Promise.all([load(), readZoom()]);
+      await early;
       W.min = !!settings.dock.startMin;
       root.classList.toggle('minimised', W.min);
       const kept = W.store[profile()];

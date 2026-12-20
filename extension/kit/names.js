@@ -51,7 +51,9 @@ export function fileClock(s) {
 }
 
 // Trim's Save part: "name (0.12 → 0.40)".
-export const partSuffix = (range) => (range ? ` (${fileClock(range.from)} → ${fileClock(range.to)})` : '');
+// A part's name: Trim's by where it is, a save made in parts (kit/room.js) by
+// which of them it is.
+export const partSuffix = (range, group = null) => (group?.of > 1 ? ` (part ${group.n} of ${group.of})` : range ? ` (${fileClock(range.from)} → ${fileClock(range.to)})` : '');
 
 // The saved file's path inside Downloads. base: the name, already built by
 // fileBase(); folder: the folder inside Downloads ('' for none). A name that

@@ -48,7 +48,10 @@ export class DockHost {
     this.ready = false;
     const root = this.host.attachShadow({ mode: 'closed' });
     this.frame = document.createElement('iframe');
-    this.frame.src = `${chrome.runtime.getURL('dock/dock.html')}?tab=${tabId}${pill ? '&pill=1' : ''}`;
+    // The page's size goes along in the address: the dock lays itself out
+    // without asking the page (a busy phone page answered late).
+    const vp = this.viewport();
+    this.frame.src = `${chrome.runtime.getURL('dock/dock.html')}?tab=${tabId}${pill ? '&pill=1' : ''}&vw=${vp.w}&vh=${vp.h}&vvh=${vp.vvh}&fs=${vp.fs ? 1 : 0}`;
     this.frame.setAttribute('allowtransparency', 'true');
     this.frame.style.cssText = 'all: initial; display: block; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: dark;';
     root.append(this.frame);
@@ -218,12 +221,13 @@ export class DockHost {
   }
 
   // The frame's own window: told the page's viewport (page CSS px).
-  sendViewport() {
+  viewport() {
     const vv = window.visualViewport;
-    this.frame.contentWindow?.postMessage(
-      { reddot: 'viewport', w: document.documentElement.clientWidth || innerWidth, h: innerHeight, vvh: vv ? vv.height : innerHeight, fs: !!document.fullscreenElement },
-      '*',
-    );
+    return { w: document.documentElement.clientWidth || innerWidth, h: innerHeight, vvh: Math.round(vv ? vv.height : innerHeight), fs: !!document.fullscreenElement };
+  }
+
+  sendViewport() {
+    this.frame.contentWindow?.postMessage({ reddot: 'viewport', ...this.viewport() }, '*');
   }
 
   // The frame takes its new place and size at once; only transform and

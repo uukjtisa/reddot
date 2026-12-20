@@ -73,7 +73,7 @@ try {
   const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 20000 }));
   const id = new URL(sw.url()).host;
   await sw.evaluate((h) => chrome.storage.local.set({ history: h }), HISTORY);
-  // Saves going on, for the Active tab.
+  // Saves going on, for the Recordings tab (#unf opens it at Unfinished).
   await sw.evaluate((jobs) => chrome.storage.session.set({ jobs }), JOBS);
   // A fresh update check (on the latest release), so About shows the version
   // row as a user sees it, without a check toast over it.

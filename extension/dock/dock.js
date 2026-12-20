@@ -21,7 +21,8 @@ import { platform } from '../kit/platform.js';
 import { coarse, coarsePoints } from '../kit/ranges.js';
 import { copyKey, requestKind } from '../kit/media-id.js';
 import { assignStreams, leftOver } from '../kit/match.js';
-import { processing, running, paintRows, watchStill, ENDED, size as bytesText } from '../kit/processing.js';
+import { processing, running, paintRows, watchStill, ENDED, waitingText } from '../kit/processing.js';
+import { recLine, recPill, recNotes, codecName, freedLine } from '../kit/rec-status.js';
 import { createLoose } from './loose.js';
 import { createImages } from './images.js';
 import { createCall } from './call.js';
@@ -67,6 +68,7 @@ const svg = (html) => {
 const RESUME = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 6a4 4 0 1 1-1.2-2.85"/><path d="M9.6 1.4v2.4H7.2"/></svg>';
 
 const S = {
+  fresh: new Map(), // card key -> the unfinished recording Start over was pressed for: Record begins anew
   ctlOpen: false, // the card's Controls row
   paceOpen: false, // Pace's (i) note
   seekHold: null, // { key, t, at, until }: a seek asked for, until the video gets there
@@ -697,6 +699,15 @@ function matchingSession(v) {
   return S.sessions.find((s) => !s.attached && !s.finished && s.method !== 'call' && !S.discarding.has(s.id) && sameVideo(s.key, v.key) && (!how || (s.method || 'rec') === how)) || null;
 }
 
+// The unfinished recording Record continues (cont), or, once Start over was
+// pressed for it, the one a fresh Record replaces (over). Start over starts
+// nothing and deletes nothing: Record does, and "continue instead" undoes it.
+function unfinishedFor(c) {
+  const m = !c.st && !c.w ? matchingSession(c.v) : null;
+  const over = !!m && S.fresh.get(c.key) === m.id;
+  return { cont: over ? null : m, over: over ? m : null };
+}
+
 // What Record will do with this video: 'catch' its pieces or 'rec' (film it).
 // null: it cannot be caught as things are, so a started one decides.
 // Sound only (a sound player, or Output: Audio only) needs no resizing, so
@@ -779,9 +790,7 @@ function cardPills(c) {
   const pills = [];
   if (isSound(c)) pills.push(['', 'AUDIO']);
   if (c.caught) pills.push(['caught', 'CAUGHT']);
-  if (c.st && !c.st.reason) pills.push(['rec', 'REC']);
-  else if (c.st && sum?.complete) pills.push(['done', 'COMPLETE']);
-  else if (c.st) pills.push(['pause', 'PAUSED']);
+  if (c.st) pills.push(recPill(c.st, sum));
   else if (c.w) pills.push(['pause', 'WAITING']);
   else if (c.v?.drm) pills.push(['', 'DRM']);
   else if (c.v && !loaded(c.v)) pills.push(['', 'LOADING']);
@@ -848,7 +857,7 @@ function skippedFor(c) {
 }
 
 function stuck(j) {
-  if (!activeJob(j) || j.phase === 'writing') return false;
+  if (!activeJob(j) || j.phase === 'writing' || j.phase === 'waiting') return false;
   if ((S.snooze.get(j.jobId) || 0) > Date.now()) return false;
   const m = S.moved.get(j.jobId);
   return !!m && Date.now() - m.at > tokens.stuckMs;
@@ -860,6 +869,7 @@ function jobText(j) {
   const name = (j.path || '').split(/[\\/]/).pop();
   return {
     start: 'Starting…',
+    waiting: waitingText(j),
     building: `Building the MP4…${pct}`,
     downloading: `Downloading…${pct}`,
     writing: 'Writing the file…',
@@ -1108,15 +1118,6 @@ for (const ev of ['wheel', 'touchstart', 'pointerdown']) $('scroll').addEventLis
 
 // ------------------------------------------------------------ open card body
 
-const REASONS = {
-  buffering: 'Paused: buffering',
-  seeking: 'Paused: seeking',
-  paused: 'Paused: video paused',
-  hidden: 'Paused: tab hidden',
-  other: 'Paused: a different clip is playing (ad?)',
-  ended: 'Video ended',
-  left: 'Paused: page left',
-};
 
 // How it is being recorded, in one line: the site's own video kept as it
 // comes, or the picture filmed (and why).
@@ -1132,8 +1133,6 @@ function howLine(rec, v) {
   return v?.srcKind === 'stream' && v.catch === 'no' ? 'Recording: this site can’t be caught.' : '';
 }
 
-const CODECS = { avc: 'H.264', hev: 'HEVC', hvc: 'HEVC', av0: 'AV1', vp0: 'VP9', vp8: 'VP8' };
-const codecName = (codec) => CODECS[(codec || '').slice(0, 3)] || codec || '';
 
 function renderStatus(c) {
   const rec = c.st;
@@ -1145,30 +1144,12 @@ function renderStatus(c) {
   let other = ''; // the link to the other way of recording
   let cls = 'dot';
   if (rec) {
-    if (sum?.complete && !rec.improving) {
-      text = 'Complete: every second recorded';
-      cls = 'dot done';
-    } else if (rec.reason) {
-      text = REASONS[rec.reason] || 'Paused';
-      cls = 'dot pause';
-    } else {
-      const doing = rec.method === 'catch' ? 'Catching' : 'REC';
-      text = rec.max ? 'Catching on Auto pace' : rec.rate !== 1 ? `${doing} at ${rec.rate}x, following the timeline` : `${doing}, following the timeline`;
-      cls = 'dot rec';
-    }
-    const notes = [howLine(rec, v)];
-    if (rec.room) notes.push(`This private window has room for about ${bytesText(rec.room.left)} more, and the rest of this video needs about ${bytesText(rec.room.need)}. Save now to keep what is in, or catch it in a normal window.`);
-    if (rec.improving) notes.push('Every second is in. The parts that came smaller are being asked for again.');
-    else if (rec.refused && !sum?.complete) {
-      notes.push('This player won’t send a skipped part twice. Reload the page and press Record: it carries on from here.');
-      other = 'Reload page';
-    }
-    else if (rec.stuck) notes.push('The player has stopped loading here. Press 1x and let it play on.');
-    if (rec.resumed && rec.summary?.recorded > 0) notes.push('Continuing your earlier recording.');
-    if (rec.audio === 'off') notes.push('No audio track: recording video only.');
-    if (rec.skippedRatio > 0.1 && rec.rate > 1) notes.push('Frames are dropping at this speed; a lower speed gives a cleaner copy.');
-    if (rec.holdAuto && sum?.complete) notes.push('Auto-save waits while Trim is on.');
-    sub = notes.filter(Boolean).join(' ');
+    // The words are shared with the hub's card (kit/rec-status.js).
+    ({ text, cls } = recLine(rec, sum));
+    if (!rec.improving && rec.refused && !sum?.complete) other = 'Reload page';
+    // Running out of room in a private window: free what is not a recording.
+    else if (rec.room) other = 'Free up space';
+    sub = [howLine(rec, v), ...recNotes(rec, sum)].filter(Boolean).join(' ');
   } else if (c.w && !v) {
     text = 'Waiting for this clip to come back';
     sub = 'It records on by itself when the clip plays here again. Save keeps what is recorded so far.';
@@ -1199,7 +1180,7 @@ function renderStatus(c) {
   setText($('statusText'), text);
   setText($('statusSub'), sub);
   setText($('howSwitch'), other);
-  $('howSwitch').dataset.act = other === 'Reload page' ? 'reload' : 'how';
+  $('howSwitch').dataset.act = other === 'Reload page' ? 'reload' : other === 'Free up space' ? 'free' : 'how';
   show($('howSwitch'), !!other);
   show($('statusRow'), !!sub);
 }
@@ -1505,7 +1486,7 @@ function renderControls(c) {
   }
   renderPaceNote(c);
   autoEnded(c);
-  const cont = !rec && !c.w ? matchingSession(c.v) : null;
+  const { cont } = unfinishedFor(c);
   const sound = isSound(c);
   outputKind(sound, c);
   $('size').disabled = !!rec || !!cont || !!c.w;
@@ -1561,7 +1542,7 @@ function renderActions(c) {
   const rec = c.st;
   const v = c.v;
   const box = $('actions');
-  const cont = !rec && !c.w ? matchingSession(v) : null;
+  const { cont, over } = unfinishedFor(c);
   const saving = !!rec?.saving || jobsFor(c).some((j) => activeJob(j) && !j.direct);
   const live = rec || c.w;
   const trimming = !!live && canTrim(c) && trimOf(c).on;
@@ -1569,7 +1550,8 @@ function renderActions(c) {
   const catching = (cont ? cont.method || 'rec' : howFor(v)) === 'catch';
   const sound = isSound(c) || $('size').value.startsWith('a-');
   const unreadable = !live && !!v && S.errors.get(`${c.frameId}:${v.id}`)?.code === 'tabsound';
-  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, loaded(v), v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0, catching, sound, !!v?.audio, unreadable, rec?.method]);
+  const start = catching ? (sound ? 'Catch audio' : 'Catch video') : sound ? 'Record audio' : 'Record';
+  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, loaded(v), v?.drm, cont?.id, over?.id, cont ? Math.floor(cont.recorded) : 0, catching, sound, !!v?.audio, unreadable, rec?.method]);
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     if (live) {
@@ -1593,7 +1575,7 @@ function renderActions(c) {
       go.onclick = () => tabSound(c);
       box.replaceChildren(go);
     } else {
-      const label = cont ? `${catching ? 'Continue catching' : 'Continue recording'} (${clock(cont.recorded)} done)` : catching ? (sound ? 'Catch audio' : 'Catch video') : sound ? 'Record audio' : 'Record';
+      const label = cont ? `${catching ? 'Continue catching' : 'Continue recording'} (${clock(cont.recorded)} done)` : start;
       const switched = box.dataset.how != null && box.dataset.how !== String(catching) && box.dataset.card === c.key;
       box.dataset.how = String(catching);
       box.dataset.card = c.key;
@@ -1603,19 +1585,25 @@ function renderActions(c) {
         S.errors.delete(`${c.frameId}:${v.id}`);
         S.open = c.key;
         S.openByUser = true;
-        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), how: howFor(v) });
+        toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, ...(over ? { fresh: true } : {}), ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), how: howFor(v) });
       };
       box.replaceChildren(go);
     }
   }
   const row = $('continueRow');
-  if (cont) {
+  if (cont || over) {
     show(row, true);
-    if (row.dataset.id !== `${c.key}|${cont.id}`) {
-      row.dataset.id = `${c.key}|${cont.id}`;
-      const over = el('button', { className: 'link', textContent: 'start over instead' });
-      over.onclick = () => toFrame(c.frameId, { type: 'record', videoId: v.id, size: $('size').value, fresh: true, ...namesOf(S.model?.list.find((x) => x.key === c.key) || c), how: howFor(v) });
-      row.replaceChildren('An unfinished recording of this video exists. ', over);
+    const id = `${c.key}|${(cont || over).id}|${cont ? 'cont' : start}`;
+    if (row.dataset.id !== id) {
+      row.dataset.id = id;
+      const link = el('button', { className: 'link', textContent: cont ? 'start over instead' : 'continue instead' });
+      link.onclick = () => {
+        if (cont) S.fresh.set(c.key, cont.id);
+        else S.fresh.delete(c.key);
+        render();
+      };
+      if (cont) row.replaceChildren('An unfinished recording of this video exists. ', link);
+      else row.replaceChildren(`New recording. The unfinished one (${clock(over.recorded)}) is replaced when you press ${start}. `, link);
     }
   } else {
     show(row, false);
@@ -1879,9 +1867,11 @@ function updateJobRow(node, j, c) {
   const active = activeJob(j);
   // Writing has its own share (the browser's bytes written), when it reports one.
   const share = j.phase === 'writing' ? j.wpct : j.phase === 'building' || j.phase === 'downloading' ? j.pct : null;
-  const pct = share != null ? `${Math.round(share * 100)}%` : active ? '…' : '';
+  const waits = j.phase === 'waiting';
+  const pct = share != null ? `${Math.round(share * 100)}%` : active && !waits ? '…' : '';
   let phase = {
     start: 'starting',
+    waiting: j.group ? 'waiting: too big for one file in a private window, in parts' : waitingText(j).replace(/^W/, 'w'),
     building: 'building the MP4',
     downloading: j.fellBack ? 'the browser was refused; fetching it through the extension' : 'downloading',
     writing: 'writing the file',
@@ -1901,7 +1891,7 @@ function updateJobRow(node, j, c) {
   }
   setText(node.pct, pct);
   show(node.cancel, active && !isStuck);
-  show(node.bar, active);
+  show(node.bar, active && !waits);
   node.bar.classList.toggle('busy', active && share == null);
   node.bar.firstChild.style.width = `${Math.max(2, Math.round((share || 0) * 100))}%`;
   show(node.warn, isStuck);
@@ -1920,6 +1910,10 @@ function updateJobRow(node, j, c) {
   if (j.phase === 'saved' && j.downloadId != null) {
     link = 'Show';
     node.action = () => chrome.downloads.show(j.downloadId);
+  } else if (j.phase === 'error' && j.held) {
+    // Its built file is kept: Try again only writes it.
+    link = 'Try again';
+    node.action = () => toSw({ op: 'retry-job', jobId: j.jobId });
   } else if ((j.phase === 'cancelled' || j.phase === 'error') && !j.direct && c.sessionId) {
     link = 'Save again';
     node.action = () => toFrame(c.frameId, { type: 'save', sessionId: c.sessionId });
@@ -2632,6 +2626,14 @@ function wire() {
       toSw({ op: 'reload-page', tabId });
       return;
     }
+    if ($('howSwitch').dataset.act === 'free') {
+      toast('Freeing up space…');
+      toSw({ op: 'free-space' }).then(
+        (r) => toast(freedLine(r)),
+        () => toast(freedLine(null)),
+      );
+      return;
+    }
     S.how = S.how === 'rec' ? 'catch' : 'rec';
     chrome.storage.local.set({ [HOW_KEY]: S.how }).catch(() => {});
     render();
@@ -2672,7 +2674,16 @@ async function readCommands() {
   $('hovBtn').title = `Hover mode: catch previews${S.commands['hover-mode'] ? ` (${S.commands['hover-mode']})` : ''}`;
 }
 
-// The page's viewport, from the host (asked for once, answered on resize).
+// The page's viewport: in the frame's address from the host (content/
+// dock-host.js); asked for only if it is missing. Fresh ones come on resize.
+function viewportGiven() {
+  const q = new URLSearchParams(location.search);
+  const w = Number(q.get('vw'));
+  const h = Number(q.get('vh'));
+  if (!(w > 0 && h > 0)) return null;
+  return { w, h, vvh: Number(q.get('vvh')) || h, fs: q.get('fs') === '1' };
+}
+
 function viewportOnce(ms = 400) {
   return new Promise((resolve) => {
     const t = setTimeout(() => resolve(null), ms);
@@ -2689,22 +2700,28 @@ function viewportOnce(ms = 400) {
 
 async function init() {
   applyTokens();
+  // Everything the first paint needs is asked for at once. Each answer comes
+  // through the browser's main thread, and on a phone, one after another,
+  // they added up to a wait you could see before the dock appeared.
+  win = createWindow({ tabId, root: document.documentElement, win: $('win'), pill: $('pill'), probe: $('probe') });
+  const gotP = chrome.storage.local.get([TRIMS_KEY, HOW_KEY, FOLD_KEY, CTL_KEY, 'update']).catch(() => null);
+  const hoverP = toSw({ op: 'hover-state', tabId }).then(
+    (r) => !!r?.on,
+    () => null, // worker starting
+  );
+  const vpP = Promise.resolve(viewportGiven() || viewportOnce());
+  const typedP = loadTyped();
   S.settings = await getSettings().catch(() => withDefaults(null));
   applyTheme(document.documentElement, S.settings);
-  await loadTyped();
-  try {
-    const got = await chrome.storage.local.get([TRIMS_KEY, HOW_KEY, FOLD_KEY, CTL_KEY, 'update']);
-    chrome.storage.local.remove(OLD_MAX_KEY).catch(() => {});
+  const [got, vp, hover] = await Promise.all([gotP, vpP, hoverP, typedP]);
+  chrome.storage.local.remove(OLD_MAX_KEY).catch(() => {});
+  if (got) {
     S.procFold = !!got[FOLD_KEY];
     S.ctlOpen = !!got[CTL_KEY];
     S.how = got[HOW_KEY] || 'catch';
     for (const [id, t] of Object.entries(got[TRIMS_KEY] || {})) S.trims.set(id, { ...t, on: false });
     S.update = got.update || null;
-  } catch {
-    /* none yet */
   }
-  win = createWindow({ tabId, root: document.documentElement, win: $('win'), pill: $('pill'), probe: $('probe') });
-  const vp = await viewportOnce();
   if (vp) win.viewport(vp);
   await win.init(byItself ? { ...S.settings, dock: { ...S.settings.dock, startMin: true } } : S.settings);
   addEventListener('pointerdown', () => (byItself = false), { capture: true, once: true });
@@ -2736,11 +2753,7 @@ async function init() {
       for (const x of r?.live || []) if (x.cardKey) S.tabSound.set(x.cardKey, x.sessionId);
     })
     .catch(() => {});
-  try {
-    S.hover = !!(await toSw({ op: 'hover-state', tabId }))?.on;
-  } catch {
-    /* worker starting */
-  }
+  if (hover != null) S.hover = hover;
   render();
   if (!win.min) arrive();
   requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage({ reddot: 'ready' }, '*')));

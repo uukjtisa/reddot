@@ -3,7 +3,7 @@
   "version": "1.4.0",
   "private": true,
   "type": "module",
-  "description": "A universal media downloader for Chrome: records or copies the videos and sound a page plays, from inside the page, and saves its images at full size.",
+  "description": "A universal media downloader for Chromium browsers (Manifest V3): records or copies the videos and sound a page plays, from inside the page, and saves its images at full size.",
   "license": "GPL-3.0-only",
   "scripts": {
     "test": "node --test tests/unit/*.test.mjs",

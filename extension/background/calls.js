@@ -243,6 +243,10 @@ async function begin({ tabId, typed = '', size = '', mic = false, seen = Date.no
 }
 
 // The click the browser wanted. True when it started a waiting recording.
+// Whether a Record call is waiting for this tab's click (read alongside the
+// sound's, so the click costs one wait, not two: service-worker.js clickIcon).
+export const callWaiting = async (tabId) => !!(await sessionValue(WAIT(tabId)));
+
 export async function callClick(tabId) {
   const wait = await sessionValue(WAIT(tabId));
   if (!wait) return false;
