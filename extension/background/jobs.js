@@ -175,13 +175,15 @@ export async function dropJob(jobId) {
 // sound: the video is known to have sound, so a copy without any is refused
 // instead of saved.
 // file: the file's name as the dock shows it (Settings > File name).
-export async function startFastpath(candidate, { title, file = '', tabId = null, duration = null, referrer = '', sound = false, thumb = '' } = {}) {
+// tags: what the page's player says (artist, album, cover); output: 'mp3'
+// or 'audio' for a sound copy (the card's Output), null for the setting.
+export async function startFastpath(candidate, { title, file = '', tabId = null, duration = null, referrer = '', sound = false, thumb = '', tags = null, output = null } = {}) {
   const running = Object.values(await jobsNow()).find((j) => j.candKey === candidate.key && !ENDED.has(j.phase));
   if (running) return running.jobId;
   const jobId = crypto.randomUUID();
   const site = hostOf(referrer || candidate.url);
   const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', site, file, name: title || '', thumb, from: tabId };
-  const again = { candidate, title, file, tabId, duration, referrer, sound };
+  const again = { candidate, title, file, tabId, duration, referrer, sound, thumb, tags, output };
   await setJob(jobId, { ...base, phase: 'downloading', pct: 0, started: Date.now(), again });
   // RedDot fetches a plain file itself. A browser download can't name the page
   // it comes from, and what it gets then is the site's error page, saved as a
@@ -207,8 +209,49 @@ export async function startFastpath(candidate, { title, file = '', tabId = null,
   const rule = how.way === 'named' ? await sendReferrer(how.urls, referrer).catch(() => null) : null;
   await ensureSink();
   await setJob(jobId, { ...base, rules: rule == null ? [] : [rule], phase: 'start', pct: 0 });
-  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, duration: base.duration, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site });
+  broadcast({ to: 'sink', op: 'fastpath', jobId, kind: candidate.kind, url: how.url, from: candidate.url, audioUrl: candidate.audioUrl || null, duration: base.duration, sound: !!(sound || candidate.sound), only: candidate.loose === 'sound' || candidate.video === false ? 'sound' : null, title, file, ext: candidate.audioUrl ? 'mp4' : copyExt(candidate), site, name: title || '', referrer, thumb, tags: tags ? { ...tags, link: referrer || '' } : { link: referrer || '' }, output });
   return jobId;
+}
+
+// Images (sink/images.js): one save, and one row, for every image picked.
+// items: what content/images.js made of each (the addresses to try, or its
+// bytes). multi: a page's pick, saved into a folder of its own.
+export async function startImages({ items = [], multi = false, page = '', pageTitle = '', tabId = null }) {
+  if (!items.length) return { error: 'No images to save' };
+  const jobId = crypto.randomUUID();
+  const site = hostOf(page);
+  const n = items.length;
+  const name = n === 1 ? items[0].name || `Image from ${site || 'this page'}` : `${n} images`;
+  // The page's address as Referer: image hosts turn away a request from nowhere.
+  const urls = [...new Set(items.flatMap((x) => x.tries || []).filter((u) => /^https?:/.test(u)))];
+  const rule = urls.length ? await sendReferrer(urls, page).catch(() => null) : null;
+  await setJob(jobId, { sessionId: null, direct: true, kind: 'images', title: name, name, site, tabId, referrer: page, count: n, phase: 'downloading', pct: 0, started: Date.now(), rules: rule == null ? [] : [rule] });
+  await ensureSink();
+  broadcast({ to: 'sink', op: 'images', jobId, items, multi, page, pageTitle, site });
+  return { jobId };
+}
+
+// The sink saved them (or some): the row says where.
+export async function imagesDone({ jobId, path = '', bytes = 0, saved = 0, failed = 0, error = '' }) {
+  const job = (await jobsNow())[jobId];
+  if (!job || job.phase === 'cancelled') return;
+  if (!saved) {
+    await setJob(jobId, { phase: 'error', message: error || 'None of the images could be saved.' });
+    return;
+  }
+  await remember({ ...job, jobId, folder: false }, null, path, bytes);
+  await setJob(jobId, { phase: 'saved', path, bytes, pct: 1, saved, failed, message: failed ? `${failed} could not be saved` : '' });
+}
+
+// A file that goes with a saved one (a sound's cover), written by the
+// browser without a row of its own; a failure only leaves it out.
+export async function sideFile({ url, filename, saveAs = false }) {
+  if (!caps.downloads) {
+    await ensureSink();
+    await chrome.runtime.sendMessage({ to: 'sink', op: 'anchor', url, filename }).catch(() => null);
+    return;
+  }
+  await chrome.downloads.download({ url, filename, conflictAction: 'uniquify', saveAs: !!saveAs && !caps.mobile }).catch(() => {});
 }
 
 // The browser's download of a plain file was refused (often a hotlink or

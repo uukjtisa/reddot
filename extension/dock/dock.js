@@ -14,7 +14,7 @@
 import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme, watchSystem } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, withDefaults } from '../kit/settings.js';
-import { clock, sameVideo, streamKey, titleFromUrl, copyExt, partSuffix, fileBase, siteOf, outputName } from '../kit/names.js';
+import { clock, sameVideo, streamKey, titleFromUrl, copyExt, partSuffix, fileBase, siteOf, outputName, soundBase, SOUND_EXT } from '../kit/names.js';
 import { classify, listed, meaningful } from '../kit/shapes.js';
 import { shortUrl } from '../kit/links.js';
 import { platform } from '../kit/platform.js';
@@ -23,6 +23,7 @@ import { copyKey, requestKind } from '../kit/media-id.js';
 import { assignStreams, leftOver } from '../kit/match.js';
 import { processing, running, paintRows, watchStill, ENDED, size as bytesText } from '../kit/processing.js';
 import { createLoose } from './loose.js';
+import { createImages } from './images.js';
 import { createCall } from './call.js';
 import { createWindow } from './window.js';
 
@@ -72,6 +73,8 @@ const S = {
   autoSaid: new Set(), // sessions told that Auto stopped
   frames: new Map(), // frameId -> { videos, waiting, manifests, shape, frameUrl, at }
   status: new Map(), // sessionId -> { ...status, frameId, at }
+  tabSound: new Map(), // card key -> sessionId of the tab's sound recorded for it (background/tab-sound.js)
+  soundWait: null, // the card whose tab-sound recording waits for a click on the icon
   open: null, // key of the open card
   openByUser: false,
   errors: new Map(), // `${frameId}:${videoId}` -> { message, sig }
@@ -267,6 +270,8 @@ function nameInfo(c) {
     height: v.height,
     who: v.who,
     page: S.pageTitle || '',
+    artist: v.artist || '',
+    album: v.album || '',
   };
 }
 // A name made of parts, for a video the page says nothing about.
@@ -274,9 +279,12 @@ const autoName = (c) => fileBase(S.settings.save.unnamed, nameInfo(c));
 // The name box's text until something is typed in it.
 const untypedName = (c) => (c.unnamed && (c.v || c.facts) ? autoName(c) : c.detected || '');
 const boxName = (c) => typedFor(c) || untypedName(c);
-// The file's name, without its ending.
-function fileOf(c) {
+// The file's name, without its ending. size: the Output it is saved with
+// (a video saved as Audio only is a sound file, and named like one).
+function fileOf(c, size = $('size').value) {
   const typed = typedFor(c);
+  // Sound: Artist - Title (Settings, File name, for audio).
+  if ((isSound(c) || String(size || '').startsWith('a-')) && (c.v || c.facts)) return soundBase(S.settings.save, { ...nameInfo(c), name: typed || c.detected || '' });
   if (!typed && c.unnamed && (c.v || c.facts)) return autoName(c);
   if (!c.v && !c.facts) {
     const s = c.sessionId ? sessionById(c.sessionId) : null;
@@ -284,7 +292,7 @@ function fileOf(c) {
   }
   return fileBase(S.settings.save.named, { ...nameInfo(c), name: typed || c.detected });
 }
-const namesOf = (c) => ({ name: boxName(c), file: fileOf(c), unnamed: !!c.unnamed });
+const namesOf = (c, size) => ({ name: boxName(c), file: fileOf(c, size), unnamed: !!c.unnamed });
 
 // ------------------------------------------------------------ messaging
 
@@ -312,9 +320,25 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     case 'rec-error': {
       if (!fromTab) return;
       const v = (S.frames.get(sender.frameId)?.videos || []).find((x) => x.id === msg.videoId);
-      S.errors.set(`${sender.frameId}:${msg.videoId}`, { message: msg.message, sig: videoSig(v) });
+      S.errors.set(`${sender.frameId}:${msg.videoId}`, { message: msg.message, code: msg.code || '', sig: videoSig(v) });
       break;
     }
+    // A tab's sound, recorded in the sink for one card (Continue anyway).
+    case 'sound-status':
+      if (msg.tabId !== tabId || !msg.sessionId) return;
+      if (msg.state === 'stopped') {
+        S.status.delete(msg.sessionId);
+        for (const [k, id] of S.tabSound) if (id === msg.sessionId) S.tabSound.delete(k);
+      } else {
+        S.status.set(msg.sessionId, { ...msg, frameId: 0, at: Date.now() });
+        if (msg.cardKey) S.tabSound.set(msg.cardKey, msg.sessionId);
+      }
+      break;
+    case 'tab-sound':
+      if (msg.tabId !== tabId) return;
+      S.soundWait = msg.waiting ? msg.cardKey || null : null;
+      if (msg.error) toast(msg.error);
+      break;
     case 'job':
       noteJob(msg);
       break;
@@ -590,7 +614,10 @@ function buildModel() {
   // A caught preview always has a card, wherever it is on the page.
   const shownIds = new Set(cards.map((v) => `v:${v.frameId}:${v.id}`));
   for (const v of all) if (S.caught.has(`v:${v.frameId}:${v.id}`) && !shownIds.has(`v:${v.frameId}:${v.id}`)) cards.push(v);
-  const list = cards.map((v) => ({ key: `v:${v.frameId}:${v.id}`, v, frameId: v.frameId, sessionId: v.sessionId || null }));
+  const list = cards.map((v) => {
+    const key = `v:${v.frameId}:${v.id}`;
+    return { key, v, frameId: v.frameId, sessionId: v.sessionId || S.tabSound.get(key) || null };
+  });
   const shown = new Set(list.map((c) => c.sessionId).filter(Boolean));
   for (const [frameId, f] of S.frames) {
     for (const w of f.waiting || []) {
@@ -626,7 +653,11 @@ function assignCandidates(list, all) {
   for (const [key, cands] of found) if (cards.has(key)) cards.get(key).cands = cands;
 }
 
-const usable = (c) => !!c.st || !!c.w || (!!c.v && c.v.width > 0 && !c.v.drm);
+// Ready to record: a video once it shows a picture, sound once it has loaded.
+const loaded = (v) => !!v && (v.width > 0 || (!!v.audio && v.ready >= 1));
+const usable = (c) => !!c.st || !!c.w || (loaded(c.v) && !c.v.drm);
+// A card for sound with no picture: a sound player, or a recording of one.
+const isSound = (c) => (c.v ? !!c.v.audio : !!(c.sessionId && sessionById(c.sessionId)?.output && !sessionById(c.sessionId)?.out));
 const onScreen = (c) => !!c.v && c.v.vis >= 0.5;
 
 // One card open at a time. A card the user opened stays open while it
@@ -668,8 +699,11 @@ function matchingSession(v) {
 
 // What Record will do with this video: 'catch' its pieces or 'rec' (film it).
 // null: it cannot be caught as things are, so a started one decides.
+// Sound only (a sound player, or Output: Audio only) needs no resizing, so
+// it can be caught like Same as source.
+const plainOut = () => $('size').value === 'source' || $('size').value.startsWith('a-');
 function howFor(v) {
-  if (S.how === 'rec' || $('size').value !== 'source') return 'rec';
+  if (S.how === 'rec' || !plainOut()) return 'rec';
   return v?.catch === 'yes' ? 'catch' : null;
 }
 
@@ -738,17 +772,19 @@ function setTyped(c, name) {
   }
 }
 
-// The pills on a card header: its state, then CAUGHT, ROUGH and DIRECT.
+// The pills on a card header: AUDIO on a sound player, its state, then
+// CAUGHT, ROUGH and DIRECT.
 function cardPills(c) {
   const sum = cardSummary(c);
   const pills = [];
+  if (isSound(c)) pills.push(['', 'AUDIO']);
   if (c.caught) pills.push(['caught', 'CAUGHT']);
   if (c.st && !c.st.reason) pills.push(['rec', 'REC']);
   else if (c.st && sum?.complete) pills.push(['done', 'COMPLETE']);
   else if (c.st) pills.push(['pause', 'PAUSED']);
   else if (c.w) pills.push(['pause', 'WAITING']);
   else if (c.v?.drm) pills.push(['', 'DRM']);
-  else if (c.v && !c.v.width) pills.push(['', 'LOADING']);
+  else if (c.v && !loaded(c.v)) pills.push(['', 'LOADING']);
   else if (!c.caught) pills.push(['ready', 'READY']);
   if (c.caught && S.hover && S.settings.hover.hold && c.v && !c.v.paused && !S.lit.has(c.key)) pills.push(['held', 'HELD']);
   if (sum?.rough?.length || (!c.st && finishedFor(c.v))) pills.push(['rough', 'ROUGH']);
@@ -760,12 +796,26 @@ function cardSub(c) {
   const v = c.v;
   const sum = cardSummary(c);
   if (!v) return sum ? `not on the page now · ${clock(sum.recorded)} recorded` : 'not on the page now';
+  if (v.audio) return soundSub(v, sum);
   if (v.drm) return 'cannot be recorded';
   if (!v.width) return 'turns ready by itself';
   const size = `${v.width}x${v.height}`;
   if (sum?.duration) return `${size} · ${Math.min(100, Math.floor((sum.recorded / sum.duration) * 100))}% recorded`;
   if (sum?.recorded) return `${size} · ${clock(sum.recorded)} recorded`;
   return v.live ? `${size} · live` : size;
+}
+
+// A sound player's line: who it is by, then what RedDot has of it, or its
+// kind (MP3, M4A…) when the address says.
+function soundSub(v, sum) {
+  let what = '';
+  if (v.drm) what = 'locked';
+  else if (!loaded(v)) what = 'turns ready by itself';
+  else if (sum?.duration) what = `${Math.min(100, Math.floor((sum.recorded / sum.duration) * 100))}% recorded`;
+  else if (sum?.recorded) what = `${clock(sum.recorded)} recorded`;
+  else if (v.live) what = 'live';
+  else what = (SOUND_EXT.exec(v.src || '')?.[1] || '').toUpperCase().replace('OGA', 'OGG');
+  return [v.artist, what].filter(Boolean).join(' · ') || 'sound';
 }
 
 function cardLength(c) {
@@ -840,7 +890,10 @@ function makeCard(key) {
   e.chev = el('span', { className: 'chev', textContent: '▶' });
   e.mini = el('div', { className: 'mini' });
   e.slot = el('div');
-  e.head.append(el('span', { className: 'thumbwrap' }, e.img, e.ph, e.dur), el('span', { className: 'card-text' }, e.name, e.pills), e.chev);
+  e.cover = el('span', { className: 'acover', ariaHidden: 'true' }, el('i'));
+  e.cover.hidden = true;
+  e.wrap = el('span', { className: 'thumbwrap' }, e.img, e.ph, e.cover, e.dur);
+  e.head.append(e.wrap, el('span', { className: 'card-text' }, e.name, e.pills), e.chev);
   e.root.append(e.head, e.mini, el('div', { className: 'cb' }, e.slot));
   e.head.onclick = () => {
     // A held entry (phone) does not also open or close.
@@ -924,9 +977,25 @@ function updateCard(e, c) {
   setText(e.dur, len);
   show(e.dur, !!len);
   const thumb = c.v ? S.thumbs.get(`${c.frameId}:${c.v.id}`)?.url : sessionById(c.sessionId)?.thumb;
-  if (thumb && e.img.getAttribute('src') !== thumb) e.img.src = thumb;
-  show(e.img, !!thumb);
-  show(e.ph, !thumb);
+  const sound = isSound(c);
+  e.wrap.classList.toggle('athumb', sound);
+  show(e.cover, sound);
+  if (sound) {
+    // The cover is the player's own picture (an address), never a frame.
+    const art = c.v?.cover || sessionById(c.sessionId)?.tags?.cover || '';
+    if (e.cover.dataset.url !== art) {
+      e.cover.dataset.url = art;
+      e.cover.style.backgroundImage = art ? `url(${JSON.stringify(art)})` : '';
+      e.cover.classList.toggle('none', !art);
+      e.cover.firstChild.textContent = art ? '' : '♪';
+    }
+    show(e.img, false);
+    show(e.ph, false);
+  } else {
+    if (thumb && e.img.getAttribute('src') !== thumb) e.img.src = thumb;
+    show(e.img, !!thumb);
+    show(e.ph, !thumb);
+  }
   const sum = cardSummary(c);
   show(e.mini, !!sum && !sum.partialOnly);
   if (sum && !sum.partialOnly) {
@@ -1004,7 +1073,7 @@ function renderCards(m) {
 }
 
 function eligibleForAll(m) {
-  return m.list.filter((c) => c.v && !c.st && !c.v.paused && c.v.vis >= 0.3 && c.v.width > 0 && !c.v.drm && !c.v.live);
+  return m.list.filter((c) => c.v && !c.st && !c.v.paused && (c.v.audio || c.v.vis >= 0.3) && loaded(c.v) && !c.v.drm && !c.v.live);
 }
 
 // Brings a card into view and stays with it while it unfolds: its buttons are
@@ -1052,7 +1121,11 @@ const REASONS = {
 // How it is being recorded, in one line: the site's own video kept as it
 // comes, or the picture filmed (and why).
 function howLine(rec, v) {
-  if (rec.method === 'catch') return rec.mixed && !rec.improving ? 'The site’s own video. Its quality changed on the way, so saving takes longer.' : 'The site’s own video, no quality loss.';
+  if (rec.method === 'catch') {
+    // Sound only: a sound player's, or a video's whose Output asked for it.
+    const what = rec.output || v?.audio ? 'sound' : 'video';
+    return rec.mixed && !rec.improving ? `The site’s own ${what}. Its quality changed on the way, so saving takes longer.` : `The site’s own ${what}, no quality loss.`;
+  }
   if (rec.size && rec.size !== 'source') return '';
   if (S.how === 'rec') return ''; // as asked
   if (v?.catch === 'reload') return 'Recording: reload the page to catch this one.';
@@ -1100,20 +1173,24 @@ function renderStatus(c) {
     text = 'Waiting for this clip to come back';
     sub = 'It records on by itself when the clip plays here again. Save keeps what is recorded so far.';
     cls = 'dot pause';
+  } else if (v?.drm && v.audio) {
+    text = 'Locked music';
+    sub = 'This site locks its music. Continue anyway records the sound the tab plays, as it plays.';
   } else if (v?.drm) {
     text = 'DRM-protected video';
     sub = 'Chrome only lets extensions see black frames for this one, so it cannot be recorded.';
-  } else if (v && !v.width) {
+  } else if (v && !loaded(v)) {
     text = 'Loading…';
-    sub = 'This turns Ready by itself once the video shows a picture.';
+    sub = v.audio ? 'This turns Ready by itself once the sound has loaded.' : 'This turns Ready by itself once the video shows a picture.';
     cls = 'dot hollow';
   } else {
     text = 'Ready';
-    if ($('size').value === 'source' && v?.catch === 'yes') {
+    const sound = v?.audio || $('size').value.startsWith('a-');
+    if (plainOut() && v?.catch === 'yes') {
       const film = S.how === 'rec';
-      sub = film ? 'Will record the picture as it plays' : 'Will catch the site’s own video, no quality loss';
+      sub = film ? (sound ? 'Will record the sound as it plays' : 'Will record the picture as it plays') : sound ? 'Will catch the site’s own sound, no quality loss' : 'Will catch the site’s own video, no quality loss';
       other = film ? 'Catch instead' : 'Record instead';
-    } else if ($('size').value === 'source' && v?.catch === 'reload' && S.how !== 'rec') {
+    } else if (plainOut() && v?.catch === 'reload' && S.how !== 'rec') {
       sub = 'This page was opened before RedDot, so it can’t catch the site’s own video yet.';
       other = 'Reload page';
     }
@@ -1366,7 +1443,7 @@ function renderTrim(c) {
   for (const i of [$('tinS'), $('tinE')]) if (document.activeElement !== i) i.value = clock(t[i.dataset.h]);
   const missing = missingIn(cardSummary(c), t.s, t.e);
   setText($('tsum'), `Part is ${clock(t.e - t.s)} long · ${missing > 0.5 ? `${clock(missing)} of it not recorded yet` : 'all of it recorded'}`);
-  setText($('tsave').querySelector('b'), outputName(fileOf(c), { suffix: partSuffix({ from: t.s, to: t.e }), folder: '' }));
+  setText($('tsave').querySelector('b'), outputName(fileOf(c), { suffix: partSuffix({ from: t.s, to: t.e }), folder: '', ext: outExt(c) }));
   const html = t.parts.join('|');
   if ($('parts').dataset.h !== html) {
     $('parts').dataset.h = html;
@@ -1429,13 +1506,55 @@ function renderControls(c) {
   renderPaceNote(c);
   autoEnded(c);
   const cont = !rec && !c.w ? matchingSession(c.v) : null;
+  const sound = isSound(c);
+  outputKind(sound, c);
   $('size').disabled = !!rec || !!cont || !!c.w;
   const src = $('size').querySelector('option[value="source"]');
-  setText(src, c.v?.width ? `Same as source (${c.v.width}x${c.v.height})` : 'Same as source');
+  if (src) setText(src, c.v?.width ? `Same as source (${c.v.width}x${c.v.height})` : 'Same as source');
+  const out = $('size').value;
+  const kind = keepsOwn(c) ? 'The site’s own sound, no loss' : 'M4A';
   let note = 'MP4';
-  if (rec?.out) note = `${rec.out.w}x${rec.out.h} · ${codecName(rec.codec)}${rec.hw ? ' · hardware' : ''} · MP4`;
+  const beside = S.settings.media?.coverFile ? ', cover .jpg beside it' : '';
+  if (sound) note = out === 'a-mp3' ? `MP3 · cover and tags in the file${beside}` : `${kind} · cover and tags in the file${beside}`;
+  else if (out === 'a-src') note = `${kind} · only the sound, with cover and tags`;
+  else if (out === 'a-mp3') note = 'MP3 · only the sound, encoded again, with cover and tags';
+  else if (rec?.out) note = `${rec.out.w}x${rec.out.h} · ${codecName(rec.codec)}${rec.hw ? ' · hardware' : ''} · MP4`;
   else if (cont) note = 'Continuing keeps the earlier recording’s size · MP4';
   setText($('sizeNote'), note);
+}
+
+// The file a recording becomes: MP4, or sound (Output). A recording's sound
+// is AAC (M4A); a catch keeps the site's own, which is AAC on most sites.
+function outExt(c) {
+  const out = $('size').value;
+  if (out === 'a-mp3') return 'mp3';
+  if (isSound(c) || out === 'a-src') return 'm4a';
+  return 'mp4';
+}
+
+// Catching keeps the site's own sound; recording encodes it (AAC, M4A).
+const keepsOwn = (c) => howFor(c.v) === 'catch';
+
+// Output lists what fits the card: sizes plus "Sound only" for a video, only
+// the sound's two ways for a sound player. Each kind remembers its pick.
+let videoOpts = null;
+function outputKind(sound, c) {
+  const box = $('size');
+  videoOpts ||= [...box.children];
+  const kind = sound ? 'sound' : 'video';
+  const label = sound ? (keepsOwn(c) ? 'As sent' : 'M4A') : '';
+  if (box.dataset.kind === kind && (!sound || box.dataset.label === label)) return;
+  if (box.dataset.kind === 'video') S.videoOut = box.value;
+  else if (box.dataset.kind === 'sound') S.soundOut = box.value;
+  box.dataset.kind = kind;
+  box.dataset.label = label;
+  if (sound) {
+    box.replaceChildren(el('option', { value: 'a-src', textContent: label, title: keepsOwn(c) ? 'The sound as the site sent it: nothing encoded again' : 'The sound as it plays, as AAC' }), el('option', { value: 'a-mp3', textContent: 'MP3', title: 'Encoded once as MP3 (256 kbit/s), for players that need it' }));
+    box.value = S.soundOut || (S.settings.media?.sound === 'mp3' ? 'a-mp3' : 'a-src');
+  } else {
+    box.replaceChildren(...videoOpts);
+    box.value = S.videoOut || S.settings.rec.size || 'source';
+  }
 }
 
 function renderActions(c) {
@@ -1448,25 +1567,37 @@ function renderActions(c) {
   const trimming = !!live && canTrim(c) && trimOf(c).on;
   // Catching the site's own video or filming the picture: the button says which.
   const catching = (cont ? cont.method || 'rec' : howFor(v)) === 'catch';
-  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, v?.width > 0, v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0, catching]);
+  const sound = isSound(c) || $('size').value.startsWith('a-');
+  const unreadable = !live && !!v && S.errors.get(`${c.frameId}:${v.id}`)?.code === 'tabsound';
+  const sig = JSON.stringify([c.key, !!live, saving, trimming, !!v, loaded(v), v?.drm, cont?.id, cont ? Math.floor(cont.recorded) : 0, catching, sound, !!v?.audio, unreadable, rec?.method]);
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     if (live) {
       const save = el('button', { className: 'btn primary', textContent: trimming ? 'Save part' : saving ? 'Saving…' : 'Save now', disabled: saving && !trimming });
+      // A tab's sound is recorded in the sink, not by the page.
+      const tab = rec?.method === 'tab';
       save.onclick = () => {
         const cur = S.model?.list.find((x) => x.key === c.key) || c;
-        if (trimming) saveTrimPart(cur);
+        if (tab) toSw({ op: 'tab-sound-act', sessionId: cur.sessionId, act: 'save' });
+        else if (trimming) saveTrimPart(cur);
         else toFrame(cur.frameId, { type: 'save', sessionId: cur.sessionId });
       };
       const stop = el('button', { className: 'btn', textContent: 'Stop' });
-      stop.onclick = () => toFrame(c.frameId, { type: 'stop', sessionId: c.sessionId });
+      stop.onclick = () => (tab ? toSw({ op: 'tab-sound-act', sessionId: c.sessionId, act: 'stop' }) : toFrame(c.frameId, { type: 'stop', sessionId: c.sessionId }));
       box.replaceChildren(save, stop);
+    } else if ((v?.drm && v.audio) || unreadable) {
+      // Locked music (his call, 2026-12-20): a reminder, and a way on that
+      // records what the tab plays. The site's lock is not undone. Sound
+      // another site won't let RedDot read gets the same way on.
+      const go = el('button', { className: 'btn', textContent: unreadable ? 'Record the tab’s sound' : 'Continue anyway', title: 'Records the sound the tab plays, as it plays' });
+      go.onclick = () => tabSound(c);
+      box.replaceChildren(go);
     } else {
-      const label = cont ? `${catching ? 'Continue catching' : 'Continue recording'} (${clock(cont.recorded)} done)` : catching ? 'Catch video' : 'Record';
+      const label = cont ? `${catching ? 'Continue catching' : 'Continue recording'} (${clock(cont.recorded)} done)` : catching ? (sound ? 'Catch audio' : 'Catch video') : sound ? 'Record audio' : 'Record';
       const switched = box.dataset.how != null && box.dataset.how !== String(catching) && box.dataset.card === c.key;
       box.dataset.how = String(catching);
       box.dataset.card = c.key;
-      const go = el('button', { className: `btn rec${catching ? ' catch' : ''}${switched ? ' swap' : ''}`, textContent: label, disabled: !v || !v.width || v.drm });
+      const go = el('button', { className: `btn rec${catching ? ' catch' : ''}${switched ? ' swap' : ''}`, textContent: label, disabled: !loaded(v) || v.drm });
       go.onclick = () => {
         S.recordPresses = (S.recordPresses || 0) + 1; // the e2e tells a missed click from a lost message
         S.errors.delete(`${c.frameId}:${v.id}`);
@@ -1589,12 +1720,48 @@ async function pictureOf(c) {
 async function startCopy(c, cand) {
   // The page playing it is the Referer the video's host expects.
   const referrer = S.frames.get(cand.frameId ?? c.frameId)?.frameUrl || S.frames.get(0)?.frameUrl || '';
-  const res = await toSw({ op: 'fastpath', candidate: cand, title: boxName(c), file: fileOf(c), tabId, duration: cand.duration || c.v?.duration || null, referrer, sound: !!c.v?.sound, thumb: await pictureOf(c) });
+  const t = c.v || {};
+  // A sound player's copy: its Output says MP3 or as sent. A video's copy is
+  // the video, unless its Output asks for only the sound.
+  const out = $('size').value;
+  const output = out === 'a-mp3' ? 'mp3' : isSound(c) || out === 'a-src' ? 'audio' : null;
+  const res = await toSw({ op: 'fastpath', candidate: cand, title: boxName(c), file: fileOf(c), tabId, duration: cand.duration || c.v?.duration || null, referrer, sound: !!c.v?.sound, thumb: await pictureOf(c), tags: { artist: t.artist || '', album: t.album || '', cover: t.cover || '' }, output });
   if (!res?.jobId) return;
   S.jobCard.set(res.jobId, c.key);
   if (!S.jobs.has(res.jobId)) S.jobs.set(res.jobId, { jobId: res.jobId, candKey: cand.key, direct: true, name: boxName(c), phase: 'start', started: Date.now(), seenAt: Date.now() });
   S.moved.set(res.jobId, { pct: 0, phase: 'start', at: Date.now() });
   render();
+}
+
+// ---- a tab's sound (Continue anyway)
+
+async function tabSound(c) {
+  const t = c.v || {};
+  const out = $('size').value === 'a-mp3' ? 'mp3' : 'audio';
+  const res = await toSw({ op: 'tab-sound', tabId, card: { key: c.key, ...namesOf(c), tags: { artist: t.artist || '', album: t.album || '', cover: t.cover || '' }, output: out, link: t.link || S.frames.get(0)?.frameUrl || '' } }).catch(() => null);
+  if (res?.needClick) S.soundWait = c.key;
+  else if (res?.error) toast(res.error);
+  else S.errors.delete(`${c.frameId}:${t.id}`);
+  render();
+}
+
+// The browser hands out a tab's sound only after a click on RedDot itself.
+function renderSoundWait(c) {
+  const box = $('soundWait');
+  const on = S.soundWait === c.key && !c.st;
+  show(box, on);
+  if (!on || box.dataset.on === '1') {
+    if (!on) box.dataset.on = '';
+    return;
+  }
+  box.dataset.on = '1';
+  const cancel = el('button', { className: 'link', textContent: 'Cancel' });
+  cancel.onclick = async () => {
+    await toSw({ op: 'tab-sound-cancel', tabId }).catch(() => {});
+    S.soundWait = null;
+    render();
+  };
+  box.replaceChildren(el('b', { textContent: 'Click the RedDot icon to start. ' }), 'The browser lets RedDot hear a tab only after a click on RedDot itself. ', cancel);
 }
 
 function renderDirect(c) {
@@ -1604,11 +1771,15 @@ function renderDirect(c) {
   // A stream whose player this page can't report on, with copies about that
   // could be it: said, rather than guessed (kit/match.js).
   const unread = !ok.length && !blocked.length && c.v?.srcKind === 'stream' && c.v.prints === null && (S.leftOver || []).some((x) => x.ok);
-  show(box, ok.length > 0 || blocked.length > 0 || unread);
+  // Locked music has no copy to offer: what the site sends is locked.
+  const locked = !!c.v?.drm && !!c.v.audio;
+  show(box, !locked && (ok.length > 0 || blocked.length > 0 || unread));
   if (box.hidden) return;
   // The file a copy is saved as: the card's name (the name box).
   show($('dcSaveAs'), ok.length > 0);
-  if (ok.length) setText($('dcSaveAs').querySelector('b'), outputName(fileOf(c), { ext: copyExt(ok[0]), folder: '' }));
+  // A sound's copy made MP3 (its Output) is named so.
+  const out = $('size').value;
+  if (ok.length) setText($('dcSaveAs').querySelector('b'), outputName(fileOf(c), { ext: out === 'a-mp3' ? 'mp3' : !isSound(c) && out === 'a-src' ? 'm4a' : copyExt(ok[0]), folder: '' }));
   const go = $('dcGo');
   const rows = $('dcRows');
   if (unread) {
@@ -1817,6 +1988,8 @@ function renderBody() {
   renderRough(c);
   renderControls(c);
   renderActions(c);
+  renderSoundWait(c);
+  show($('lockNote'), !!c.v?.drm && !!c.v.audio);
   renderNotes(c);
   renderDirect(c);
   renderJobs(c);
@@ -1839,7 +2012,8 @@ function runGrab() {
   }
   if (Date.now() - g.at < GRAB_WAIT_MS) return;
   S.grab = null;
-  if (!c.st && c.v.width && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size: S.settings.rec.size || 'source', ...namesOf(c), how: S.how === 'rec' ? 'rec' : null });
+  const size = c.v.audio ? (S.settings.media?.sound === 'mp3' ? 'a-mp3' : 'a-src') : S.settings.rec.size || 'source';
+  if (!c.st && loaded(c.v) && !c.v.drm) toFrame(c.frameId, { type: 'record', videoId: c.v.id, size, ...namesOf(c, size), how: S.how === 'rec' ? 'rec' : null });
 }
 
 // ------------------------------------------------------------ other blocks
@@ -2077,6 +2251,7 @@ function renderHoverBar() {
 }
 
 const renderLoose = createLoose(S, { $, el, setText, show, clock, keyedChildren, makeJobRow, updateJobRow, jobsFor, runningCopy, startCopy, toSw, render });
+const renderImages = createImages(S, { $, el, setText, show, keyedChildren, toast: (t) => toast(t), render: () => S.model && render(), siteOf, tabId });
 
 const renderCall = createCall(S, {
   $,
@@ -2102,6 +2277,7 @@ function render() {
   renderCards(S.model);
   renderBody();
   renderLoose(S.leftOver || [], !!openCard()?.cands.some((x) => x.ok));
+  renderImages();
   renderOthers();
   renderUnfinished();
   renderProcessing();
@@ -2213,6 +2389,8 @@ async function paintMute(muted) {
 }
 
 function wire() {
+  // Output changes the card's note, button and status at once.
+  $('size').addEventListener('change', () => render());
   win.wire({ bar: $('wbar'), edges: [...document.querySelectorAll('.rz')] });
   show($('muteBtn'), canMute);
   if (canMute) {
@@ -2552,6 +2730,12 @@ async function init() {
   document.documentElement.classList.toggle('phone', platform().mobile);
   wire();
   readCommands();
+  toSw({ op: 'tab-sound-info', tabId })
+    .then((r) => {
+      if (r?.waiting) S.soundWait = r.cardKey;
+      for (const x of r?.live || []) if (x.cardKey) S.tabSound.set(x.cardKey, x.sessionId);
+    })
+    .catch(() => {});
   try {
     S.hover = !!(await toSw({ op: 'hover-state', tabId }))?.on;
   } catch {

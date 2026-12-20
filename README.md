@@ -9,7 +9,7 @@
 [![Status](https://img.shields.io/badge/early%20development-C25E3A?style=for-the-badge)](https://github.com/uukjtisa/reddot/issues)
 [![Support](https://img.shields.io/badge/Support-Ko--fi-C25E3A?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/thethirdy2007)
 
-### Records the videos a page plays, from inside the page, on each video's own timeline.
+### Records the videos and sound a page plays, from inside the page, and saves its images at full size.
 
 Built by **[Niccc2007](https://github.com/uukjtisa)**. Free and open source, always.
 
@@ -45,6 +45,7 @@ paid tier coming. Nothing is locked, and nothing ever will be.
 - [What RedDot is](#what-reddot-is)
 - [A glimpse of it](#a-glimpse-of-it)
 - [How it works](#how-it-works)
+  - [Sound and images](#sound-and-images)
   - [Recording a call](#recording-a-call)
 - [Installing it](#installing-it)
 - [Updating it](#updating-it)
@@ -62,7 +63,7 @@ paid tier coming. Nothing is locked, and nothing ever will be.
 A browser extension that records the videos playing on a page, the way they play. It works from
 inside the page, so it follows each video's own timeline: skip ahead and it leaves a gap you can
 go back and fill, rewind and it doesn't record the same second twice, and an ad or a buffering
-pause doesn't end up in the file. When you save, you get an MP4.
+pause doesn't end up in the file. When you save, you get an MP4, or the sound in the site's own format.
 
 - **The site's own video** - where a site sends its video in pieces (YouTube, X, TikTok, Instagram,
   Pinterest, Vimeo and others that work the same way), Record keeps those pieces instead of filming the picture: no
@@ -78,6 +79,18 @@ pause doesn't end up in the file. When you save, you get an MP4.
   offers to copy it as it is, without recording. Each video is offered only its own copy, and picture
   and sound sent apart are put back together. Copies it can't match to a video are listed under **Also
   found**, each with its first frame.
+- **Sound** - music and podcasts get a card of their own, marked AUDIO, even when the page shows no
+  player. The file keeps the site's own sound (M4A, MP3 or Opus) with the title, artist, album and
+  cover written in, all in the one file (Settings can also save the cover beside it). MP3 is a choice in Output, and any video's Output
+  can be **Audio only**. On an album, each track is saved to its own file as it plays. Music a site
+  locks gets a reminder and **Continue anyway**, which records the sound the tab plays.
+- **Images** - **Images on this page**, under the cards, lists every picture at its real size,
+  backgrounds, drawings (SVG) and canvases included, with icons tucked behind **+N small**. Click a
+  picture to save it, or **Download all** to save every one into a folder of the page's own. In hover mode a **Save** chip sits on the picture under
+  the pointer, and the right-click menu has **Save original with RedDot** (Shift + right-click where a
+  site blocks the menu). Each time, RedDot looks for the original: the biggest size the page lists,
+  the full file a thumbnail links to, the one a lazy page hasn't loaded yet. It's saved as the site
+  sent it, with the page's link written into the file.
 - **You see what's running** - every download and build is listed at the bottom of the dock and on the
   hub's **Active** tab, from every tab, until it's saved. A clip you scrolled past or a tab you closed
   doesn't take its download with it.
@@ -204,6 +217,19 @@ the picture as it plays. **Record instead** and **Catch instead** switch between
 different Output size always records, since that means making the picture again. A page that was open
 before RedDot was installed or updated needs a reload before it can be caught.
 
+### Sound and images
+
+- A sound gets a card when it's longer than 30 seconds, or still playing after 5. Clicks and
+  notification sounds never do.
+- Saving a sound tries, in order: a direct copy of its file, catching the site's own pieces, and,
+  for locked music only, recording the sound the tab plays.
+- Sound files are named **Artist - Title**, images by their own description. Settings › Saving has a
+  name list for each.
+- Settings › **Audio & images** has the sound format (as sent, or MP3), the covers, the tags in sound
+  and video files, the image format (the original, or WebP and AVIF made PNG or JPG), and the page
+  link in images. Each switch is on by default.
+- RedDot saves one track at a time, never a whole playlist. A plain right-click stays the page's own.
+
 ### Recording a call
 
 Join the call in your browser. RedDot's pill appears at the side and says **Call found**; open it and
@@ -287,7 +313,7 @@ that on).
 |---|---|
 | Alt+Shift+R | Open or close the dock on this tab |
 | Alt+Shift+H | Turn hover mode on or off |
-| Alt+Shift+D | Grab the video under the pointer: a direct copy if there is one, otherwise record it |
+| Alt+Shift+D | Grab the video under the pointer: a direct copy if there is one, otherwise record it. Over a picture, save its original |
 
 Change them on `chrome://extensions/shortcuts` (Settings › Hover tool › Change… opens it).
 
@@ -310,8 +336,8 @@ npm run shots                     # the README's pictures, on the demo site (nee
 ```
 
 The end-to-end suite loads the extension into Playwright's own Chromium build (branded Chrome
-ignores `--load-extension`), plays real videos on a local test site, and checks every saved MP4
-with ffmpeg: duration, frame order and audio sync. The look follows
+ignores `--load-extension`), plays real videos, sound and pictures on a local test site, and checks every saved file
+with ffmpeg: duration, frame order, audio sync, tags and sizes. The look follows
 [`docs/design-standard.md`](docs/design-standard.md).
 
 ---
@@ -329,7 +355,7 @@ with ffmpeg: duration, frame order and audio sync. The look follows
 | Offscreen | A hidden page where files are written and saved, and calls are recorded |
 | Storage | Settings, recordings in progress, and the history |
 | Alarms | The daily tidy-up and update check below |
-| Context menus | The items on the icon's right-click menu, and Record this call on the pages of call sites |
+| Context menus | The items on the icon's right-click menu, Record this call on the pages of call sites, and Save original with RedDot over a picture |
 | Microphone | Not asked for until you turn **My mic** on for a call, and used only while one records |
 
 ### What runs without you asking
@@ -337,6 +363,12 @@ with ffmpeg: duration, frame order and audio sync. The look follows
 - **On every page, from the start** - a small script keeps a copy of the latest video pieces a page's
   player loads (up to 96 MB for a page, 40 MB on a phone), so Record can include what played before
   you pressed it. They stay in that page's memory and are gone when the video or the page is.
+- **On every page, from the start** - a small script notes where the right mouse button goes down, so
+  **Save original with RedDot** can appear over a picture a site has covered. The picture is looked at
+  only when you pick the item.
+- **On every page, from the start** - a small script in the page's own world tells RedDot about sound
+  that plays with no player on the page, so it can get a card, and lets Shift + right-click reach the
+  browser's menu on sites that block it.
 - **Once a day** - unfinished recordings older than your setting (14 days by default) are deleted,
   and, if the daily check is on, one request goes to GitHub for the latest release.
 - **On every page, while "Show RedDot when a call starts" is on** - a small script notices that the page is
@@ -377,11 +409,14 @@ of the licence).
 
 ### Built on
 
-RedDot writes its MP4 files with [mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.7
-(MPL-2.0), vendored unmodified in `extension/vendor/mediabunny` with its licence. The name on the
-About card is set in [Fraunces](https://github.com/undercasetype/Fraunces) (SIL Open Font
-Licence 1.1), in `extension/vendor/signature-about` with its licence. Both are compatible with
-GPL-3.0.
+RedDot writes its MP4, M4A and Opus files with [mediabunny](https://github.com/Vanilagy/mediabunny)
+1.66.7 (MPL-2.0), vendored unmodified in `extension/vendor/mediabunny` with its licence. It makes MP3s
+with mediabunny's [MP3 encoder](https://www.npmjs.com/package/@mediabunny/mp3-encoder) 1.66.7
+(MPL-2.0), which contains [LAME](https://lame.sourceforge.io/) 3.100 (LGPL-2.0), in
+`extension/vendor/mediabunny-mp3` with both licences; its one change is the import path of the
+vendored mediabunny. The name on the About card is set in
+[Fraunces](https://github.com/undercasetype/Fraunces) (SIL Open Font Licence 1.1), in
+`extension/vendor/signature-about` with its licence. All are compatible with GPL-3.0.
 
 ---
 

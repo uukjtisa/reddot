@@ -159,6 +159,10 @@
               <option value="1080">1080p</option>
               <option value="720">720p</option>
               <option value="480">480p</option>
+              <optgroup id="soundOpts" label="Sound only">
+                <option value="a-src" title="Only the sound, as the site sent it: nothing encoded again">Audio only, as sent</option>
+                <option value="a-mp3" title="Only the sound, encoded once as MP3 (256 kbit/s)">Audio only, MP3</option>
+              </optgroup>
             </select>
             <span id="sizeNote" class="sub">MP4</span>
           </div>
@@ -166,6 +170,8 @@
 
         <div id="actions" class="actions"></div>
         <div id="continueRow" class="sub" hidden></div>
+        <div id="soundWait" class="note" hidden></div>
+        <div id="lockNote" class="note" hidden><b>Only save what you’re allowed to:</b> your own music, or music whose licence allows it. Copyright and the site’s terms still apply to what you record.</div>
         <div id="keepNote" class="note" hidden></div>
         <div id="autoNote" class="note" hidden></div>
         <div id="error" class="error" hidden></div>
@@ -191,6 +197,16 @@
           <div class="sub">The page loaded these too, but RedDot can’t tell which video they belong to. Check the picture before you download.</div>
           <ul id="looseList" class="list"></ul>
           <button id="looseAll" class="gbtn" hidden></button>
+        </div></div>
+      </section>
+
+      <!-- Images on this page (dock/images.js): folded on a page with players. -->
+      <section id="imgs" class="block loose" hidden>
+        <button id="imgsHead" class="sec fold" aria-expanded="false" aria-controls="imgsBody"><span class="sec-t">Images on this page</span><span id="imgsN" class="sec-t n"></span><span class="chev">▶</span></button>
+        <div id="imgsBody" class="cb"><div class="loose-b">
+          <div class="ibar"><button id="iAll" class="btn small acc" type="button">↓ Download all</button><button id="iSmall" class="chip" type="button" title="Icons, avatars and sprites under 150 px" hidden></button><span class="sub grow">Biggest first · kept as you scroll</span></div>
+          <div id="iTo" class="sub saveas"></div>
+          <div id="igrid" class="igrid"></div>
         </div></div>
       </section>
 

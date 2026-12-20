@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Night Drive · Kaleo Vance</title>
+<meta property="og:image" content="/media/img/cover.jpg">
+<style>body{margin:0;background:#111;color:#ddd;font:14px sans-serif}main{padding:40px}audio{display:block;margin:20px 0}</style>
+<main>
+  <h1>Night Drive</h1>
+  <audio id="a" controls></audio>
+</main>
+<script>
+  // A music page (v1.4 sound). Query:
+  //   src=<address>    what the visible player plays (default: song.mp3)
+  //   hidden=<address> no player on the page: new Audio() plays it
+  //   mse=1            the player streams frag40.m4a through Media Source
+  //   hls=1            SoundCloud's way: an HLS stream of sound alone
+  //                    (sound/hls/song.m3u8), played through Media Source
+  //   blip=1           a 2 s sound plays too (never a card)
+  //   meta=0           no Media Session (no artist, album or cover)
+  //   lock=1           the player is locked (Clear Key media keys, as a
+  //                    DRM music site's are)
+  const q = new URLSearchParams(location.search);
+  const a = document.getElementById('a');
+  if (q.get('meta') !== '0') {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Night Drive', artist: 'Kaleo Vance', album: 'Lanterns', artwork: [{ src: '/media/img/cover.jpg', sizes: '1280x720', type: 'image/jpeg' }] });
+  }
+  if (q.get('hidden')) {
+    a.remove();
+    window.player = new Audio(q.get('hidden'));
+  } else if (q.get('hls')) {
+    const ms = new MediaSource();
+    a.src = URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen', async () => {
+      const base = '/media/sound/hls/';
+      const list = await (await fetch(base + 'song.m3u8')).text();
+      const init = /#EXT-X-MAP:URI="([^"]+)"/.exec(list)[1];
+      const parts = list.split('\n').filter((l) => l && !l.startsWith('#'));
+      const sb = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+      const append = (b) => new Promise((r) => { sb.addEventListener('updateend', r, { once: true }); sb.appendBuffer(b); });
+      for (const u of [init, ...parts]) await append(new Uint8Array(await (await fetch(base + u)).arrayBuffer()));
+      ms.endOfStream();
+      window.loadedAll = true;
+    });
+    window.player = a;
+  } else if (q.get('mse')) {
+    const ms = new MediaSource();
+    a.src = URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen', async () => {
+      const sb = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+      const buf = new Uint8Array(await (await fetch('/media/sound/frag40.m4a')).arrayBuffer());
+      sb.addEventListener('updateend', () => ms.readyState === 'open' && ms.endOfStream(), { once: true });
+      sb.appendBuffer(buf);
+    });
+    window.player = a;
+  } else {
+    a.src = q.get('src') || '/media/sound/song.mp3';
+    window.player = a;
+  }
+  if (q.get('blip')) window.blip = new Audio('/media/sound/blip.mp3');
+  if (q.get('lock')) {
+    navigator
+      .requestMediaKeySystemAccess('org.w3.clearkey', [{ initDataTypes: ['cenc'], audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }] }])
+      .then((x) => x.createMediaKeys())
+      .then((k) => a.setMediaKeys(k))
+      .then(() => (window.locked = true), (e) => (window.locked = String(e)));
+  }
+</script>

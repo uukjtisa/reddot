@@ -14,7 +14,24 @@ const LOAD_MS = 15000;
 // other for the same element (seen: canvas readable, VideoFrame refused), so
 // a canvas test alone says nothing. Only a SecurityError means unreadable; a
 // frame not ready yet is a different problem.
+// Sound with no picture has no pixels to test. Its sound can be read when it
+// comes from this page's own site (or a blob: or data: address the page
+// made), or when it was loaded in CORS mode, which only succeeds when the
+// host agrees.
+const noPicture = (v) => !(v instanceof HTMLVideoElement) || (v.readyState >= 1 && !v.videoWidth);
+function soundReadable(v) {
+  const src = v.currentSrc || v.src || '';
+  if (v.srcObject || !/^https?:/i.test(src)) return true;
+  try {
+    if (new URL(src).origin === location.origin) return true;
+  } catch {
+    return false;
+  }
+  return v.crossOrigin != null && v.readyState >= 1;
+}
+
 export function readable(v) {
+  if (noPicture(v)) return soundReadable(v);
   try {
     new VideoFrame(v).close();
   } catch (e) {
@@ -53,6 +70,12 @@ function once(v, ok, fail = 'error', ms = LOAD_MS) {
 const painted = (v, ms = 1500) =>
   new Promise((resolve) => {
     const t = setTimeout(resolve, ms);
+    if (noPicture(v) || !v.requestVideoFrameCallback) {
+      clearTimeout(t);
+      if (v.readyState >= 2) resolve();
+      else once(v, 'canplay', 'error', ms).then(resolve, resolve);
+      return;
+    }
     v.requestVideoFrameCallback(() => {
       clearTimeout(t);
       resolve();

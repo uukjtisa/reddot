@@ -80,7 +80,7 @@ export function requestKind(url) {
   const m = MANIFEST.exec(url);
   if (m) return /mpd/i.test(m[1]) ? 'dash' : 'hls';
   if (PIECE_URL.test(url)) return '';
-  return /\.(mp4|m4v|m4a)(\?|#|$)/i.test(url) || mediaInfo(url).mid.startsWith('tt:') ? 'media' : '';
+  return /\.(mp4|m4v|m4a|mp3|ogg|oga|opus|flac|wav|weba)(\?|#|$)/i.test(url) || mediaInfo(url).mid.startsWith('tt:') ? 'media' : '';
 }
 
 // One stream or file, whatever token its address carries this time. TikTok

@@ -22,6 +22,24 @@ export function sniff(bytes) {
   return null;
 }
 
+// The file kind its first bytes say, for its extension: a site may name an
+// MP3 ".m4a", or send any sound as "audio.php". video: it has a picture
+// (an MP4 or WebM with one). '' when unknown.
+export function soundKind(bytes, video = false) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const text = (i, n) => String.fromCharCode(...b.subarray(i, i + n));
+  if (b.length < 12) return '';
+  if (text(0, 3) === 'ID3') return 'mp3';
+  if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return 'aac'; // ADTS
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'mp3';
+  if (text(0, 4) === 'OggS') return text(28, 8) === 'OpusHead' ? 'opus' : 'ogg';
+  if (text(0, 4) === 'fLaC') return 'flac';
+  if (text(0, 4) === 'RIFF' && text(8, 4) === 'WAVE') return 'wav';
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return video ? 'webm' : 'weba';
+  if (text(4, 4) === 'ftyp') return video ? 'mp4' : 'm4a';
+  return '';
+}
+
 // Text where a video should be: the page or message a site refuses with,
 // sometimes with a success code, or subtitles sent as video/mp4 (TikTok).
 // Every video format has control bytes right at its start; text has none.

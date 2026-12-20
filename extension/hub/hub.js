@@ -13,7 +13,7 @@ import { applyTokens, tokens } from '../kit/tokens.js';
 import { applyTheme, isLight } from '../kit/theme.js';
 import { getSettings, onSettings, setSetting, get } from '../kit/settings.js';
 import { getHandle, setHandle, dropHandle, canPickFolders, folderState } from '../kit/fs-store.js';
-import { clock, fileBase, cleanParts, NAME_PARTS } from '../kit/names.js';
+import { clock, fileBase, cleanParts, NAME_PARTS, SOUND_SEP } from '../kit/names.js';
 import { processing, running, paintRows, watchStill, ENDED } from '../kit/processing.js';
 import { platform } from '../kit/platform.js';
 import { SIGHT_CSS } from '../content/sight.js';
@@ -168,6 +168,7 @@ function openPop(anchor, html, onAct) {
 const TITLES = { now: 'Active', unf: 'Unfinished', hist: 'History', set: 'Settings' };
 const GROUPS = [
   ['g-save', 'Saving', '<path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"/>'],
+  ['g-media', 'Audio & images', '<circle cx="5" cy="11.5" r="2"/><path d="M7 11.5V3.5l6-1.5v8"/><circle cx="11" cy="10" r="2"/>'],
   ['g-rec', 'Recording', '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/>'],
   ...(PLAT.mobile ? [] : [['g-call', 'Calls', '<path d="M2.5 4.5h7.5v7H2.5zM10 7l3.5-2v6L10 9"/>']]),
   ['g-dock', 'Dock', '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6h12"/>'],
@@ -623,7 +624,18 @@ function paintControls() {
 
 // The same made-up video for both examples; its time is when Settings opened.
 const SAMPLE = { name: 'Pasta in 30 seconds', site: 'x.com', at: Date.now(), duration: 72, width: 1080, height: 1920, who: '@kitchen', page: 'Home / X' };
+const SOUND_SAMPLE = { name: 'Night Drive', artist: 'Kaleo Vance', album: 'Lanterns', site: 'music.example.com', at: SAMPLE.at, duration: 222, page: 'Night Drive · Kaleo Vance' };
+const IMAGE_SAMPLE = { name: 'Beach at sunset', site: 'example.com', at: SAMPLE.at, page: 'Coastline, a photo set' };
 const PART_NAME = Object.fromEntries(NAME_PARTS);
+// What each list may hold, and how its parts are called there (a sound's
+// Name is its Title).
+const LIST = {
+  named: { parts: ['name', 'site', 'date', 'time', 'length', 'quality', 'who', 'page'], keep: 'name', ext: 'mp4', sample: SAMPLE },
+  unnamed: { parts: ['site', 'date', 'time', 'length', 'quality', 'who', 'page'], keep: null, ext: 'mp4', sample: { ...SAMPLE, name: '' } },
+  audio: { parts: ['artist', 'name', 'album', 'site', 'date', 'time', 'length', 'page'], keep: null, ext: 'm4a', sample: SOUND_SAMPLE, sep: SOUND_SEP, label: { name: 'Title' } },
+  image: { parts: ['name', 'site', 'date', 'time', 'page'], keep: 'name', ext: 'jpg', sample: IMAGE_SAMPLE },
+};
+const partLabel = (which, p) => LIST[which].label?.[p] || PART_NAME[p];
 const ARROW = (d) => `<svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const partsOf = (which) => S.set.save[which];
 
@@ -631,7 +643,8 @@ function paintNames() {
   for (const row of $$('[data-names]')) {
     const which = row.dataset.names;
     const parts = partsOf(which);
-    row.querySelector('.nex').innerHTML = `Example: <b>${esc(fileBase(parts, which === 'named' ? SAMPLE : { ...SAMPLE, name: '' }))}.mp4</b>`;
+    const L = LIST[which];
+    row.querySelector('.nex').innerHTML = `Example: <b>${esc(fileBase(parts, L.sample, L.sep))}.${L.ext}</b>${L.sep ? ` · parts join with “${esc(L.sep.trim())}”` : ''}`;
     const box = row.querySelector('.npl');
     const sig = parts.join('|');
     if (box.dataset.sig === sig) continue;
@@ -641,8 +654,8 @@ function paintNames() {
     const focus = held && box.contains(held) ? [held.dataset.p, document.activeElement.dataset.m] : null;
     box.innerHTML = parts
       .map((p, i) => {
-        const t = PART_NAME[p];
-        const keep = p === 'name' || parts.length === 1; // a name needs its Name, and never nothing
+        const t = partLabel(which, p);
+        const keep = p === LIST[which].keep || parts.length === 1; // a name needs its Name, and never nothing
         return `<span class="npart" data-p="${p}"><button data-m="-1" title="Move ${t} left" aria-label="Move ${t} left"${i ? '' : ' disabled'}>${ARROW('M6.5 1.5L3 5l3.5 3.5')}</button><b>${t}</b><button data-m="1" title="Move ${t} right" aria-label="Move ${t} right"${i < parts.length - 1 ? '' : ' disabled'}>${ARROW('M3.5 1.5L7 5 3.5 8.5')}</button>${keep ? '' : `<button class="x" data-m="0" title="Remove ${t}" aria-label="Remove ${t}">${ARROW('M2 2l6 6M8 2L2 8')}</button>`}</span>`;
       })
       .join('');
@@ -662,7 +675,7 @@ function paintNames() {
 }
 
 function setParts(which, parts) {
-  S.set.save[which] = cleanParts(parts, which === 'named');
+  S.set.save[which] = cleanParts(parts, which);
   paintNames();
   setSetting(`save.${which}`, S.set.save[which]);
 }
@@ -683,11 +696,14 @@ for (const row of $$('[data-names]')) {
   // Every part with a tick on the ones in use; it stays open, so several can
   // be put in (or taken out) at once.
   row.querySelector('[data-add]').addEventListener('click', (e) => {
+    const L = LIST[which];
     const list = () =>
-      NAME_PARTS.filter(([p]) => p !== 'name')
-        .map(([p, t]) => {
+      L.parts
+        .filter((p) => p !== L.keep)
+        .map((p) => {
           const on = partsOf(which).includes(p);
-          return `<button class="opt tick${on ? ' on' : ''}" data-act="${p}"${on && partsOf(which).length === 1 ? ' disabled' : ''}><i></i><span class="ot"><b>${t}</b><span>${esc(fileBase([p], { ...SAMPLE, name: '' }))}</span></span></button>`;
+          const t = partLabel(which, p);
+          return `<button class="opt tick${on ? ' on' : ''}" data-act="${p}"${on && partsOf(which).length === 1 ? ' disabled' : ''}><i></i><span class="ot"><b>${t}</b><span>${esc(fileBase([p], L.sample))}</span></span></button>`;
         })
         .join('');
     const body = () => `<div class="pop-h">Parts of the name</div>${list()}`;
@@ -897,12 +913,15 @@ const ABOUT = {
     name: 'RedDot',
     iconSvg:
       '<svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="7.2" fill="none" stroke="var(--sig-fg2)" stroke-width="1.6"/><circle cx="10" cy="10" r="3.3" fill="var(--c-rec)"/></svg>',
-    description: "Records the videos a page plays, from inside the page, following each video's own timeline. Save all of it or just a part.",
+    description: "Records the videos and sound a page plays, from inside the page, following each one's own timeline, and saves its images. Save all of it or just a part.",
     report: { url: 'https://github.com/uukjtisa/reddot/issues/new/choose', subtitle: 'Or suggest something. On GitHub, so it needs a GitHub account' },
     source: { url: 'https://github.com/uukjtisa/reddot' },
     licence: { url: 'https://www.gnu.org/licenses/gpl-3.0.html', name: 'GNU General Public License v3.0' },
     siblings: [{ name: 'Trawl', what: 'A recommended multi-platform media downloader', url: 'https://github.com/uukjtisa/trawl', icon: 'download' }],
-    credits: [{ name: 'mediabunny 1.66.7', what: 'writes the MP4, vendored unmodified', licence: 'MPL-2.0' }],
+    credits: [
+      { name: 'mediabunny 1.66.7', what: 'writes the MP4, M4A and Opus files, vendored unmodified', licence: 'MPL-2.0' },
+      { name: '@mediabunny/mp3-encoder 1.66.7', what: 'makes MP3s with LAME 3.100 inside, one import path changed', licence: 'MPL-2.0 · LGPL-2' },
+    ],
     version: VERSION,
   },
 };
@@ -1009,6 +1028,7 @@ function groupSub(id) {
   const sizes = { source: 'Same as source', auto: 'Auto (1080p+)' };
   return {
     'g-save': `${s.save.auto ? 'Auto-save at 100%' : 'Saves when you say'} · Downloads › ${s.save.phFolder || 'RedDot'}`,
+    'g-media': `Sound ${s.media.sound === 'mp3' ? 'as MP3' : 'as sent'} · images ${s.media.image === 'original' ? 'as sent' : `as ${s.media.image.toUpperCase()}`}`,
     'g-rec': `${sizes[s.rec.size] || `${s.rec.size}p`} · sound ${s.rec.sound ? 'on' : 'off'}`,
     'g-call': `${s.call.notice ? 'Shows up when a call starts' : 'Opens when you ask'} · my mic ${s.call.mic ? 'on' : 'off'}`,
     'g-dock': `${s.dock.autoOpen ? 'Opens by itself' : 'Opens on the icon'} · animations ${s.dock.motion}`,

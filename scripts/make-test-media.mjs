@@ -130,4 +130,51 @@ if (!existsSync(twin)) {
   ff(['-i', join(tos, 'wholeClipBBBBB5002', 'clip.mp4'), ...REPACK, join(OUT, 'feed-5002.m4s.mp4')]);
   console.log('made the near twin and what plays 5001 and 5002');
 }
+// Sound only (v1.4): the same beep each second, no picture. A 40 s song as
+// MP3, AAC (M4A, and fragmented for Media Source) and Opus; a 2 s blip that
+// must never get a card; a wide cover (cropped square when saved).
+const soundDir = join(OUT, 'sound');
+mkdirSync(soundDir, { recursive: true });
+function sound(name, seconds, codec) {
+  const file = join(soundDir, name);
+  if (existsSync(file)) return;
+  ff([...sources(seconds).slice(4), '-map', '0:a', ...codec, file]);
+  console.log('made sound', name);
+}
+sound('song.mp3', 40, ['-c:a', 'libmp3lame', '-b:a', '192k', '-id3v2_version', '0', '-write_xing', '0']);
+sound('song.m4a', 40, [...AAC, '-movflags', '+faststart']);
+sound('song.opus', 40, ['-c:a', 'libopus', '-b:a', '96k']);
+sound('frag40.m4a', 40, [...AAC, '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000']);
+sound('blip.mp3', 2, ['-c:a', 'libmp3lame', '-b:a', '128k']);
+// SoundCloud's way: a song is an HLS stream of sound alone (no picture
+// anywhere), which the page's <audio> plays through Media Source.
+const soundHls = join(soundDir, 'hls');
+if (!existsSync(join(soundHls, 'song.m3u8'))) {
+  mkdirSync(soundHls, { recursive: true });
+  ff([...sources(40).slice(4), '-map', '0:a', ...AAC, '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'song-init.mp4', '-hls_segment_filename', join(soundHls, 'song%03d.m4s'), join(soundHls, 'song.m3u8')], soundHls);
+  console.log('made sound hls');
+}
+
+// Images (v1.4): a photo shown small with its full size in srcset, one shown
+// small behind a link to the full file, one only named in data-src (lazy),
+// a background, a WebP, and icons under 150 px. Each has a pattern, so a
+// saved file can be told from the one shown.
+const imgDir = join(OUT, 'img');
+mkdirSync(imgDir, { recursive: true });
+function image(name, size, pattern = 'testsrc2', extra = []) {
+  const file = join(imgDir, name);
+  if (existsSync(file)) return;
+  ff(['-f', 'lavfi', '-i', `${pattern}=size=${size}:rate=1:duration=1`, '-frames:v', '1', ...extra, file]);
+  console.log('made image', name);
+}
+image('cover.jpg', '1280x720', 'smptebars');
+image('photo-1600.jpg', '1600x1000');
+image('photo-400.jpg', '400x250');
+image('linked-1800.jpg', '1800x1200', 'testsrc');
+image('linked-thumb.jpg', '360x240', 'testsrc');
+image('lazy-1200.jpg', '1200x800', 'rgbtestsrc');
+image('bg-1400.png', '1400x700', 'smptehdbars');
+image('pic.webp', '900x600', 'testsrc2', ['-c:v', 'libwebp', '-lossless', '0', '-q:v', '80']);
+for (const n of [1, 2, 3]) image(`icon${n}.png`, '64x64', ['testsrc', 'rgbtestsrc', 'smptebars'][n - 1]);
+
 console.log('media ready in', OUT);

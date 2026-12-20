@@ -16,9 +16,10 @@ import { Strip } from './strip.js';
 import { DockHost } from './dock-host.js';
 import { Sight } from './sight.js';
 import { HoverTool } from './hover.js';
+import { ImageList, ImageChip, saveItem } from './images.js';
 import { Feeds } from './feeds.js';
-import { idOf, allVideos, findVideo, describeAll, keyOf, linkOf, nameOf, seenAt, thumbNow, thumbsFor, fingerprint, forgetNames } from './describe.js';
-import { sameVideo, hamming } from '../kit/names.js';
+import { idOf, allMedia, isAudio, findVideo, describeAll, keyOf, linkOf, nameOf, nameInfo, seenAt, thumbNow, thumbsFor, fingerprint, forgetNames, soundInfo } from './describe.js';
+import { sameVideo, hamming, soundBase, siteOf } from '../kit/names.js';
 import { requestKind } from '../kit/media-id.js';
 import { getSettings, onSettings, withDefaults } from '../kit/settings.js';
 
@@ -67,6 +68,8 @@ function retire() {
   recs.clear();
   sight.destroy();
   hover.destroy();
+  chip.destroy();
+  images.destroy();
   feeds?.destroy();
   offSettings?.();
   pageLink.close();
@@ -76,6 +79,9 @@ function retire() {
 document.addEventListener(REPLACED, retire);
 
 const recs = new Map(); // sessionId -> { rec, v, strip, otherSince }
+// Sound players whose recording let go of one track for the next (an album):
+// the next one is recorded too, as a file of its own. element -> opts
+const following = new Map();
 const starting = new Set(); // videos a recorder is being started on
 const pageLink = new PageLink(); // to the pieces a page's players are given
 pageLink.connect();
@@ -86,11 +92,25 @@ let watching = []; // [{ sessionId, key, fp, seek }] offered after a navigation
 let dock = null;
 let settings = withDefaults(null);
 const sight = new Sight({ onPick: (v) => send({ type: 'picked', videoId: idOf(v), frameUrl: location.href }) });
+// Images on this page (images.js): the dock's list, kept as the page scrolls.
+const images = new ImageList();
+// Saved through the worker, which makes one save of them (sink/images.js).
+// multi: a page's pick goes into a folder of its own.
+async function saveImages(items, multi = false) {
+  if (!items.length) throw new Error('Those images are not on the page any more.');
+  const res = await chrome.runtime.sendMessage({ to: 'sw', op: 'images-save', items, multi, page: location.href, pageTitle: document.title });
+  if (!res?.jobId) throw new Error(res?.error || 'RedDot could not start the save.');
+  return res;
+}
+const saveImage = async (el) => saveImages([await saveItem(el)]);
+const chip = new ImageChip({ onSave: saveImage });
 const hover = new HoverTool({
   sight,
   idOf,
   nameOf,
   settings,
+  chip,
+  saveImage,
   send: (msg) => send({ ...msg, frameUrl: location.href }),
   record: async (v) => {
     const got = await chrome.storage.local.get(HOW_KEY).catch(() => ({}));
@@ -101,12 +121,14 @@ let offSettings = null;
 getSettings().then((s) => {
   settings = s;
   sight.apply(s);
+  chip.apply(s);
   hover.apply(s);
   feeds?.apply(s);
 });
 offSettings = onSettings((s) => {
   settings = s;
   sight.apply(s);
+  chip.apply(s);
   hover.apply(s);
   feeds?.apply(s);
 });
@@ -147,7 +169,7 @@ function report() {
   const waiting = wants
     .filter((w) => !recs.has(w.sessionId))
     .map((w) => ({ sessionId: w.sessionId, name: w.name, key: w.key, link: w.link }));
-  const past = pageLink.pastPrints(new Set(allVideos().map((v) => v.currentSrc).filter(Boolean)));
+  const past = pageLink.pastPrints(new Set(allMedia().map((v) => v.currentSrc).filter(Boolean)));
   send({ type: 'videos', frameUrl: location.href, top: IS_TOP, shape, videos, waiting, manifests, past });
 }
 
@@ -193,12 +215,22 @@ async function methodFor(v, { sessionId = null, size = 'source', fresh = false, 
         new Promise((r) => setTimeout(r, 3000, null)),
       ]);
   if (asked?.method === 'rec') return 'rec';
-  if (asked?.method !== 'catch') return size === 'source' && catchState(v) === 'yes' ? 'catch' : 'rec';
+  const plain = size === 'source' || soundOut(v, size);
+  if (asked?.method !== 'catch') return plain && catchState(v) === 'yes' ? 'catch' : 'rec';
   for (let n = 0; n * 250 < CATCH_WAIT_MS; n++) {
     if (pageLink.can(v)) return 'catch';
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new RecError('nolink', 'This one was being caught from the page’s player, which RedDot can’t reach right now. Reload the page, then press Record again.');
+}
+
+// What a recording keeps: null (picture and sound), 'audio' (the sound as
+// the site sent it) or 'mp3'. A sound player keeps only sound; a video only
+// when Output says Audio only.
+function soundOut(v, size) {
+  if (size === 'a-mp3') return 'mp3';
+  if (size === 'a-src' || isAudio(v)) return 'audio';
+  return null;
 }
 
 async function startRecording(v, opts = {}) {
@@ -226,7 +258,9 @@ async function startRecording(v, opts = {}) {
     rec = make(how === 'catch' ? Catcher : Recorder);
     // An embedded player's own address is a bare player; continuing should
     // open the page around it (the worker fills that in from the tab).
-    const begin = { ...opts, name: opts.name || nameOf(v), seen: seenAt(v), link: linkOf(v) || (IS_TOP ? location.href : ''), thumb: thumbNow(v) };
+    const output = soundOut(v, opts.size);
+    const tags = soundInfo(v);
+    const begin = { ...opts, name: opts.name || nameOf(v), seen: seenAt(v), link: linkOf(v) || (IS_TOP ? location.href : ''), thumb: thumbNow(v), output, tags };
     try {
       await rec.start(begin);
     } catch (e) {
@@ -239,7 +273,7 @@ async function startRecording(v, opts = {}) {
       await rec.start(begin);
     }
     const id = rec.session.id;
-    recs.set(id, { rec, v, strip: new Strip(v), otherSince: 0, href: location.href, dur: v.duration, fresh: !rec.resumed, opts });
+    recs.set(id, { rec, v, strip: isAudio(v) ? null : new Strip(v), otherSince: 0, href: location.href, dur: v.duration, fresh: !rec.resumed, opts, sound: isAudio(v) });
     upsertWant({ sessionId: id, key: rec.session.key, name: rec.session.name || rec.session.title, link: rec.session.link, fp: rec.fps });
     if (opts.seek != null && Math.abs(v.currentTime - opts.seek) > 2) {
       v.currentTime = opts.seek;
@@ -287,6 +321,13 @@ function onRecEnd(rec, reason) {
   report();
 }
 
+// A followed track's file name, from the sound list (Settings, File name).
+function soundFile(v) {
+  const info = nameInfo(v);
+  const t = soundInfo(v);
+  return soundBase(settings.save, { name: info.name, artist: t.artist, album: t.album, site: siteOf(location.href), at: seenAt(v), duration: v.duration, page: document.title });
+}
+
 // Does the clip in this element look like the remembered one? Only reels
 // carry hashes, and only a clear mismatch rejects (no nearby hash = accept).
 function fpMatches(v, fp) {
@@ -328,7 +369,9 @@ function tick() {
   for (const h of recs.values()) {
     const rec = h.rec;
     if (rec.closed) continue;
-    if (!h.v.isConnected) {
+    // A sound player that was never on the page (new Audio()) stays alive
+    // as long as it plays; only a picture's element leaving ends it.
+    if (!h.v.isConnected && !h.sound) {
       rec.shutdown('element-gone');
       continue;
     }
@@ -343,6 +386,9 @@ function tick() {
       if (Number.isFinite(h.v.duration) || Date.now() - h.otherSince > OTHER_GRACE_MS) {
         rec.shutdown('other');
         detached = true;
+        // An album: the player went on to the next track. That one is
+        // recorded too, into a file of its own, named after it.
+        if (h.sound) following.set(h.v, { size: h.opts?.size || 'source', how: h.opts?.how || null, max: !!rec.wasMax });
       }
     } else {
       h.otherSince = 0;
@@ -350,6 +396,17 @@ function tick() {
     }
   }
   if (detached) report();
+  for (const [v, opts] of following) {
+    if (recOf(v) || starting.has(v)) {
+      following.delete(v);
+      continue;
+    }
+    // The next track's length is known and it plays: a new recording, fresh.
+    if (v.readyState >= 1 && Number.isFinite(v.duration) && !v.paused) {
+      following.delete(v);
+      startRecording(v, { ...opts, fresh: true, sessionId: null, name: '', file: soundFile(v) });
+    }
+  }
   if (adEnded) {
     const { v, href, dur, opts, at } = adEnded;
     if (Date.now() - at > AD_AFTER_MS || !v.isConnected || location.href !== href) adEnded = null;
@@ -363,7 +420,7 @@ function tick() {
     ...watching.filter((w) => !recs.has(w.sessionId) && !wants.some((x) => x.sessionId === w.sessionId)).map((w) => ({ ...w, from: 'watch' })),
   ];
   if (!pending.length) return;
-  const free = allVideos().filter((v) => v.readyState >= 1 && v.videoWidth && !recOf(v) && !starting.has(v));
+  const free = allMedia().filter((v) => v.readyState >= 1 && (v.videoWidth || isAudio(v)) && !recOf(v) && !starting.has(v));
   for (const t of pending) {
     const v = free.find((x) => sameVideo(keyOf(x, { reel: !!t.key?.reel }), t.key) && fpMatches(x, t.fp));
     if (!v) continue;
@@ -398,7 +455,7 @@ for (const type of ['loadedmetadata', 'playing']) {
   document.addEventListener(
     type,
     (e) => {
-      if (retired || !(e.target instanceof HTMLVideoElement) || Date.now() - quickAt < 150) return;
+      if (retired || !(e.target instanceof HTMLMediaElement) || Date.now() - quickAt < 150) return;
       quickAt = Date.now();
       tick();
     },
@@ -569,6 +626,19 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     case 'thumbs':
       respond(thumbsFor(msg.ids || []));
       return false;
+    // The dock's "Images on this page", and its Save.
+    case 'images':
+      respond({ images: images.list() });
+      return false;
+    case 'images-save':
+      images
+        .items(msg.ids || [])
+        .then((items) => saveImages(items, !!msg.multi))
+        .then(
+          (r) => respond(r),
+          (e) => respond({ error: String(e?.message || e) }),
+        );
+      return true;
     // Trim's "Set to now": the live time of the video the card stands for,
     // read when pressed (a status can be a moment old, or from an element
     // the site has since swapped out).

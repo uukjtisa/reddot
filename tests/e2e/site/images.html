@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Coastline, a photo set</title>
+<style>
+  body{margin:0;background:#f4f1ea;font:14px sans-serif}
+  main{display:flex;flex-wrap:wrap;gap:24px;padding:30px;align-items:flex-start}
+  .wrap{position:relative}
+  .shield{position:absolute;inset:0}
+  #bg{width:700px;height:350px;background:url(/media/img/bg-1400.png) center/cover}
+</style>
+<main>
+  <!-- shown small, its full size in srcset -->
+  <img id="srcset" src="/media/img/photo-400.jpg" srcset="/media/img/photo-400.jpg 400w, /media/img/photo-1600.jpg 1600w" sizes="400px" width="400" height="250" alt="Beach at sunset">
+  <!-- a thumbnail behind a link to the full file -->
+  <a href="/media/img/linked-1800.jpg"><img id="linked" src="/media/img/linked-thumb.jpg" width="360" height="240" alt="Harbour lights"></a>
+  <!-- lazy: the real address only in data-src, under a see-through cover -->
+  <div class="wrap"><img id="lazy" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="/media/img/lazy-1200.jpg" width="300" height="200" alt="The pier at dawn"><div class="shield"></div></div>
+  <div id="bg"></div>
+  <img id="webp" src="/media/img/pic.webp" width="450" height="300" alt="">
+  <svg id="svg" width="200" height="200" viewBox="0 0 200 200"><circle cx="100" cy="100" r="80" fill="tomato"/></svg>
+  <canvas id="cv" width="300" height="200"></canvas>
+  <img class="icon" src="/media/img/icon1.png" width="64" height="64" alt="">
+  <img class="icon" src="/media/img/icon2.png" width="64" height="64" alt="">
+  <img class="icon" src="/media/img/icon3.png" width="64" height="64" alt="">
+</main>
+<script>
+  const c = document.getElementById('cv').getContext('2d');
+  c.fillStyle = 'steelblue';
+  c.fillRect(0, 0, 300, 200);
+  c.fillStyle = 'gold';
+  c.fillRect(50, 50, 200, 100);
+  // Clicks the page itself got (Hover mode must let them through).
+  window.clicks = 0;
+  addEventListener('click', () => window.clicks++);
+  // A site that blocks the right-click menu; blocked counts the menus it took.
+  window.blocked = 0;
+  if (new URLSearchParams(location.search).get('nomenu')) addEventListener('contextmenu', (e) => { window.blocked++; e.preventDefault(); });
+</script>

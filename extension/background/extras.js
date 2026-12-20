@@ -34,8 +34,44 @@ function menus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'reddot-hub', title: 'Open RedDot hub', contexts: ['action'] }, () => void chrome.runtime.lastError);
     chrome.contextMenus.create({ id: 'reddot-hover', title: 'Hover mode on this page', contexts: ['action'] }, () => void chrome.runtime.lastError);
+    // Shown when content/ctx.js finds an image under the pointer, an image
+    // under a cover or a background included.
+    chrome.contextMenus.create({ id: IMAGE_ITEM, title: 'Save original with RedDot', contexts: ['page', 'link', 'image', 'frame'], visible: false }, () => void chrome.runtime.lastError);
     callMenus();
   });
+}
+
+// ---------------------------------------------------------------- right-click on an image
+
+const IMAGE_ITEM = 'reddot-image';
+
+// The right button went down on a page (ctx.js): the item shows when an
+// image is there. Said every time: the worker may have slept since the last.
+export function imageMenu(found) {
+  if (!chrome.contextMenus?.update) return;
+  chrome.contextMenus.update(IMAGE_ITEM, { visible: !!found }, () => void chrome.runtime.lastError);
+}
+
+// Runs in the frame, in content/ctx.js's world: the image at the point where
+// the right button went down, as a save (content/images.js).
+async function saveAtPoint(url) {
+  const at = globalThis.__reddotCtx?.at;
+  if (!at) return null;
+  const { imageAt, saveItem } = await import(url);
+  const el = imageAt(at.x, at.y);
+  return el ? saveItem(el) : null;
+}
+
+async function imageClicked(info, tab, deps) {
+  if (tab?.id == null) return;
+  const ran = await chrome.scripting
+    .executeScript({ target: { tabId: tab.id, frameIds: [info.frameId ?? 0] }, func: saveAtPoint, args: [chrome.runtime.getURL('content/images.js')] })
+    .catch(() => null);
+  let item = ran?.[0]?.result || null;
+  // No answer (a page opened before RedDot): the browser's own address of it.
+  if (!item && info.srcUrl && info.mediaType === 'image') item = { kind: 'img', name: '', page: info.frameUrl || info.pageUrl || '', pageTitle: tab.title || '', w: 0, h: 0, tries: [info.srcUrl], data: null, type: '' };
+  if (!item) return;
+  await deps.startImages({ items: [item], multi: false, page: info.frameUrl || info.pageUrl || tab.url || '', pageTitle: tab.title || '', tabId: tab.id });
 }
 
 // ---------------------------------------------------------------- hover mode + grab
@@ -128,7 +164,13 @@ export async function autoOpen(tabId, url, { inject, openDock }) {
 
 // ---------------------------------------------------------------- wiring
 
+// "Save original with RedDot" pressed, as the menu would (the e2e suite:
+// nothing can press the browser's own menu from there).
+let extrasDeps = null;
+export const pressImageItem = (info, tab) => imageClicked(info, tab, extrasDeps);
+
 export function installExtras(deps) {
+  extrasDeps = deps;
   chrome.runtime.onInstalled.addListener(() => {
     menus();
     chrome.alarms?.create('reddot-daily', { periodInMinutes: 24 * 60, delayInMinutes: 1 });
@@ -143,6 +185,7 @@ export function installExtras(deps) {
   chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
     if (info.menuItemId === 'reddot-hub') openHub();
     if (info.menuItemId === 'reddot-hover' && tab?.id != null) setHover(tab.id, !(await hoverState(tab.id)), deps);
+    if (info.menuItemId === IMAGE_ITEM) imageClicked(info, tab, deps);
   });
   chrome.commands?.onCommand?.addListener((command, tab) => onCommand(command, tab, deps));
   chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([HOVER(tabId), `auto:${tabId}`]).catch(() => {}));

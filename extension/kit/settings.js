@@ -14,10 +14,25 @@ export const DEFAULTS = {
     ask: false, // the browser's Save as dialog for each file (PC)
     folder: null, // label of the folder picked with Choose folder (PC), or null for Downloads > RedDot
     phFolder: 'RedDot', // the folder inside Downloads (phones, and the PC fallback name)
-    // File name parts, in order (kit/names.js): for videos with a name, and
-    // for videos without one.
+    // File name parts, in order (kit/names.js): for videos with a name, for
+    // videos without one, for sound (Artist - Title) and for images.
     named: ['name'],
     unnamed: ['site', 'date', 'time', 'length'],
+    audio: ['artist', 'name'],
+    image: ['name'],
+  },
+  // Sound and images (Settings, Audio & images). Sound comes as the site sent
+  // it (M4A, MP3 or Opus) unless MP3 is picked; images as their exact bytes
+  // unless PNG or JPG is.
+  media: {
+    sound: 'src', // src | mp3
+    cover: true, // the cover inside a sound file
+    coverFile: false, // and saved beside it as .jpg (off: one file, everything in it)
+    square: true, // wide thumbnails cropped to their middle square
+    tags: true, // title, artist, album and page link in sound files
+    videoTags: true, // title, uploader, page link and cover in video files
+    image: 'original', // original | png | jpg
+    imageTags: true, // page link and title in each saved image
   },
   rec: {
     size: 'source', // default output size
@@ -66,11 +81,18 @@ export function withDefaults(stored) {
   if (!Array.isArray(stored?.save?.named) && (old === 's' || old === 'd')) out.save.named = ['name', old === 's' ? 'site' : 'date'];
   out.save.named = cleanParts(out.save.named, true);
   out.save.unnamed = cleanParts(out.save.unnamed, false);
+  out.save.audio = cleanParts(out.save.audio, 'audio');
+  out.save.image = cleanParts(out.save.image, 'image');
   return out;
 }
 
+// The sink is an offscreen document, and those get chrome.runtime only: no
+// chrome.storage. It asks the worker for what is stored. (Reading storage
+// there threw, and every setting the sink used was silently its default:
+// Save to, Ask where, the Calls folder, all of Audio & images.)
 export async function getSettings() {
   try {
+    if (!globalThis.chrome?.storage?.local) return withDefaults(await chrome.runtime.sendMessage({ to: 'sw', op: 'settings' }));
     const got = await chrome.storage.local.get(KEY);
     return withDefaults(got[KEY]);
   } catch {

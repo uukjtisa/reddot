@@ -44,6 +44,9 @@ const ROUGH_MISS = 3;
 const ROUGH_SHARE = 0.12;
 const ROUGH_AUDIO = 0.1;
 
+// Sound from another site that won't let it be read: the browser hands over
+// silence. RedDot records what the tab plays instead (the dock offers it).
+const SILENT = 'This sound comes from another site that won’t let RedDot read it. Record the tab’s sound instead: it records what this tab plays, as it plays.';
 const TAINTED =
   'This video comes from another site that refuses to let its picture be read, even after reloading it with permission (often a one-time address). Use Download instantly if it is offered.';
 
@@ -182,7 +185,7 @@ export class Recorder {
   // ------------------------------------------------------------ lifecycle
 
   // The worker opens (or reopens) the recording this one adds to.
-  async open({ sessionId = null, fresh = false, name = '', file = '', unnamed = false, seen = null, link = '', thumb = null, method }) {
+  async open({ sessionId = null, fresh = false, name = '', file = '', unnamed = false, seen = null, link = '', thumb = null, method, output = null, tags = null }) {
     this.connect();
     const res = await this.request({
       op: 'open',
@@ -197,6 +200,8 @@ export class Recorder {
       seen,
       link: link || location.href,
       thumb,
+      output,
+      tags,
     });
     if (res.error) throw new RecError(res.error, res.message || 'Could not open the recording.');
     this.session = res.session;
@@ -206,13 +211,16 @@ export class Recorder {
     this.timeline = new Timeline(this.session);
   }
 
-  async start({ sessionId = null, fresh = false, size = 'source', name = '', file = '', unnamed = false, seen = null, link = '', thumb = null, repass = false } = {}) {
+  async start({ sessionId = null, fresh = false, size = 'source', name = '', file = '', unnamed = false, seen = null, link = '', thumb = null, repass = false, output = null, tags = null } = {}) {
     const v = this.v;
     // Coming back to re-pass a finished recording: it is complete, so it must
     // not save itself again before its rough parts are cut (repass()).
     if (repass) this.autoSaved = true;
     if (v.mediaKeys) throw new RecError('drm', 'This video is DRM-protected. Chrome only lets extensions see black frames for it.');
     if (v.readyState < 1) await waitFor(v, 'loadedmetadata', 15000);
+    // Only the sound is kept (a sound player, or Output: Audio only): no
+    // picture is taken at all.
+    if (output) return this.startSound({ sessionId, fresh, name, file, unnamed, seen, link, thumb, output, tags });
     if (!v.videoWidth) await waitFor(v, 'loadeddata', 15000);
     if (!v.videoWidth) throw new RecError('nodata', 'The video has not loaded a picture yet. Press play, then try again.');
     // Served from another site without CORS: get it readable first (a quick
@@ -265,6 +273,36 @@ export class Recorder {
     // output latency once (stored for every later recording).
     if (!this.latencyKnown && !v.paused && this.acfg) v.currentTime = v.currentTime;
     this.frameHandle = v.requestVideoFrameCallback(this.onFrame);
+    this.timers = [
+      setInterval(() => this.flush(), SEND_MS),
+      setInterval(() => this.sendMeta(), META_MS),
+      setInterval(() => this.emitStatus(), STATUS_MS),
+      setInterval(() => this.checkRoom(), ROOM_MS),
+    ];
+    this.emitStatus();
+    return this;
+  }
+
+  // Sound only: runs are opened and carried by the sound itself (takeAudio),
+  // since there are no frames to do it.
+  async startSound(opts) {
+    const v = this.v;
+    this.soundOnly = true;
+    if (!readable(v) && !(await unlock(v))) throw new RecError('tabsound', SILENT);
+    this.size = 'source';
+    await this.open({ ...opts, method: 'rec' });
+    this.out = null;
+    const settings = await getSettings();
+    this.autoSaveOn = settings.save.auto !== false;
+    this.acfg = await pickAudioConfig(this.session.audio?.codec);
+    const stored = await chrome.storage.local.get('avLatency').catch(() => ({}));
+    if (Number.isFinite(stored.avLatency)) {
+      this.latency = stored.avLatency;
+      this.latencyKnown = true;
+    }
+    this.startAudio();
+    this.bind();
+    this.wanted = true;
     this.timers = [
       setInterval(() => this.flush(), SEND_MS),
       setInterval(() => this.sendMeta(), META_MS),
@@ -363,6 +401,17 @@ export class Recorder {
         } catch {
           /* closed */
         }
+        this.flush();
+        try {
+          this.port?.disconnect();
+        } catch {
+          /* gone */
+        }
+      });
+    } else if (this.soundOnly && this.method !== 'catch') {
+      // No picture encoder to wait for: the last sound goes out once its
+      // encoders have flushed.
+      Promise.allSettled(this.aflushes || []).then(() => {
         this.flush();
         try {
           this.port?.disconnect();
@@ -818,8 +867,10 @@ export class Recorder {
 
   onAudioData(ad) {
     try {
-      if (this.pauseReason()) {
+      const why = this.pauseReason();
+      if (why) {
         this.clock = null;
+        if (this.soundOnly && why !== 'buffering') this.endRun(why);
         return;
       }
       const n = ad.numberOfFrames;
@@ -884,6 +935,7 @@ export class Recorder {
 
   takeAudio(planes, sampleRate) {
     const { t0, rate } = this.mediaTimeOf(planes[0].length, sampleRate);
+    if (this.soundOnly) this.carry(t0, (planes[0].length / sampleRate) * rate);
     const run = this.run;
     if (!run?.aenc) return;
     for (const blk of run.placer.push(planes, sampleRate, rate, t0)) {
@@ -902,6 +954,24 @@ export class Recorder {
       run.aenc.encode(data);
       data.close();
     }
+  }
+
+  // Sound only: what frames do for a picture. A block where a run already
+  // holds sound is skipped; a jump ends the run; the first block after a
+  // pause, seek or jump begins one.
+  carry(t0, dur) {
+    if (this.timeline.covers(t0 + dur / 2)) {
+      if (this.run) this.endRun('covered');
+      return;
+    }
+    if (this.run && (t0 < this.run.last - 0.05 || t0 - this.run.last > 0.5)) this.endRun('jump');
+    if (!this.run) {
+      this.beginRun(t0);
+      this.timeline.addKey(this.run, t0);
+    }
+    this.timeline.extend(this.run, t0); // a run's last is where its last piece starts
+    this.run.hold = dur;
+    this.metaDirty = true;
   }
 
   onAudioChunk(run, chunk, meta) {
@@ -992,7 +1062,7 @@ export class Recorder {
   }
 
   statusExtra() {
-    return { method: 'rec', size: this.size };
+    return { method: 'rec', size: this.size, sound: !!this.soundOnly, output: this.session?.output || null };
   }
 
   summary() {

@@ -17,14 +17,19 @@
 import { parseM3u8, qualityLabel } from '../kit/m3u8.js';
 import { parseMpd } from '../kit/mpd.js';
 import { PIECE_URL, copyKey, idTokens, mediaId, mediaInfo, otherClip, wholeFile } from '../kit/media-id.js';
-import { sniff, isPart, isText } from '../kit/sniff.js';
+import { sniff, isPart, isText, soundKind } from '../kit/sniff.js';
 import { playedBy, printKey } from '../kit/print.js';
 import { foldStreams, looseEnds } from '../kit/streams.js';
 import { dropRules, sendReferrer, siteOf } from './net.js';
 
 const MANIFEST_URL = /\.(m3u8|mpd)(\?|#|$)/i;
 const MANIFEST_TYPE = /mpegurl|dash\+xml/i;
-const MEDIA_TYPE = /^(video|audio)\/(mp4|x-m4v|x-m4a|m4a)/i;
+const MEDIA_TYPE = /^(video|audio)\/(mp4|x-m4v|x-m4a|m4a)|^audio\/(mpeg|mp3|ogg|opus|flac|x-flac|wav|x-wav|wave|webm)\b/i;
+// A sound file some hosts send as plain bytes: known by its address.
+const SOUND_URL = /\.(mp3|ogg|oga|opus|flac|wav|weba)(\?|#|$)/i;
+const BYTES_TYPE = /^(application\/(octet-stream|binary)|binary\/octet-stream)?$/i;
+// Sound files whose header says no length; the player's own is used.
+const BARE_SOUND = new Set(['mp3', 'aac', 'ogg', 'opus', 'flac', 'wav', 'weba']);
 const IN_PIECES = /[?&](bytestart|range)=/i;
 // Bytes: a file under this is a stream's header or a sound effect, unless it
 // carries a clip's id (a short clip's sound is only a few KB).
@@ -103,7 +108,7 @@ chrome.webRequest?.onHeadersReceived?.addListener(
     const type = head('content-type');
     if (MANIFEST_URL.test(d.url) || MANIFEST_TYPE.test(type)) {
       note(d.tabId, d.frameId, d.url, /\.mpd(\?|#|$)/i.test(d.url) || /dash/i.test(type) ? 'dash' : 'hls', d.timeStamp);
-    } else if (MEDIA_TYPE.test(type) && !PIECE_URL.test(d.url) && d.statusCode < 300) {
+    } else if ((MEDIA_TYPE.test(type) || (SOUND_URL.test(d.url) && BYTES_TYPE.test(type.split(';')[0].trim()))) && !PIECE_URL.test(d.url) && d.statusCode < 300) {
       const size = Number(/\/(\d+)$/.exec(head('content-range'))?.[1] || head('content-length')) || 0;
       if (size && size < SMALL && !IN_PIECES.test(d.url) && !mediaId(d.url)) return;
       note(d.tabId, d.frameId, d.url, 'media', d.timeStamp);
@@ -204,7 +209,12 @@ async function probe(c, rules) {
     if (hint === 'media') {
       const whole = wholeFile(url);
       const t = await readFile(c, whole, rules);
-      if (!t || !t.duration || !(t.video || t.audio)) return { url: whole, kind: 'file', ok: false, why: whatElse(await getBytes(c, whole, 0, HEAD, rules)) };
+      if (!t || !t.duration || !(t.video || t.audio)) {
+        const first = await getBytes(c, whole, 0, HEAD, rules);
+        const kind = soundKind(first);
+        if (BARE_SOUND.has(kind)) return { url: whole, kind: 'file', ok: true, label: `${kind === 'weba' ? 'WEBM' : kind.toUpperCase()} sound`, duration: null, width: 0, height: 0, video: false, audio: true, ext: kind };
+        return { url: whole, kind: 'file', ok: false, why: whatElse(first) };
+      }
       return { url: whole, kind: 'file', ok: true, label: `MP4 ${qualityLabel(Math.min(t.width, t.height))}`.trim(), duration: t.duration, width: t.width, height: t.height, video: t.video, audio: t.audio, frames: t.frames, counted: !!t.counted };
     }
     const { text, url: finalUrl } = await getText(c, url, rules);

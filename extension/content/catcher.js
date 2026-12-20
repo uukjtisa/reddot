@@ -20,6 +20,7 @@ import { getSettings } from '../kit/settings.js';
 import { toB64 } from '../kit/b64.js';
 import { merge, uncovered } from '../kit/ranges.js';
 import { SOUND_RUNS } from './timeline.js';
+import { quietedByUs } from './quieted.js';
 
 const FOREVER = 1e9; // "to the end", in a form that survives JSON
 const FIRST_PART_MS = 8000; // nothing readable by then: film it instead
@@ -186,7 +187,7 @@ export class Catcher extends Recorder {
     this.aruns = (s.aruns || []).map((a) => ({ ...a }));
     const settings = await getSettings();
     this.autoSaveOn = settings.save.auto !== false;
-    this.soundOn = settings.rec.sound !== false || this.acfgs.length > 0;
+    this.soundOn = settings.rec.sound !== false || this.acfgs.length > 0 || !!s.output;
     this.wanted = true;
     this.acfg = this.soundOn ? {} : null;
     this.atrack = true;
@@ -447,6 +448,21 @@ export class Catcher extends Recorder {
     };
     const video = await input.getPrimaryVideoTrack();
     const audio = await input.getPrimaryAudioTrack();
+    // Sound only (a stream with no picture, or Output: Audio only): the
+    // picture's pieces are not kept, and the sound carries the timeline.
+    if (this.alone()) {
+      if (audio) {
+        if (!t.about) t.about = { v: null, a: this.config('a', await audio.getDecoderConfig()) };
+        if (t.about.a != null) this.placeAlone(await frames(audio), t.about.a);
+      }
+      this.metaDirty = true;
+      if (document.hidden) {
+        this.flush();
+        this.sendMeta();
+        this.emitStatus();
+      }
+      return;
+    }
     if (!t.about) {
       t.about = { v: null, a: null };
       if (video) t.about.v = this.config('v', await video.getDecoderConfig());
@@ -562,6 +578,40 @@ export class Catcher extends Recorder {
     return !list.some((p) => r.tail.some((t) => Math.abs(t - p.t) < 0.002));
   }
 
+  // Keeps only the sound: Output says so, or the player has no picture.
+  alone() {
+    if (this.session?.output) return true;
+    const tracks = this.link.streams.get(this.url) || [];
+    return tracks.length > 0 && tracks.every((t) => /^audio\//i.test(t.mime));
+  }
+
+  // Sound that carries the timeline itself: each packet goes on the run it
+  // carries on, or opens one. Every sound packet can be read on its own, so
+  // any one can open a run; a stretch held already is skipped.
+  placeAlone(list, c) {
+    if (!list.length) return;
+    const tl = this.timeline;
+    const sorted = [...list].sort((a, b) => a.t - b.t);
+    const have = merge(tl.runs.map((r) => [r.start, tl.endOf(r)]));
+    for (const p of sorted) {
+      const mid = p.t + p.d / 2;
+      if (have.some(([a, b]) => mid > a && mid < b)) continue;
+      let run = tl.runs.find((r) => r.c === c && r.n != null && Math.abs(p.t - tl.endOf(r)) < 0.06);
+      if (!run) {
+        run = tl.begin(p.t);
+        run.c = c;
+        run.h = 0;
+        run.n = 0;
+        tl.addKey(run, p.t);
+      }
+      this.queue.push({ r: run.id, k: 'a', q: run.n++, t: p.t, d: p.d, key: true, b64: toB64(p.data) });
+      tl.extend(run, p.t);
+      run.hold = p.d;
+    }
+    this.placed.push((sorted[0].t + sorted.at(-1).t + sorted.at(-1).d) / 2);
+    this.arrived();
+  }
+
   placeSound(list, c) {
     const have = merge(this.aruns.map((a) => [a.s, a.e]));
     for (const p of list) {
@@ -587,6 +637,10 @@ export class Catcher extends Recorder {
   // where the sound is not in yet.
   recut() {
     const tl = this.timeline;
+    if (this.alone()) {
+      for (const r of tl.runs) r.cuts = merge([...(r.worse || [])]);
+      return;
+    }
     const sound = this.wantsSound() ? merge(this.aruns.map((a) => [a.s, a.e]), SOUND_SLIVER) : null;
     for (const r of tl.runs) {
       const cuts = [...(r.worse || [])];
@@ -653,6 +707,7 @@ export class Catcher extends Recorder {
     const v = this.v;
     this.max = { back: { t: v.currentTime, muted: v.muted, rate: v.playbackRate, paused: v.paused }, edge: -1, at: Date.now(), moved: Date.now(), reserve: RESERVE };
     this.stuck = false;
+    if (!v.muted) quietedByUs.add(v); // muted by Max, not by the viewer: it keeps its name
     v.muted = true;
     v.playbackRate = 1;
     this.pull();
@@ -675,6 +730,7 @@ export class Catcher extends Recorder {
       v.currentTime = hole && !this.buffersAt(t) ? hole[1] + 0.1 : t;
       if (paused || why) v.pause();
     }
+    quietedByUs.delete(v);
     v.muted = muted;
     v.playbackRate = rate;
   }
@@ -800,7 +856,7 @@ export class Catcher extends Recorder {
       stuckAll = !!sum && !sum.complete && sum.gaps.length > 0 && this.openGaps(sum.gaps).length === 0;
     }
     const ended = this.maxEnd && Date.now() - this.maxEnd.at < 8000 ? this.maxEnd.why : null;
-    return { method: 'catch', max: !!this.max, stuck: this.stuck, refused: this.refused.length > 0, maxBlocked: stuckAll, maxEnded: ended, mixed: used.size > 1, improving: !!this.fix, audio: this.soundOn ? 'on' : 'off' };
+    return { method: 'catch', max: !!this.max, stuck: this.stuck, refused: this.refused.length > 0, maxBlocked: stuckAll, maxEnded: ended, mixed: used.size > 1, improving: !!this.fix, audio: this.soundOn ? 'on' : 'off', output: this.session?.output || null };
   }
 }
 

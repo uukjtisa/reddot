@@ -15,12 +15,12 @@
 // --load-extension, so it cannot be driven this way.
 
 import { chromium } from 'playwright-core';
-import { copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './server.mjs';
-import { analyze, flashes, probe } from './analyze.mjs';
+import { analyze, beeps, flashes, probe, tagsOf } from './analyze.mjs';
 import { sleep, until, dockOf, activate, frames2, settle, press, pressLoc, openCardNamed, sessionsOf, pressUntil, text, waitText, startRecording, vid, playTo } from './drive.mjs';
 
 // REDDOT_EXT: another copy of the extension, for an A/B against a release.
@@ -99,6 +99,97 @@ async function openPlayer(env, path) {
 function expect(cond, message, facts) {
   if (!cond) throw new Error(`${message}\n  ${JSON.stringify(facts)}`);
 }
+
+// A direct copy holds every frame and sample of the source. It is no longer
+// the same bytes: the page's link and preview are written into it (Settings,
+// Tags and cover in video files), which lays the boxes out anew.
+function expectWhole(file, name, message) {
+  const src = probe(fileURLToPath(new URL(`./media/${name}`, import.meta.url)));
+  const got = probe(file);
+  const kept = got.streams.filter((x) => x.type === 'video' || x.type === 'audio');
+  const ok = kept.length === src.streams.length && src.streams.every((x, i) => kept[i].type === x.type && kept[i].codec === x.codec && kept[i].frames === x.frames) && Math.abs(got.duration - src.duration) < 0.05;
+  expect(ok, message, { src, got });
+}
+
+// Every file name the extension asks the browser for from now on (the
+// harness names the saved files by random ids, so the files can't tell).
+// Each save's type is kept too: Chrome names a download by its type, so an
+// MP3 typed video/mp4 asked to be "x.mp3" arrives as "x.mp4". The test
+// browser names every download by a GUID instead, which hides that; so every
+// name asked for is checked against its type here.
+const watchNames = (env) =>
+  env.sw.evaluate(() => {
+    if (globalThis.__asked) return;
+    globalThis.__asked = [];
+    const real = chrome.downloads.download.bind(chrome.downloads);
+    chrome.downloads.download = (o, ...rest) => {
+      const type = fetch(o.url).then((r) => { r.body?.cancel(); return (r.headers.get('content-type') || '').split(';')[0].trim(); }, (e) => `unread: ${e.message}`);
+      globalThis.__asked.push({ name: o.filename || '', type });
+      return real(o, ...rest);
+    };
+  });
+const FITS = { mp4: ['video/mp4'], m4v: ['video/mp4'], mov: ['video/quicktime'], webm: ['video/webm'], m4a: ['audio/mp4', 'audio/x-m4a'], mp3: ['audio/mpeg'], aac: ['audio/aac'], opus: ['audio/ogg', 'audio/opus'], ogg: ['audio/ogg'], weba: ['audio/webm'], jpg: ['image/jpeg'], png: ['image/png'], webp: ['image/webp'], avif: ['image/avif'], gif: ['image/gif'], svg: ['image/svg+xml'] };
+async function askedNames(env) {
+  const asked = await env.sw.evaluate(async () => Promise.all(globalThis.__asked.splice(0).map(async (x) => ({ name: x.name, type: await x.type }))));
+  const wrong = asked.filter((x) => !(FITS[x.name.split('.').pop().toLowerCase()] || [x.type]).includes(x.type));
+  expect(!wrong.length, 'every file is typed for its ending (else Chrome renames it)', { wrong });
+  return asked.map((x) => x.name);
+}
+
+// What a saved file is, from its first bytes.
+function kindOf(file) {
+  const b = readFileSync(file).subarray(0, 64);
+  const at = (i, t) => b.subarray(i, i + t.length).toString('latin1') === t;
+  if (at(0, 'ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return 'mp3';
+  if (b[0] === 0xff && b[1] === 0xd8) return 'jpg';
+  if (b[0] === 0x89 && at(1, 'PNG')) return 'png';
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'webp';
+  if (at(4, 'ftyp')) return 'mp4';
+  if (at(0, 'OggS')) return 'ogg';
+  if (/<svg|<\?xml|<!--/.test(b.toString('latin1'))) return 'svg';
+  return '?';
+}
+
+// The finished downloads since `since`, oldest first, once there are n.
+async function downloadsSince(env, since, n, timeout = 60000) {
+  const got = await until(
+    () =>
+      env.sw.evaluate(
+        async ([s, k]) => {
+          const items = (await chrome.downloads.search({ orderBy: ['startTime'] })).filter((i) => i.state === 'complete' && new Date(i.startTime).getTime() >= s - 1000);
+          return items.length >= k && items.map((i) => ({ file: i.filename, bytes: i.bytesReceived }));
+        },
+        [since, n],
+      ),
+    { timeout, what: `${n} finished downloads` },
+  );
+  return got.map((d) => ({ ...d, kind: kindOf(d.file) }));
+}
+
+// The first finished download of this kind since `since`.
+const downloadOf = (env, since, kind, timeout = 60000) =>
+  until(
+    async () => {
+      const all = await env.sw.evaluate(async (s) => (await chrome.downloads.search({ orderBy: ['startTime'] })).filter((i) => i.state === 'complete' && new Date(i.startTime).getTime() >= s - 1000).map((i) => ({ file: i.filename, bytes: i.bytesReceived })), since);
+      return all.map((d) => ({ ...d, kind: kindOf(d.file) })).find((d) => d.kind === kind) || null;
+    },
+    { timeout, what: `a saved ${kind}` },
+  );
+
+const centerOf = (page, sel) => page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, sel);
+const pad2 = (n) => String(n).padStart(2, '0');
+const today = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const MEDIA = (p) => fileURLToPath(new URL(`./media/${p}`, import.meta.url));
+
+// One setting changed for the rest of the run of this browser.
+const setSetting = (env, group, key, value) =>
+  env.sw.evaluate(
+    async ([g, k, v]) => {
+      const { settings = {} } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, [g]: { ...(settings[g] || {}), [k]: v } } });
+    },
+    [group, key, value],
+  );
 
 function checkFile(a, { duration, tol = 0.6, audio = true, lossy = false, codec = 'h264' }) {
   const v = a.streams.find((s) => s.type === 'video');
@@ -417,8 +508,8 @@ const scenarios = {
     far = await serve(port);
     const since = Date.now();
     await pressLoc(dock2, failed.locator('.btn'), 'Try again');
-    const { bytes } = await newDownload(env, since);
-    expect(bytes === statSync(fileURLToPath(new URL('./media/sync25.mp4', import.meta.url))).size, 'trying again saves the whole file', { bytes });
+    const { file: again } = await newDownload(env, since);
+    expectWhole(again, 'sync25.mp4', 'trying again saves the whole file');
     await until(async () => (await failed.count()) === 0 && /✓ Saved/.test((await dock2.locator('#procList').textContent()) || ''), { what: 'the failed row gone, the new one saved' });
     await hostDown();
     await press(dock2, '#dcGo');
@@ -503,8 +594,7 @@ const scenarios = {
       since = Date.now();
       await press(dock, '#dcGo');
       const copy = await newDownload(env, since);
-      const source = statSync(fileURLToPath(new URL('./media/sync25.mp4', import.meta.url))).size;
-      expect(copy.bytes === source, `direct copy ${copy.bytes} bytes, source ${source}`, {});
+      expectWhole(copy.file, 'sync25.mp4', 'the direct copy is the whole video');
       expect(asked.length >= 2 && asked.every((n) => /^Test clip/.test(n)), 'saved under the video\'s name', { asked });
       return { asked, copyBytes: copy.bytes, sinkTab };
     } finally {
@@ -1859,9 +1949,8 @@ const scenarios = {
     const since = Date.now();
     await press(dock, '#dcGo');
     await waitText(dock, '#jobs', /Saved/, 60000);
-    const { bytes } = await newDownload(env, since);
-    const source = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
-    expect(bytes === source, `downloaded ${bytes} bytes, source is ${source}`, {});
+    const { file, bytes } = await newDownload(env, since);
+    expectWhole(file, 'sync20.mp4', 'the copy is the whole video');
     const rules = await env.sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules().then((r) => r.filter((x) => x.action.requestHeaders).length));
     expect(rules === 0, 'the Referer rule should be gone once the copy ended', { rules });
     return { bytes };
@@ -1882,11 +1971,10 @@ const scenarios = {
       const since = Date.now();
       await press(dock, '#dcGo');
       await waitText(dock, '#jobs', /Saved/, 60000);
-      const { bytes } = await newDownload(env, since);
+      const { file, bytes } = await newDownload(env, since);
       const all = await env.sw.evaluate(() => globalThis.__made.splice(0));
       await page.close();
-      const size = statSync(fileURLToPath(new URL(`./media/${/sync\d+\.mp4/.exec(src)[0]}`, import.meta.url))).size;
-      expect(bytes === size, `saved ${bytes} bytes, the video is ${size}`, { all });
+      expectWhole(file, /sync\d+\.mp4/.exec(src)[0], 'the whole video is saved');
       expect(all.length > 0 && all.every((u) => u.startsWith('blob:')), 'the browser was never handed the address itself', { all });
       return bytes;
     };
@@ -1996,9 +2084,12 @@ const scenarios = {
       await waitText(dock, `#looseList > li:nth-child(${i + 1}) .jobs`, /Saved/, 60000);
       return newDownload(env, since);
     };
+    // Copied whole, every frame and sample, with the page's link written in
+    // (Settings, Tags and cover in video files): its packets, not its bytes.
     const whole = await save(/MP4 720p/);
-    const size = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
-    expect(whole.bytes === size, 'the file is saved whole', { whole, size });
+    expectWhole(whole.file, 'sync20.mp4', 'the file is saved whole');
+    const tagged = tagsOf(whole.file);
+    expect(tagged.tags.comment?.startsWith(env.base), 'the copy carries the page link', { tagged });
     const sound = analyze((await save(/^0:10$/)).file);
     expect(sound.streams.length === 1 && sound.streams[0].type === 'audio' && Math.abs(sound.duration - 10) < 0.3, 'the sound is saved by itself', { sound });
     const silent = analyze((await save(/HLS 720p/)).file);
@@ -2112,7 +2203,10 @@ const scenarios = {
     return fastpath(env, '/stream.html?manifest=/media/dash/manifest.mpd', /DASH 720p/, 16);
   },
 
+  // With Tags and cover in video files off, a copy is the site's file, byte
+  // for byte; with it on (every other copy here) it carries the page link.
   async fastfile(env) {
+    await setSetting(env, 'media', 'videoTags', false);
     const page = await openPlayer(env, '/play.html?src=sync20.mp4');
     const dock = await activate(env, page);
     await waitText(dock, '#dcTitle', /Video file/, 20000);
@@ -2120,8 +2214,338 @@ const scenarios = {
     await press(dock, '#dcGo');
     const { file, bytes } = await newDownload(env, since);
     const source = statSync(fileURLToPath(new URL('./media/sync20.mp4', import.meta.url))).size;
-    expect(bytes === source, `downloaded ${bytes} bytes, source is ${source}`, { file });
+    const media = await env.sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.media);
+    expect(bytes === source, `downloaded ${bytes} bytes, source is ${source}`, { file, media });
     return { bytes };
+  },
+
+  // ---------------------------------------------------------- v1.4: sound
+
+  // A music page's player gets a card of its own (AUDIO, sound-only Outputs),
+  // and its file is copied as it is: the MP3 stays the site's MP3, named
+  // Artist - Title, with title, artist, album, link and cover written in,
+  // and the cover saved beside it, cropped square.
+  async soundfile(env) {
+    await watchNames(env);
+    await setSetting(env, 'media', 'coverFile', true);
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/sound.html`);
+    await page.evaluate(() => player.play());
+    const dock = await activate(env, page);
+    const card = await openCardNamed(dock, 'Night Drive');
+    const pills = (await card.locator('.card-meta .pill').allTextContents()).map((x) => x.trim());
+    expect(pills.includes('AUDIO'), 'the card says AUDIO', { pills });
+    const outs = await dock.evaluate(() => [...document.getElementById('size').options].map((o) => o.value));
+    expect(outs.includes('a-src') && outs.includes('a-mp3') && !outs.includes('1080'), 'its Output offers sound only', { outs });
+    await waitText(dock, '#dcSaveAs', /Kaleo Vance - Night Drive\.mp3/, 20000);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const got = await downloadsSince(env, since, 2);
+    const names = await askedNames(env);
+    const song = got.find((d) => d.kind === 'mp3');
+    const cover = got.find((d) => d.kind === 'jpg');
+    expect(song && cover, 'the song and its cover are saved', { got });
+    expect(names.some((n) => n.endsWith('/Kaleo Vance - Night Drive.mp3')) && names.some((n) => n.endsWith('/Kaleo Vance - Night Drive.jpg')), 'named Artist - Title, the cover beside it', { names });
+    const { tags, cover: inside } = tagsOf(song.file);
+    expect(tags.title === 'Night Drive' && tags.artist === 'Kaleo Vance' && tags.album === 'Lanterns' && inside, 'title, artist, album and cover in the file', { tags, inside });
+    expect(tags.comment?.startsWith(`${env.base}/sound.html`), 'the page link in the file', { tags });
+    // The sound is the site's, byte for byte, after the tag put in front.
+    const bytes = readFileSync(song.file);
+    const tagLen = 10 + ((bytes[6] << 21) | (bytes[7] << 14) | (bytes[8] << 7) | bytes[9]);
+    const source = readFileSync(MEDIA('sound/song.mp3'));
+    expect(bytes.subarray(tagLen).equals(source), 'the MP3 is the site’s own, untouched', { tagLen, size: bytes.length, source: source.length });
+    const art = probe(cover.file).streams[0];
+    expect(art.width === art.height && art.width === 720, 'the wide cover is cropped square', { art });
+    return { names, tags };
+  },
+
+  // Output MP3 on an M4A: encoded once as MP3, the whole song, tagged.
+  async soundmp3(env) {
+    await watchNames(env);
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/sound.html?src=/media/sound/song.m4a`);
+    await page.evaluate(() => player.play());
+    const dock = await activate(env, page);
+    await openCardNamed(dock, 'Night Drive');
+    await waitText(dock, '#dcSaveAs', /\.m4a/, 20000);
+    await dock.selectOption('#size', 'a-mp3');
+    await waitText(dock, '#dcSaveAs', /Kaleo Vance - Night Drive\.mp3/);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    await waitText(dock, '#jobs', /Saved/, 90000);
+    const song = await downloadOf(env, since, 'mp3');
+    const p = probe(song.file);
+    expect(p.streams.some((x) => x.type === 'audio' && x.codec === 'mp3') && Math.abs(p.duration - 40) < 0.3, 'the whole song as MP3', { p });
+    const { tags } = tagsOf(song.file);
+    expect(tags.title === 'Night Drive' && tags.artist === 'Kaleo Vance', 'tagged', { tags });
+    const b = beeps(song.file);
+    expect(b.length >= 38, 'every second of it', { beeps: b.length });
+    await sleep(1500);
+    const names = await askedNames(env);
+    expect(names.length === 1 && names[0].endsWith('/Kaleo Vance - Night Drive.mp3'), 'one file, the cover only inside it', { names });
+    return { duration: p.duration, beeps: b.length };
+  },
+
+  // A player that streams its sound through Media Source: no file to copy,
+  // so its pieces are caught. The file is the site's AAC as an M4A, all
+  // 40 s, tagged, the cover beside it.
+  async soundcatch(env) {
+    await watchNames(env);
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/sound.html?mse=1`);
+    await until(() => page.evaluate(() => player.readyState >= 1 && player.duration > 30), { what: 'the sound loaded' });
+    const dock = await activate(env, page);
+    await openCardNamed(dock, 'Night Drive');
+    const since = Date.now();
+    await startCatching(dock);
+    await waitText(dock, '#jobs', /Saved/, 90000);
+    const song = await downloadOf(env, since, 'mp4');
+    await sleep(1500);
+    const names = await askedNames(env);
+    expect(names.length === 1 && names[0].endsWith('/Kaleo Vance - Night Drive.m4a'), 'one M4A named Artist - Title', { names });
+    const p = probe(song.file);
+    const audio = p.streams.filter((x) => x.type === 'audio');
+    const picture = p.streams.filter((x) => x.type === 'video' && x.codec !== 'mjpeg' && x.codec !== 'png');
+    expect(audio.length === 1 && audio[0].codec === 'aac' && !picture.length, 'only the sound, AAC', { p });
+    expect(Math.abs(p.duration - 40) < 0.5, 'all 40 s', { p });
+    const b = beeps(song.file);
+    expect(b.length >= 38, 'every second of it', { beeps: b.length });
+    expect(tagsOf(song.file).tags.artist === 'Kaleo Vance', 'tagged', tagsOf(song.file));
+    return { duration: p.duration, beeps: b.length };
+  },
+
+  // SoundCloud's way: the <audio> plays an HLS stream of sound alone through
+  // Media Source. That stream is the card's own copy (it once sat under Also
+  // found, "not matched to a video"), saved whole as an M4A in one go.
+  async soundstream(env) {
+    await watchNames(env);
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/sound.html?hls=1`);
+    await until(() => page.evaluate(() => window.loadedAll === true && player.duration > 30), { what: 'the stream loaded' });
+    await page.evaluate(() => player.play());
+    const dock = await activate(env, page);
+    await openCardNamed(dock, 'Night Drive');
+    await waitText(dock, '#dcSaveAs', /Kaleo Vance - Night Drive\.m4a/, 20000);
+    const apart = await dock.evaluate(() => { const l = document.getElementById('loose'); return l && !l.hidden ? document.getElementById('looseN').textContent : ''; });
+    expect(!apart, 'nothing left under Also found', { apart });
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const song = await downloadOf(env, since, 'mp4');
+    await sleep(1500);
+    const names = await askedNames(env);
+    expect(names.length === 1 && names[0].endsWith('/Kaleo Vance - Night Drive.m4a'), 'one M4A named Artist - Title', { names });
+    const p = probe(song.file);
+    expect(p.streams.length === 1 && p.streams[0].codec === 'aac' && Math.abs(p.duration - 40) < 0.5, 'the whole song, its sound as sent', { p });
+    const b = beeps(song.file);
+    expect(b.length >= 38, 'every second of it', { beeps: b.length });
+    expect(tagsOf(song.file).tags.artist === 'Kaleo Vance', 'tagged', tagsOf(song.file));
+    return { duration: p.duration, beeps: b.length };
+  },
+
+  // A sound with no player on the page (new Audio()) gets a card too; a 2 s
+  // blip never does.
+  async hiddenaudio(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/sound.html?hidden=/media/sound/song.m4a&blip=1`);
+    await page.evaluate(() => Promise.all([player.play(), blip.play()]));
+    const dock = await activate(env, page);
+    await openCardNamed(dock, 'Night Drive');
+    await waitText(dock, '#dcSaveAs', /\.m4a/, 20000);
+    await sleep(6000);
+    const cards = await dock.locator('#cards .card').count();
+    expect(cards === 1, 'one card: the song, not the blip', { cards });
+    return { cards };
+  },
+
+  // A video's Output set to only its sound. The copy keeps the sound alone
+  // as it was sent (AAC in an M4A, every sample); a caught stream does too.
+  async audioonly(env) {
+    await watchNames(env);
+    const page = await openPlayer(env, '/play.html?src=sync20.mp4');
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /Video file/, 20000);
+    await dock.selectOption('#size', 'a-src');
+    await waitText(dock, '#dcSaveAs', /\.m4a/);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    await waitText(dock, '#jobs', /Saved/, 60000);
+    const copy = await downloadOf(env, since, 'mp4');
+    const names = await askedNames(env);
+    expect(names.some((n) => n.endsWith('.m4a')), 'saved as an M4A', { names });
+    const src = probe(MEDIA('sync20.mp4')).streams.find((x) => x.type === 'audio');
+    const got = probe(copy.file);
+    const a = got.streams.filter((x) => x.type === 'audio');
+    expect(a.length === 1 && a[0].codec === 'aac' && a[0].frames === src.frames && !got.streams.some((x) => x.codec === 'h264'), 'only the sound, every sample copied', { got, src });
+    await page.close();
+
+    // Caught from Media Source as an MP3, on a page like YouTube Music: the
+    // tab's title is the site's, the track's own is in the Media Session.
+    // Before the fix this saved as "Into the Night | Tune Site.mp4".
+    const page2 = await env.ctx.newPage();
+    await page2.goto(`${env.base}/mse.html?meta=1`);
+    await until(() => vid(page2, () => window.mseReady === true), { what: 'MSE ready' });
+    const dock2 = await activate(env, page2);
+    await waitText(dock2, '#statusText', /Ready/);
+    await dock2.selectOption('#size', 'a-mp3');
+    const since2 = Date.now();
+    await startCatching(dock2);
+    await waitText(dock2, '#statusSub', /The site’s own sound/);
+    // A clip short enough to be an ad saves by itself once played out, or at Max.
+    // Muted (by the viewer, or by Max while it fills), the name stays the
+    // track's: it once fell back to the site's for as long as Max ran, and
+    // the file was "Chase Atlantic - YouTube Music.mp3".
+    await vid(page2, () => { document.getElementById('v').muted = true; });
+    await sleep(3000);
+    const during = await dock2.inputValue('#name');
+    await vid(page2, () => { document.getElementById('v').muted = false; });
+    expect(during === 'Into the Night', 'muted, the name stays the track’s', { during });
+    await pressMax(dock2);
+    await vid(page2, () => window.releaseRest());
+    await waitText(dock2, '#jobs', /Saved/, 90000);
+    const caught = await downloadOf(env, since2, 'mp3');
+    const p2 = probe(caught.file);
+    expect(p2.streams.filter((x) => x.type === 'audio' && x.codec === 'mp3').length === 1 && !p2.streams.some((x) => x.codec === 'h264') && Math.abs(p2.duration - 24) < 0.5, 'the caught stream, its sound alone, as MP3', { p2 });
+    await sleep(1500);
+    const names2 = await askedNames(env);
+    expect(names2.length === 1 && names2[0].endsWith('/Test Band - Into the Night.mp3'), 'named Artist - Title from the player, one file', { names2 });
+    const { tags: t2, cover: in2 } = tagsOf(caught.file);
+    expect(t2.title === 'Into the Night' && t2.artist === 'Test Band' && in2, 'the track’s own title, its artist and cover inside', { t2, in2 });
+    return { copied: a[0].frames, caught: p2.duration, name: names2[0] };
+  },
+
+  // ---------------------------------------------------------- v1.4: images
+
+  // A page of pictures opens "Images on this page"; icons wait behind
+  // "+N small". Saving them all puts the original of each (srcset's
+  // largest, the linked file, the lazy one under a cover, the background)
+  // in a folder of the page's own, the page link written in.
+  async images(env) {
+    await watchNames(env);
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/images.html`);
+    const dock = await activate(env, page);
+    await until(() => dock.evaluate(() => { const b = document.getElementById('imgs'); return !b.hidden && b.classList.contains('open'); }), { timeout: 20000, what: 'the images section, open' });
+    await waitText(dock, '#iSmall', /\+ 3 small/, 20000);
+    const big = await until(async () => { const k = await dock.locator('#igrid .itile:not(.small)').count(); return k >= 7 && k; }, { timeout: 20000, what: 'seven images' });
+    // Download all is at the top: nothing to pick, nothing to scroll to.
+    await waitText(dock, '#iAll', /Download all 7/);
+    await waitText(dock, '#iTo', new RegExp(`RedDot › 127\\.0\\.0\\.1 ${today()}`));
+    const since = Date.now();
+    await press(dock, '#iAll');
+    const got = await downloadsSince(env, since, 7, 90000);
+    const names = await askedNames(env);
+    expect(names.length === 7 && names.every((x) => x.includes(`/127.0.0.1 ${today()}/`)), 'all in a folder of the page’s own', { names });
+    const dims = got.filter((d) => d.kind !== 'svg').map((d) => { const x = probe(d.file).streams[0] || {}; return `${x.width}x${x.height}`; });
+    for (const want of ['1600x1000', '1800x1200', '1200x800', '1400x700', '900x600', '300x200']) expect(dims.includes(want), `the original ${want} is saved`, { dims, names });
+    expect(got.some((d) => d.kind === 'svg'), 'the drawing is saved as SVG', { got });
+    const beach = got.find((d) => d.kind === 'jpg' && probe(d.file).streams[0]?.width === 1600);
+    expect(readFileSync(beach.file).includes(env.base), 'the page link is in the file', {});
+    const webp = got.find((d) => d.kind === 'webp');
+    expect(webp && readFileSync(webp.file).equals(readFileSync(MEDIA('img/pic.webp'))), 'a WebP with no room for tags is the site’s bytes', { webp });
+    expect(names.some((x) => x.endsWith('/Beach at sunset.jpg')) && names.some((x) => x.endsWith('/The pier at dawn.jpg')), 'named by their alt text', { names });
+    await until(() => dock.evaluate(() => document.querySelectorAll('#igrid .itile.done').length >= 7), { timeout: 15000, what: 'every saved tile ticked' });
+    // One tile is its own save button: into RedDot itself, ✓ again after.
+    const tile = dock.locator('#igrid .itile[title*="Beach at sunset"]');
+    const since2 = Date.now();
+    await tile.click();
+    await downloadsSince(env, since2, 1, 30000);
+    const one = await askedNames(env);
+    expect(one.length === 1 && one[0] === 'RedDot/Beach at sunset.jpg', 'a tile saves its picture into RedDot itself', { one });
+    await until(() => tile.evaluate((b) => b.classList.contains('done') && !b.classList.contains('busy')), { timeout: 15000, what: 'the tile ticked' });
+    return { big, dims, names: names.map((x) => x.split('/').pop()) };
+  },
+
+  // Hover mode over a picture: an outline and a Save chip. A click on the
+  // picture is still the page's; the chip saves the original, into RedDot.
+  async imagehover(env) {
+    await watchNames(env);
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/images.html`);
+    await page.bringToFront();
+    const tabId = await env.sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
+    await env.sw.evaluate((id) => globalThis.__reddot.setHover(id, true), tabId);
+    await dockOf(page);
+    const c = await centerOf(page, '#srcset');
+    await page.mouse.move(c.x - 30, c.y - 30);
+    await page.mouse.move(c.x, c.y, { steps: 5 });
+    const box = await until(() => page.evaluate(() => document.querySelector('reddot-imgsave')?.dataset.box || null), { what: 'the outline on the picture' });
+    await page.mouse.click(c.x, c.y);
+    expect((await page.evaluate(() => window.clicks)) === 1, 'the page still gets the click', {});
+    const [left, top, width] = box.split(',').map(Number);
+    const since = Date.now();
+    await page.mouse.move(left + width - 30, top + 21, { steps: 3 });
+    await page.mouse.click(left + width - 30, top + 21);
+    const one = await downloadOf(env, since, 'jpg');
+    const names = await askedNames(env);
+    expect(names.length === 1 && names[0] === 'RedDot/Beach at sunset.jpg', 'one image saves to RedDot itself, by its alt text', { names });
+    const x = probe(one.file).streams[0];
+    expect(x.width === 1600, 'the srcset’s largest, not what is shown', { x });
+    return { box, names };
+  },
+
+  // Right-click: the item shows over a picture, even one under a cover
+  // layer, and saves the one under the pointer. A site that blocks the menu
+  // gets it back with Shift.
+  async imagectx(env) {
+    await watchNames(env);
+    await env.sw.evaluate(() => {
+      globalThis.__menu = [];
+      const real = chrome.contextMenus.update.bind(chrome.contextMenus);
+      chrome.contextMenus.update = (id, props, ...rest) => {
+        if (id === 'reddot-image') globalThis.__menu.push(props.visible);
+        return real(id, props, ...rest);
+      };
+    });
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/images.html?nomenu=1`);
+    await page.bringToFront();
+    await sleep(500);
+    const c = await centerOf(page, '#lazy');
+    await page.mouse.click(c.x, c.y, { button: 'right' });
+    expect((await page.evaluate(() => window.blocked)) === 1, 'the site takes a plain right-click', {});
+    await until(() => env.sw.evaluate(() => globalThis.__menu.at(-1) === true), { what: 'the item shown over the covered picture' });
+    const tab = await env.sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]);
+    const since = Date.now();
+    await env.sw.evaluate((t) => globalThis.__reddot.pressImageItem({ menuItemId: 'reddot-image', frameId: 0, pageUrl: t.url }, t), tab);
+    const one = await downloadOf(env, since, 'jpg');
+    const x = probe(one.file).streams[0];
+    expect(x.width === 1200, 'the lazy original under the cover', { x, names: await askedNames(env) });
+    await page.keyboard.down('Shift');
+    await page.mouse.click(c.x, c.y, { button: 'right' });
+    await page.keyboard.up('Shift');
+    expect((await page.evaluate(() => window.blocked)) === 1, 'Shift + right-click is the browser’s, not the site’s', {});
+    await page.mouse.click(8, 8, { button: 'right' });
+    await until(() => env.sw.evaluate(() => globalThis.__menu.at(-1) === false), { what: 'the item hidden off a picture' });
+    return { menu: await env.sw.evaluate(() => globalThis.__menu) };
+  },
+
+  // Settings, Audio & images: its controls write the settings, and the two
+  // new file-name lists show examples of their own.
+  async mediasettings(env) {
+    const id = new URL(env.sw.url()).host;
+    const hub = await env.ctx.newPage();
+    const errors = [];
+    hub.on('pageerror', (e) => errors.push(e.message));
+    hub.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    await hub.goto(`chrome-extension://${id}/hub/hub.html#set`);
+    await waitText(hub, '[data-names="audio"] .nex', /Kaleo Vance - Night Drive\.m4a/);
+    await waitText(hub, '[data-names="image"] .nex', /Beach at sunset\.jpg/);
+    await hub.click('[data-seg="media.sound"] [data-v="mp3"]');
+    await hub.click('[data-set="media.coverFile"]'); // off by default: this turns it on
+    await hub.click('[data-seg="media.image"] [data-v="png"]');
+    const set = await until(
+      () => env.sw.evaluate(async () => { const s = (await chrome.storage.local.get('settings')).settings || {}; return s.media?.sound === 'mp3' && s.media?.coverFile === true && s.media?.image === 'png' && JSON.stringify(s.media); }),
+      { what: 'the settings written' },
+    );
+    await hub.click('[data-names="audio"] [data-add]');
+    await hub.click('.pop [data-act="album"]');
+    await waitText(hub, '[data-names="audio"] .nex', /Kaleo Vance - Night Drive - Lanterns\.m4a/);
+    const audio = await env.sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.save.audio);
+    expect(JSON.stringify(audio) === '["artist","name","album"]', 'the audio name list is kept', { audio });
+    expect(errors.length === 0, 'no errors on the hub page', { errors });
+    return { set, audio };
   },
 };
 

@@ -231,6 +231,38 @@ html.minimised .mpill { visibility: visible; pointer-events: auto; animation: pi
 .card-head { width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border: 0; background: transparent; cursor: pointer; text-align: left; -webkit-touch-callout: none; }
 .thumbwrap { position: relative; flex: none; display: block; }
 .thumb { width: var(--thumb-w); height: var(--thumb-h); display: block; border-radius: var(--r-s); background: var(--c-missing); object-fit: cover; }
+/* A sound player's cover: the 16:9 slot keeps the list lined up; the square
+   cover sits in its middle on a blurred, darkened copy of itself. */
+.athumb .thumb { display: none; }
+.acover { position: relative; display: block; width: var(--thumb-w); height: var(--thumb-h); border-radius: var(--r-s); overflow: hidden; background: var(--c-missing) center / cover no-repeat; }
+.acover::before { content: ''; position: absolute; inset: -6px; background: inherit; filter: blur(8px) brightness(0.6); }
+.acover i { position: absolute; top: 0; bottom: 0; left: 50%; aspect-ratio: 1; transform: translateX(-50%); background: inherit; box-shadow: 0 0 0 1px var(--c-scrim); }
+.acover.none { display: grid; place-items: center; color: var(--c-textDim); font-size: var(--f-l); }
+.acover.none::before { display: none; }
+.acover.none i { position: static; transform: none; aspect-ratio: auto; background: none; box-shadow: none; font-style: normal; }
+/* Images on this page: a grid of square tiles, biggest first. */
+.ibar { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-1); }
+.ibar .grow { flex: 1; text-align: right; }
+.igrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.itile { position: relative; aspect-ratio: 1; padding: 0; border: 1px solid var(--c-line); border-radius: var(--r-s); overflow: hidden; background: var(--c-missing); cursor: pointer; }
+.itile .ipic { position: absolute; inset: 0; background: center / cover no-repeat; }
+.itile.svg .ipic { background-size: 70%; background-color: var(--c-surface); }
+.itile:hover { border-color: var(--c-buttonHover); }
+.itile:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
+.itile.done { border-color: var(--c-accent); box-shadow: inset 0 0 0 1px var(--c-accent); }
+.itile.busy { cursor: progress; }
+/* The tile's save badge: ↓, a turning ring while it saves, ✓ once saved. */
+.iget { position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; box-sizing: border-box; background: var(--c-scrim); color: var(--c-white); font-size: var(--f-s); line-height: 1; transition: background var(--m-fast); }
+.iget::before { content: '↓'; }
+.itile:hover .iget { background: var(--c-accent); color: var(--c-onAccent); }
+.itile.busy .iget::before { content: ''; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--c-white); border-right-color: transparent; animation: iturn .8s linear infinite; }
+.itile.done .iget { background: var(--c-accent); color: var(--c-onAccent); }
+.itile.done .iget::before { content: '✓'; }
+@keyframes iturn { to { transform: rotate(360deg); } }
+.isz { position: absolute; right: 3px; bottom: 3px; padding: 0 3px; border-radius: 3px; font-size: var(--f-xs); font-family: var(--f-mono); background: var(--c-scrim); color: var(--c-white); }
+.ikind { position: absolute; left: 3px; top: 3px; padding: 0 4px; border-radius: 3px; font-size: var(--f-xs); font-weight: var(--f-bold); letter-spacing: .05em; background: var(--c-scrim); color: var(--c-white); }
+.itile.small { display: none; }
+.igrid.small .itile.small { display: block; }
 .dur { position: absolute; right: 3px; bottom: 3px; padding: 0 3px; border-radius: 3px; font-size: var(--f-xs); font-family: var(--f-mono); background: var(--c-scrim); color: var(--c-white); }
 .card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .card-name { font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -481,5 +513,5 @@ html.touch .ibtn { width: 22px; height: 22px; font-size: 12px; }
 html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state: paused !important; transition: none !important; }
 html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; }
 html.motion-reduced { --m-med: 120ms; --m-slow: 160ms; --e-spring: var(--e-out); }
-html.motion-reduced .pill.rec::before, html.motion-reduced .btn.rec.swap, html.motion-reduced .logo.live::after, html.motion-reduced .jbar i { animation: none !important; }
+html.motion-reduced .pill.rec::before, html.motion-reduced .itile.busy .iget::before, html.motion-reduced .btn.rec.swap, html.motion-reduced .logo.live::after, html.motion-reduced .jbar i { animation: none !important; }
 html.motion-reduced .card { animation-delay: 0ms; }

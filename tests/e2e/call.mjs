@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './server.mjs';
 import { analyze, probe } from './analyze.mjs';
-import { sleep, until, dockOf, press, pressLoc, text, waitText } from './drive.mjs';
+import { sleep, until, dockOf, press, pressLoc, text, waitText, openCardNamed } from './drive.mjs';
 
 const EXT = fileURLToPath(new URL('../../extension/', import.meta.url));
 const CHROME = process.env.REDDOT_CHROME || join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1228', 'chrome-win64', 'chrome.exe');
@@ -383,10 +383,13 @@ const scenarios = {
     const t0 = Date.now();
     await page.close();
     const d = await saved(env, t0);
-    const name = await env.sw.evaluate(async () => Object.values((await chrome.storage.session.get('jobs')).jobs || {}).find((j) => j.phase === 'saved')?.filename);
+    // The file can finish before its job is marked saved (a write behind, under load).
+    const readJobs = () => env.sw.evaluate(async () => Object.values((await chrome.storage.session.get('jobs')).jobs || {}).map((j) => ({ kind: j.kind, phase: j.phase, filename: j.filename, title: j.title })));
+    const jobs = await until(async () => { const all = await readJobs(); return all.some((j) => j.phase === 'saved' && j.filename) && all; }, { timeout: 15000, what: 'the job marked saved' }).catch(readJobs);
+    const name = jobs.find((j) => j.phase === 'saved')?.filename;
     const p = probe(d.file);
     expect(p.duration > 3 && heard(voices(d.file, 1, 3)), 'whole, with both voices', p);
-    expect(/Physics review/.test(name), 'named from the tab\'s own title', { name });
+    expect(/Physics review/.test(name), 'named from the tab\'s own title', { name, jobs });
     return { duration: p.duration, name };
   },
 
@@ -590,6 +593,37 @@ const scenarios = {
     } finally {
       await e.close();
     }
+  },
+
+  // Locked music (v1.4): the card says so with a reminder, and Continue
+  // anyway records the sound the tab plays, in the sink, as an M4A.
+  async tabsound(env) {
+    const page = await env.ctx.newPage();
+    await page.goto(`${env.base}/sound.html?lock=1&src=/media/sound/song.m4a`);
+    const locked = await until(() => page.evaluate(() => window.locked), { what: 'the lock on' });
+    expect(locked === true, 'Clear Key locks the player', { locked });
+    await page.evaluate(() => player.play());
+    await page.bringToFront();
+    await env.sw.evaluate(async () => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return globalThis.__reddot.toggleDock(t.id); });
+    const dock = await dockOf(page);
+    await openCardNamed(dock, 'Night Drive');
+    await waitText(dock, '#statusText', /Locked/, 20000);
+    expect(await dock.evaluate(() => !document.getElementById('lockNote').hidden), 'the reminder shows', {});
+    const since = Date.now();
+    await pressLoc(dock, dock.locator('#actions .btn', { hasText: 'Continue anyway' }), 'Continue anyway');
+    await waitText(dock, '#actions', /Save now/, 20000);
+    await sleep(8000);
+    await pressLoc(dock, dock.locator('#actions .btn', { hasText: 'Save now' }), 'Save now');
+    const song = await until(
+      async () => (await savedAll(env, since, 1)).map((f) => ({ ...f, p: probe(f.file) })).find((f) => f.p.streams.some((x) => x.type === 'audio')) || null,
+      { timeout: 60000, what: 'the sound saved' },
+    );
+    const audio = song.p.streams.filter((x) => x.type === 'audio');
+    expect(audio.length === 1 && audio[0].codec === 'aac' && !song.p.streams.some((x) => x.type === 'video' && x.codec === 'h264'), 'only the sound, AAC', song.p);
+    expect(song.p.duration > 5 && song.p.duration < 14, 'what played while it recorded', song.p);
+    await pressLoc(dock, dock.locator('#actions .btn', { hasText: 'Stop' }), 'Stop');
+    await waitText(dock, '#actions', /Continue anyway/, 20000);
+    return { duration: song.p.duration };
   },
 };
 

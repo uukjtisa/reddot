@@ -8,6 +8,12 @@
   // the first 40% is appended at once, the rest only after a 3 s pause, so
   // the element really stalls (waiting) mid-playback.
   const v = document.getElementById('v');
+  // ?meta=1: a music site. The page's title is the site's; the track's own
+  // title, artist and cover are in the Media Session (YouTube Music's way).
+  if (new URLSearchParams(location.search).get('meta') === '1') {
+    document.title = 'Into the Night | Tune Site';
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Into the Night', artist: 'Test Band', album: 'Night Songs', artwork: [{ src: '/media/img/cover.jpg', sizes: '1280x720', type: 'image/jpeg' }] });
+  }
   const ms = new MediaSource();
   v.src = URL.createObjectURL(ms);
   ms.addEventListener('sourceopen', async () => {

@@ -7,6 +7,7 @@ const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 export const FOLDER = 'RedDot';
 const NAME_MAX = 120;
 const SEP = ' · ';
+export const SOUND_SEP = ' - '; // "Artist - Title", as music libraries name files
 
 export function safeTitle(title, fallback = 'video') {
   let t = String(title || '').replace(ILLEGAL, ' ').replace(/\s+/g, ' ').trim();
@@ -16,9 +17,18 @@ export function safeTitle(title, fallback = 'video') {
   return t;
 }
 
-// A direct copy keeps a plain file's own container; streams become MP4.
+// A direct copy keeps a plain file's own container; streams become MP4
+// (M4A when they are sound only). The sink checks the bytes before naming
+// the file, so this is only the first guess.
+export const SOUND_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|flac|wav|weba)(\?|#|$)/i;
 export function copyExt(candidate) {
-  if (candidate?.loose === 'sound') return 'm4a';
+  if (candidate?.kind === 'file') {
+    const sound = SOUND_EXT.exec(candidate.url || '')?.[1];
+    if (sound) return sound.toLowerCase() === 'oga' ? 'ogg' : sound.toLowerCase();
+    if (candidate.ext) return candidate.ext; // what its first bytes said (manifests.js)
+  }
+  // Sound with no picture: a stream's sound alone, or a file of it.
+  if (candidate?.loose === 'sound' || candidate?.video === false) return 'm4a';
   if (candidate?.kind !== 'file') return 'mp4';
   return (/\.(mp4|webm|m4v|mov|mkv)(\?|#|$)/i.exec(candidate.url || '')?.[1] || 'mp4').toLowerCase();
 }
@@ -48,16 +58,38 @@ export const partSuffix = (range) => (range ? ` (${fileClock(range.from)} → ${
 // already ends in a video file's extension (a player that shows its file
 // name, "OAE-320.mp4") loses it, so the file is never "OAE-320.mp4.mp4" or
 // "OAE-320.mp4 (partial).mp4".
-const MEDIA_EXT = /(\.(mp4|m4v|webm|mov|mkv|m4a|mp3|ts|m3u8|mpd|avi|flv|wmv))+$/i;
-export function outputName(base, { partial = false, ext = 'mp4', suffix = '', folder = FOLDER } = {}) {
+// sub: a folder inside that one (a page's images: "example.com 2026-12-20").
+const MEDIA_EXT = /(\.(mp4|m4v|webm|mov|mkv|m4a|mp3|aac|ogg|opus|flac|wav|ts|m3u8|mpd|avi|flv|wmv|jpe?g|png|webp|gif|avif|svg|bmp))+$/i;
+// The type a saved file says it is, by its ending. Chrome names a download
+// by the type of what it holds, not only by the name it is asked for: a blob
+// typed video/mp4 asked to be "x.mp3" (or .m4a, .webm, .jpg) arrives as
+// "x.mp4". With the type below, every one of these endings is kept (checked
+// in Chrome, 2026-12-20). So a file is typed by its ending just before it is
+// saved, and never by what wrote it.
+const TYPES = {
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+  m4a: 'audio/mp4', mp3: 'audio/mpeg', aac: 'audio/aac', opus: 'audio/ogg', ogg: 'audio/ogg', flac: 'audio/flac', wav: 'audio/wav', weba: 'audio/webm',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', svg: 'image/svg+xml',
+};
+export const typeFor = (ext) => TYPES[String(ext || '').toLowerCase()] || '';
+// The same bytes, typed for their ending (nothing is copied).
+export function typedAs(blob, ext) {
+  const type = typeFor(ext);
+  return !type || blob.type === type ? blob : new Blob([blob], { type });
+}
+
+export function outputName(base, { partial = false, ext = 'mp4', suffix = '', folder = FOLDER, sub = '' } = {}) {
   const name = safeTitle(safeTitle(base).replace(MEDIA_EXT, ''));
   const file = `${name}${suffix}${partial ? ' (partial)' : ''}.${ext}`;
-  return folder ? `${safeFolder(folder)}/${file}` : file;
+  const dirs = [folder, sub].filter(Boolean).map(safeFolder);
+  return dirs.length ? `${dirs.join('/')}/${file}` : file;
 }
 
 // ------------------------------------------------------------ name parts
-// Settings > File name: two ordered lists of parts, one for videos with a
-// name (it must hold 'name') and one for videos without (it never does).
+// Settings > File name: four ordered lists of parts. One for videos with a
+// name (it must hold 'name'), one for videos without (it never does), one
+// for sound (Artist - Title; its 'name' is the track's title), and one for
+// images (it must hold 'name': the image's own words).
 
 export const NAME_PARTS = [
   ['name', 'Name'],
@@ -68,18 +100,27 @@ export const NAME_PARTS = [
   ['quality', 'Quality'],
   ['who', 'Uploader'],
   ['page', 'Page title'],
+  ['artist', 'Artist'],
+  ['album', 'Album'],
 ];
 export const NAMED_PARTS = ['name'];
 export const UNNAMED_PARTS = ['site', 'date', 'time', 'length'];
+export const AUDIO_PARTS = ['artist', 'name'];
+export const IMAGE_PARTS = ['name'];
 const KNOWN = new Set(NAME_PARTS.map(([k]) => k));
+const DEFAULT_PARTS = { named: NAMED_PARTS, unnamed: UNNAMED_PARTS, audio: AUDIO_PARTS, image: IMAGE_PARTS };
 
 // A stored list made valid: known parts, once each; 'name' kept first-found
-// in the named list and never in the other; never empty.
-export function cleanParts(list, named) {
+// in the named and image lists and never in the unnamed one; never empty.
+// kind: 'named' | 'unnamed' | 'audio' | 'image' (true and false still mean
+// named and unnamed).
+export function cleanParts(list, kind) {
+  if (kind === true) kind = 'named';
+  else if (kind === false || !DEFAULT_PARTS[kind]) kind = 'unnamed';
   let out = [...new Set(Array.isArray(list) ? list.filter((p) => KNOWN.has(p)) : [])];
-  if (named && !out.includes('name')) out.unshift('name');
-  if (!named) out = out.filter((p) => p !== 'name');
-  return out.length ? out : [...(named ? NAMED_PARTS : UNNAMED_PARTS)];
+  if ((kind === 'named' || kind === 'image') && !out.includes('name')) out.unshift('name');
+  if (kind === 'unnamed') out = out.filter((p) => p !== 'name');
+  return out.length ? out : [...DEFAULT_PARTS[kind]];
 }
 
 const pad = (n, w = 2) => String(n).padStart(w, '0');
@@ -122,6 +163,10 @@ function partText(part, i) {
       return i.who;
     case 'page':
       return String(i.page || '').slice(0, 60);
+    case 'artist':
+      return i.artist;
+    case 'album':
+      return i.album;
     default:
       return '';
   }
@@ -130,23 +175,32 @@ function partText(part, i) {
 // A file's name from its parts, in order, joined with ' · '. A part with
 // nothing to say is left out, and one that repeats another is said once.
 // info: { name, site, at (when the video showed up), duration, width,
-// height, who, page }.
-export function fileBase(parts, info = {}) {
+// height, who, page, artist, album }. sep: SOUND_SEP for sound.
+export function fileBase(parts, info = {}, sep = SEP) {
   const bits = [];
   for (const part of parts) {
     const text = safeTitle(partText(part, info) || '', '');
     if (text && !bits.some((b) => b.text === text)) bits.push({ part, text });
   }
   // Too long for a file name: the words give way, never the date or time.
-  let over = bits.reduce((n, b) => n + b.text.length, 0) + SEP.length * (bits.length - 1) - NAME_MAX;
-  for (const part of ['page', 'name', 'who']) {
+  let over = bits.reduce((n, b) => n + b.text.length, 0) + sep.length * (bits.length - 1) - NAME_MAX;
+  for (const part of ['page', 'album', 'name', 'who', 'artist']) {
     const b = over > 0 && bits.find((x) => x.part === part);
     if (!b) continue;
     const was = b.text.length;
     b.text = safeTitle(b.text.slice(0, Math.max(12, was - over)), '');
     over -= was - b.text.length;
   }
-  return safeTitle(bits.map((b) => b.text).join(SEP), safeTitle(info.name || '', '') || 'video');
+  return safeTitle(bits.map((b) => b.text).join(sep), safeTitle(info.name || '', '') || 'video');
+}
+
+// A sound file's name: the sound list (Artist - Title) when the player said
+// who and what it is, else the list for a video without a name.
+export function soundBase(save, info = {}) {
+  const parts = cleanParts(save?.audio, 'audio');
+  const knows = parts.some((p) => (p === 'name' || p === 'artist' || p === 'album') && String(info[p] || '').trim());
+  if (knows) return fileBase(parts, info, SOUND_SEP);
+  return fileBase(cleanParts(save?.unnamed, 'unnamed'), info);
 }
 
 // The name a save gets when RedDot has no file name for it from the dock

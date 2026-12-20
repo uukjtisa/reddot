@@ -243,3 +243,22 @@ test('left over: the files of clips scrolled past are not listed as unknown', ()
   const cands = [c('past', { kind: 'file', counted: true, duration: 12, gone: true }), c('unknown', { kind: 'file', counted: true, duration: 50 })];
   assert.deepEqual(leftOver([v], cands, assignStreams([v], cands)).map((x) => x.key), ['unknown']);
 });
+
+// SoundCloud's way: the song is an HLS stream of sound alone, the length of
+// the <audio> playing it. A sound player takes it as its copy (it was once
+// left under Also found); a video never does, and it stays apart there.
+test('a stream of sound alone is a sound player’s copy, never a video’s', () => {
+  const song = c('https://cdn/song.m3u8', { video: false, audio: true, loose: 'sound', ok: false, sound: true, duration: 194.2 });
+  const player = vid('v:0:a', { audio: true, width: 0, height: 0, duration: 194.18 });
+  const got = assignStreams([player], [song]);
+  assert.equal(got.get('v:0:a').length, 1);
+  assert.equal(got.get('v:0:a')[0].ok, true, 'offered as a copy');
+  assert.deepEqual(leftOver([player], [song], got), [], 'no longer under Also found');
+  const film = vid('v:0:b', { duration: 194.18 });
+  const none = assignStreams([film], [song]);
+  assert.equal(none.get('v:0:b').length, 0, 'a video is never given sound alone');
+  assert.equal(leftOver([film], [song], none).length, 1, 'it stays under Also found');
+  // Another song's stream (another length) is not this player's.
+  const other = c('https://cdn/next.m3u8', { video: false, audio: true, loose: 'sound', ok: false, sound: true, duration: 221.5 });
+  assert.equal(assignStreams([player], [other]).get('v:0:a').length, 0);
+});

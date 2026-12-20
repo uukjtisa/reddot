@@ -34,7 +34,7 @@ const SOUND_PAGE = 2000;
 const videoConfig = (v) => ({ codec: v.codec, codedWidth: v.codedWidth, codedHeight: v.codedHeight, ...(v.description ? { description: fromB64(v.description) } : {}) });
 const audioConfig = (a) => ({ codec: a.codec, sampleRate: a.sampleRate, numberOfChannels: a.numberOfChannels, ...(a.description ? { description: fromB64(a.description) } : {}) });
 
-export async function muxCaught(session, { onProgress, signal, range = null } = {}) {
+export async function muxCaught(session, { onProgress, signal, range = null, tags = null } = {}) {
   const timeline = new Timeline(session);
   const spans = timeline.spans(range);
   if (!spans.length) throw new Error('Nothing recorded yet');
@@ -52,6 +52,7 @@ export async function muxCaught(session, { onProgress, signal, range = null } = 
     sound = aUsed.length === 1 ? new CopiedSound(session.acfgs[aUsed[0]]) : new RemadeSound();
     output.addAudioTrack(sound.source);
   }
+  if (tags) output.setMetadataTags(tags);
   await output.start();
 
   let offset = 0;

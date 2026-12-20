@@ -14,11 +14,15 @@ import { muxSession } from './mux.js';
 import { muxCaught } from './mux-caught.js';
 import { downloadHls, downloadDash, downloadFile, downloadPair } from './fastpath.js';
 import { firstFrame } from './peek.js';
-import { tooSmall } from '../kit/sniff.js';
-import { legacyBase, outputName, partSuffix } from '../kit/names.js';
+import { tooSmall, soundKind } from '../kit/sniff.js';
+import { legacyBase, outputName, partSuffix, typedAs } from '../kit/names.js';
+import { muxSound, tagsFor, toMp3, retag } from './media-out.js';
+import { tagMp3 } from '../kit/id3.js';
 import { getSettings } from '../kit/settings.js';
 import { getHandle, writeInto } from '../kit/fs-store.js';
 import { CallRecorder } from './call.js';
+import { TabSound } from './tab-sound.js';
+import { saveImages } from './images.js';
 
 const urls = new Set();
 const controllers = new Map(); // jobId -> AbortController, while a save runs
@@ -80,6 +84,38 @@ async function callOpen({ session, tabId = null, streamId = null, tab = null, si
   }
 }
 
+// ---- a tab's sound (background/tab-sound.js asks, tab-sound.js does it)
+
+const sounds = new Map(); // sessionId -> TabSound
+
+async function soundOpen({ session, tabId, streamId }) {
+  const rec = new TabSound({
+    session,
+    tabId,
+    onTell: (st) => chrome.runtime.sendMessage({ type: 'tab-sound-status', ...st }).catch(() => {}),
+    onEnd: (end) => {
+      sounds.delete(session.id);
+      chrome.runtime.sendMessage({ to: 'sw', op: 'tab-sound-ended', ...end }).catch(() => {});
+    },
+  });
+  sounds.set(session.id, rec);
+  try {
+    return await rec.open(streamId);
+  } catch (e) {
+    sounds.delete(session.id);
+    rec.onEnd = () => {};
+    rec.stop('failed');
+    return said(e);
+  }
+}
+
+async function soundAct({ sessionId, act }) {
+  const rec = sounds.get(sessionId);
+  if (!rec) return { ok: false, code: 'gone' };
+  if (act === 'stop') await rec.stop('stopped');
+  return { ok: true };
+}
+
 async function callAct({ act, sessionId, on }) {
   const rec = calls.get(sessionId);
   if (!rec) return { ok: false, code: 'gone' };
@@ -112,8 +148,13 @@ function progress(job, phase, pct, extra = {}) {
 // hears which, so the dock can say when it fell back.
 // file: the name the dock showed; a recording from before names had parts
 // has none, and gets one from its title.
-async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', file = '', call = false } = {}) {
+// side: a file that goes with the saved one (its cover .jpg), saved beside
+// it with the same name, and not followed as a save of its own.
+async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', file = '', call = false, side = null } = {}) {
   const set = await getSettings();
+  // Typed by its ending, or Chrome renames it (an MP3 typed as MP4 is saved as .mp4).
+  blob = typedAs(blob, ext);
+  if (side) side = { ...side, blob: typedAs(side.blob, side.ext) };
   const parts = { partial: !!extra.partial, suffix: partSuffix(job.range), ext };
   const base = file || legacyBase(set.save, title, site);
   // Calls can have a folder of their own (Settings, Calls); without one they go where everything goes.
@@ -125,6 +166,7 @@ async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', 
       const dir = await getHandle(own ? 'calls' : 'save');
       if (dir && (await dir.queryPermission({ mode: 'readwrite' })) === 'granted') {
         const name = await writeInto(dir, outputName(base, { ...parts, folder: '' }), blob);
+        if (side) await writeInto(dir, outputName(base, { ...parts, ext: side.ext, folder: '' }), side.blob).catch(() => {});
         chrome.runtime.sendMessage({ to: 'sw', op: 'saved-direct', jobId: job.jobId, sessionId: job.sessionId || null, path: `${folder}/${name}`, bytes: blob.size, ...extra }).catch(() => {});
         return;
       }
@@ -138,30 +180,79 @@ async function handOver(job, blob, title, extra = {}, { ext = 'mp4', site = '', 
   const url = URL.createObjectURL(blob);
   urls.add(url);
   chrome.runtime.sendMessage({ to: 'sw', op: 'download', jobId: job.jobId, sessionId: job.sessionId || null, url, filename, bytes: blob.size, fellBackFolder: fellBack, ...extra }).catch(() => {});
+  if (side) sideFile(side.blob, outputName(base, { ...parts, ext: side.ext, folder: set.save.phFolder || 'RedDot' }));
 }
+
+// A file saved beside another (a cover), through the browser's downloads.
+function sideFile(blob, filename) {
+  const url = URL.createObjectURL(typedAs(blob, filename.split('.').pop()));
+  urls.add(url);
+  chrome.runtime.sendMessage({ to: 'sw', op: 'side-file', url, filename }).catch(() => {});
+  setTimeout(() => {
+    if (urls.delete(url)) URL.revokeObjectURL(url);
+  }, 120000);
+}
+
+// The cover saved beside a sound file (Settings: Cover saved beside it).
+const coverSide = (art, media) => (art?.blob && media?.coverFile !== false ? { blob: art.blob, ext: 'jpg' } : null);
+
+// A sound file in the format asked for, tagged. blob: the sound as the site
+// sent it (or as caught); ext: its kind. Returns { blob, ext }.
+// fromVideo: blob is a video whose sound alone is wanted (its Output); the
+// sound is copied out of it as it is, never encoded again.
+async function finishSound(job, blob, ext, tags, mp3, onProgress, { fromVideo = false } = {}) {
+  const signal = controllers.get(job.jobId)?.signal;
+  if (mp3 && ext !== 'mp3') return { blob: await toMp3(blob, tags, { onProgress, signal }), ext: 'mp3' };
+  if (fromVideo) return retag(blob, { tags, audioOnly: true, onProgress, signal });
+  if (!tags) return { blob, ext };
+  if (ext === 'mp3') return { blob: await tagMp3(blob, tags), ext };
+  if ((ext === 'm4a' || ext === 'opus' || ext === 'ogg' || ext === 'aac') && blob.size < RETAG_MAX) {
+    try {
+      return await retag(blob, { tags, audioOnly: true, onProgress, signal });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      console.warn('[RedDot sink] tags left out:', e);
+    }
+  }
+  return { blob, ext };
+}
+
+// Bigger than this, a file is saved without new tags: tagging copies the
+// whole file in memory once more.
+const RETAG_MAX = 1.5 * 1024 ** 3;
 
 async function save(job) {
   const session = await getSession(job.sessionId);
   if (!session) throw new Error('That recording is gone');
   progress(job, 'building', 0);
   let last = 0;
-  const result = await (session.method === 'catch' ? muxCaught : muxSession)(session, {
-    range: job.range || null,
-    signal: controllers.get(job.jobId)?.signal,
-    onProgress: (p) => {
-      if (p - last >= 0.02) {
-        last = p;
-        progress(job, 'building', p);
-      }
-    },
-  });
+  const onProgress = (p) => {
+    if (p - last >= 0.02) {
+      last = p;
+      progress(job, 'building', p);
+    }
+  };
+  const set = await getSettings();
+  const sound = !!session.output;
+  const t = session.tags || {};
+  const { tags, art } = session.method === 'call' ? { tags: null, art: null } : await tagsFor({ title: session.name || session.title, artist: t.artist, album: t.album, link: session.link, cover: t.cover || (typeof session.thumb === 'string' ? session.thumb : session.thumb?.url) || '' }, set.media, { sound });
+  const opts = { range: job.range || null, signal: controllers.get(job.jobId)?.signal, onProgress };
+  let result;
+  let ext = 'mp4';
+  if (sound) {
+    const mp3 = session.output === 'mp3';
+    // Sound only: kept as it came, then made an MP3 if that was asked for.
+    result = await muxSound(session, { ...opts, tags: mp3 ? null : tags });
+    ext = result.ext;
+    if (mp3) ({ blob: result.blob, ext } = await finishSound(job, result.blob, ext, tags, true, onProgress));
+  } else result = await (session.method === 'catch' ? muxCaught : muxSession)(session, { ...opts, tags });
   progress(job, 'writing', 1);
   await handOver(
     job,
     result.blob,
     session.title,
     { recorded: result.recorded, partial: result.partial, finish: !!job.finish, part: !!job.range },
-    { site: session.key?.host || '', file: session.file || '', call: session.method === 'call' },
+    { ext, site: session.key?.host || '', file: session.file || '', call: session.method === 'call', side: sound ? coverSide(art, set.media) : null },
   );
 }
 
@@ -170,11 +261,34 @@ async function fastpath(job) {
   const onProgress = (p) => progress(job, 'downloading', p);
   const signal = controllers.get(job.jobId)?.signal;
   const get = { dash: downloadDash, hls: downloadHls, file: job.audioUrl ? downloadPair : downloadFile }[job.kind] || downloadHls;
-  const blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, only: job.only || null, from: job.from || null });
+  let blob = await get(job.url, onProgress, signal, { audioUrl: job.audioUrl || null, sound: !!job.sound, only: job.only || null, from: job.from || null });
   const short = tooSmall(blob.size, job.duration);
   if (short) throw new Error(short);
+  // What the bytes are, whatever the address or the site said.
+  let ext = job.ext || 'mp4';
+  const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+  const video = ext === 'mp4' || ext === 'webm' || ext === 'mov' || ext === 'm4v' || ext === 'mkv';
+  const kind = soundKind(head, video);
+  if (kind && !(video && kind === 'm4a')) ext = kind;
+  // Only the sound of a video: its Output said so.
+  const fromVideo = video && (job.output === 'audio' || job.output === 'mp3') && job.only !== 'sound' && !/^(m4a|mp3|aac|opus|ogg|flac|wav|weba)$/.test(ext);
+  const sound = fromVideo || !video || job.only === 'sound' || /^(m4a|mp3|aac|opus|ogg|flac|wav|weba)$/.test(ext);
+  const set = await getSettings();
+  const t = job.tags || {};
+  const { tags, art } = await tagsFor({ title: job.name || job.title, artist: t.artist, album: t.album, link: t.link || job.referrer || '', cover: t.cover || job.thumb || '' }, set.media, { sound });
+  const mp3 = sound && (job.output === 'mp3' || (job.output !== 'audio' && set.media.sound === 'mp3'));
+  progress(job, 'building', 0);
+  if (sound) ({ blob, ext } = await finishSound(job, blob, ext, tags, mp3, (p) => progress(job, 'building', p), { fromVideo }));
+  else if (tags && (ext === 'mp4' || ext === 'm4v' || ext === 'mov') && blob.size < RETAG_MAX) {
+    try {
+      ({ blob, ext } = await retag(blob, { tags, onProgress: (p) => progress(job, 'building', p), signal }));
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      console.warn('[RedDot sink] tags left out:', e);
+    }
+  }
   progress(job, 'writing', 1);
-  await handOver(job, blob, job.title, {}, { ext: job.ext || 'mp4', site: job.site || '', file: job.file || '' });
+  await handOver(job, blob, job.title, {}, { ext, site: job.site || '', file: job.file || '', side: sound ? coverSide(art, set.media) : null });
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
@@ -224,12 +338,16 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     (msg.op === 'call-open' ? callOpen : callAct)(msg).then(respond);
     return true;
   }
+  if (msg.op === 'sound-open' || msg.op === 'sound-act') {
+    (msg.op === 'sound-open' ? soundOpen : soundAct)(msg).then(respond);
+    return true;
+  }
   if (msg.op === 'call-list') {
     respond([...calls.values()].map((c) => c.status()));
     return false;
   }
-  if (msg.op === 'save' || msg.op === 'fastpath') {
-    const run = msg.op === 'save' ? save : fastpath;
+  if (msg.op === 'save' || msg.op === 'fastpath' || msg.op === 'images') {
+    const run = msg.op === 'save' ? save : msg.op === 'images' ? (job) => saveImages(job, { progress: (phase, pct) => progress(job, phase, pct), signal: controllers.get(job.jobId)?.signal }) : fastpath;
     const ctl = new AbortController();
     controllers.set(msg.jobId, ctl);
     run(msg)

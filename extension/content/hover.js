@@ -11,8 +11,15 @@
 // preview; a ring fills under the finger. The press is swallowed, so the page
 // does not open the video. Tapping a video shows the sight on it; tapping
 // inside the sight picks it (sight.js).
+//
+// Images: in hover mode the image under the pointer (under a see-through
+// layer too) gets an outline and a Save chip (images.js); on a phone, press
+// and hold it. Alt+Shift+D on an image saves it.
 
 import { tokens } from '../kit/tokens.js';
+import { imageAt } from './images.js';
+
+const IMAGE_MIN = 48; // px on screen: smaller images get no chip
 
 const MOVE_MS = 90; // pointer moves are looked at this often
 const GRAB_FRESH_MS = 20000; // the pointer position a grab trusts
@@ -46,8 +53,10 @@ export function videoAt(x, y) {
 }
 
 export class HoverTool {
-  constructor({ sight, idOf, nameOf, send, record, settings }) {
+  constructor({ sight, idOf, nameOf, send, record, settings, chip = null, saveImage = null }) {
     this.sight = sight;
+    this.chip = chip;
+    this.saveImage = saveImage;
     this.idOf = idOf;
     this.nameOf = nameOf;
     this.send = send;
@@ -82,6 +91,7 @@ export class HoverTool {
 
   setMode(on) {
     this.on = !!on;
+    if (!this.on) this.chip?.hide();
     if (!this.on) {
       // Off: nothing is held any more; previews behave as the page wants.
       for (const [v, c] of this.caught) c.held = false;
@@ -97,6 +107,7 @@ export class HoverTool {
     if (now - this.moveAt < MOVE_MS) return;
     this.moveAt = now;
     const v = videoAt(e.clientX, e.clientY);
+    if (!v && this.on) this.imageUnder(e.clientX, e.clientY);
     if (v === this.over) {
       if (v && this.on && !v.paused) this.catchIt(v);
       return;
@@ -106,6 +117,16 @@ export class HoverTool {
     if (!v) return;
     this.send({ type: 'hover-video', videoId: this.idOf(v), on: true });
     if (this.on && !v.paused) this.catchIt(v);
+  }
+
+  // Hover mode over an image: its chip (the pointer on the chip keeps it).
+  imageUnder(x, y) {
+    if (!this.chip || this.chip.holds(x, y)) return;
+    const el = imageAt(x, y);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (Math.min(r.width, r.height) < IMAGE_MIN) return;
+    this.chip.show(el);
   }
 
   // A preview often starts a moment after the pointer arrives.
@@ -170,8 +191,20 @@ export class HoverTool {
     let v = null;
     if (this.last.at && Date.now() - this.last.at < GRAB_FRESH_MS) v = videoAt(this.last.x, this.last.y);
     if (!v && this.over?.isConnected) v = this.over;
-    if (!v) return false;
+    if (!v) return this.grabImage();
     this.catchIt(v, { grab: true });
+    return true;
+  }
+
+  // Alt+Shift+D on an image: saved at once, its chip says so.
+  grabImage() {
+    if (!this.saveImage || !this.last.at || Date.now() - this.last.at > GRAB_FRESH_MS) return false;
+    const el = imageAt(this.last.x, this.last.y);
+    if (!el) return false;
+    if (this.chip) {
+      this.chip.show(el);
+      this.chip.save();
+    } else this.saveImage(el).catch(() => {});
     return true;
   }
 
@@ -180,7 +213,10 @@ export class HoverTool {
   onDown(e) {
     if (e.pointerType !== 'touch' || !this.on || e.button !== 0) return;
     const v = videoAt(e.clientX, e.clientY);
-    if (!v) return;
+    if (!v) {
+      this.holdImage(e);
+      return;
+    }
     this.cancelHold();
     const x = e.clientX;
     const y = e.clientY;
@@ -198,6 +234,35 @@ export class HoverTool {
         this.sight.swallowPress();
         if (v.paused) v.play().catch(() => {});
         this.catchIt(v);
+        setTimeout(() => {
+          this.held = false;
+        }, 1500);
+      }, tokens.holdMs),
+      off: () => window.removeEventListener('pointermove', move, true),
+    };
+  }
+
+  // Phone: press and hold an image for its Save chip; the page keeps the tap.
+  holdImage(e) {
+    if (!this.chip || this.chip.holds(e.clientX, e.clientY)) return;
+    const el = imageAt(e.clientX, e.clientY);
+    if (!el) return;
+    this.cancelHold();
+    const x = e.clientX;
+    const y = e.clientY;
+    this.sight.pressAt(x, y);
+    const move = (m) => {
+      if (Math.abs(m.clientX - x) + Math.abs(m.clientY - y) > HOLD_SLOP) this.cancelHold();
+    };
+    window.addEventListener('pointermove', move, true);
+    this.holdT = {
+      timer: setTimeout(() => {
+        this.holdT?.off();
+        this.holdT = null;
+        this.sight.pressEnd();
+        this.held = true;
+        this.sight.swallowPress();
+        this.chip.show(el);
         setTimeout(() => {
           this.held = false;
         }, 1500);

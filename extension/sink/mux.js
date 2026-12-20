@@ -40,7 +40,7 @@ function audioConfig(a) {
   };
 }
 
-export async function muxSession(session, { onProgress, signal, range = null } = {}) {
+export async function muxSession(session, { onProgress, signal, range = null, tags = null } = {}) {
   if (!session.video) throw new Error('Nothing recorded yet');
   const timeline = new Timeline(session);
   const spans = timeline.spans(range);
@@ -55,6 +55,7 @@ export async function muxSession(session, { onProgress, signal, range = null } =
     asrc = new EncodedAudioPacketSource(session.audio.mb);
     output.addAudioTrack(asrc);
   }
+  if (tags) output.setMetadataTags(tags);
   await output.start();
 
   const vcfg = videoConfig(session.video);

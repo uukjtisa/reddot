@@ -13,14 +13,21 @@ const REEL_PAGE = /\/(shorts|reels?)(\/|$)|tiktok\.com\/(@[^/]+\/video\/|foryou|
 
 // A video counts when it is on screen at a usable size, has a picture, or is
 // being recorded. Invisible 0x0 and tracker-sized elements never do.
+// Sound counts when it is music, not a blip: longer than SOUND_MIN seconds
+// (or live, like a radio), or still playing after SOUND_PLAYED of it. A
+// "liked" chime or a notification never gets a card.
+export const SOUND_MIN = 30;
+export const SOUND_PLAYED = 5;
 export function meaningful(v) {
   if (v.sessionId) return true;
+  if (v.audio) return !!(v.src || v.srcKind !== 'none') && (v.live || (v.duration ?? 0) > SOUND_MIN || v.played >= SOUND_PLAYED);
   if (v.area < 120 * 68) return false;
   return v.width > 0 || v.vis > 0;
 }
 
+// The page's shape comes from its pictures; sound players never change it.
 export function classify(videos, pageUrl = '') {
-  const real = videos.filter(meaningful);
+  const real = videos.filter((v) => !v.audio && meaningful(v));
   const onScreen = real.filter((v) => v.vis >= 0.3);
   if (real.length > 3) {
     const big = onScreen.find((v) => v.portrait && v.vis >= 0.6 && v.rect && v.viewH && v.rect.h >= v.viewH * 0.5);
@@ -35,9 +42,11 @@ export function classify(videos, pageUrl = '') {
 
 // Which videos get a card. Recording ones always do. On feeds and reels only
 // what is on screen (or playing) is listed; the rest is counted.
+// Sound players are always listed, after the videos.
 export function listed(videos, shape) {
-  const real = videos.filter(meaningful);
-  if (shape === 'single' || shape === 'multi') return { cards: real, more: 0 };
+  const sound = videos.filter((v) => v.audio && meaningful(v));
+  const real = videos.filter((v) => !v.audio && meaningful(v));
+  if (shape === 'single' || shape === 'multi') return { cards: [...real, ...sound], more: 0 };
   const show = real.filter((v) => v.sessionId || v.vis >= 0.3 || (shape === 'feed' && !v.paused && v.vis > 0));
-  return { cards: show, more: real.length - show.length };
+  return { cards: [...show, ...sound], more: real.length - show.length };
 }

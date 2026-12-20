@@ -80,10 +80,18 @@ export function assignStreams(videos, cands) {
   const out = new Map(videos.map((v) => [v.key, []]));
   const one = videos.length === 1;
   const several = severalFiles(cands);
-  for (const c of cands) {
-    if (!c.ok && c.why !== 'encrypted' && c.why !== 'live') continue;
-    const inFrame = videos.filter((v) => c.frameId == null || v.frameId === c.frameId);
-    let fits = (inFrame.length ? inFrame : videos).map((v) => ({ v, p: proof(v, c, one, several) })).filter((x) => x.p);
+  const players = videos.filter((v) => v.audio);
+  for (const raw of cands) {
+    // A stream of sound alone (streams.js looseEnds) is no video's copy, but
+    // it is a sound player's: SoundCloud plays every song as an HLS stream
+    // of sound alone, as long as the <audio> playing it. Only sound players
+    // may take one, on the same proof as any copy.
+    const alone = raw.loose === 'sound';
+    if (!raw.ok && !alone && raw.why !== 'encrypted' && raw.why !== 'live') continue;
+    const c = alone ? { ...raw, ok: true } : raw;
+    const pool = alone ? players : videos;
+    const inFrame = pool.filter((v) => c.frameId == null || v.frameId === c.frameId);
+    let fits = (inFrame.length ? inFrame : pool).map((v) => ({ v, p: proof(v, c, alone ? players.length === 1 : one, several) })).filter((x) => x.p);
     if (!fits.length) continue;
     const best = Math.max(...fits.map((x) => x.p.level));
     fits = fits.filter((x) => x.p.level === best);

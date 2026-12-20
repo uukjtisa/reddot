@@ -18,8 +18,9 @@ import { fromB64 } from '../kit/b64.js';
 import { sameVideo } from '../kit/names.js';
 import { Timeline } from '../content/timeline.js';
 import { attached, enqueue, broadcast, settle, liveTabs, filmedTabs, sessionValue } from './state.js';
-import { startSave, startFastpath, cancelJob, retryJob, dropJob, handOff, listJobs, noteSinkJob, savedDirect } from './jobs.js';
-import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup } from './extras.js';
+import { startSave, startFastpath, cancelJob, retryJob, dropJob, handOff, listJobs, noteSinkJob, savedDirect, sideFile, startImages, imagesDone } from './jobs.js';
+import { startTabSound, tabSoundClick, cancelTabSound, tabSoundInfo, tabSoundAct, tabSoundEnded, tabSoundStatus } from './tab-sound.js';
+import { installExtras, openHub, hoverState, setHover, autoOpen, cleanup, imageMenu, pressImageItem } from './extras.js';
 import { checkUpdate } from './updates.js';
 import { allowReading, dropTabRules } from './net.js';
 import { candidates, forgetTab } from './manifests.js';
@@ -103,6 +104,7 @@ async function openDock(tabId, { pill = false } = {}) {
 async function clickIcon(tab) {
   if (tab?.id == null) return;
   if (await callClick(tab.id)) return; // Record call was waiting for this click
+  if (await tabSoundClick(tab.id)) return; // so was a tab's sound (Continue anyway)
   if (filmedTabs().has(tab.id) && !(await keepState(tab.id)).held && (await ensureKeepAlive(tab.id))) {
     await openDock(tab.id);
     return;
@@ -198,7 +200,7 @@ async function openSession(msg, port, tabId) {
     // unless one is being recorded right now (by another player or tab).
     // A finished recording kept for a re-pass is not continued by Record:
     // it is complete, and would only save the same file again.
-    const matches = all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id) && (x.method || 'rec') === (msg.method || 'rec')).sort((a, b) => b.updated - a.updated);
+    const matches = all.filter((x) => x.state !== 'finished' && sameVideo(x.key, msg.key) && !attached.has(x.id) && (x.method || 'rec') === (msg.method || 'rec') && (x.output || null) === (msg.output || null)).sort((a, b) => b.updated - a.updated);
     if (msg.fresh) for (const m of all.filter((x) => x.state === 'finished' && sameVideo(x.key, msg.key))) await discard(m.id);
     if (msg.fresh) for (const m of matches) await discard(m.id);
     else s = matches[0] || null;
@@ -232,6 +234,10 @@ async function openSession(msg, port, tabId) {
     pageUrl: tab.url || msg.key.url,
     links: noteLinks(null, seenLinks(port, tab.url, msg.link, true)),
     thumb: msg.thumb || null,
+    // Sound only: 'audio' (as the site sent it) or 'mp3'; null keeps the
+    // picture too. tags: what the page's player said (artist, album, cover).
+    output: msg.output === 'mp3' || msg.output === 'audio' ? msg.output : null,
+    tags: msg.tags && typeof msg.tags === 'object' ? { artist: String(msg.tags.artist || ''), album: String(msg.tags.album || ''), cover: String(msg.tags.cover || '') } : null,
     tabId,
     out: null,
     video: null,
@@ -448,7 +454,7 @@ async function resumable(host) {
   const all = await store.listSessions();
   const out = [];
   for (const s of all) {
-    if (s.state !== 'recording' || s.method === 'call' || attached.has(s.id)) continue;
+    if (s.state !== 'recording' || s.method === 'call' || s.method === 'tab' || attached.has(s.id)) continue;
     if (now - s.updated > RESUME_WINDOW_MS) {
       await store.patchSession(s.id, { state: 'stopped' });
       continue;
@@ -496,6 +502,11 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     callStatus(msg);
     return false;
   }
+  if (msg.type === 'tab-sound-status' && sender.url?.includes('/sink/')) {
+    const { type, ...st } = msg;
+    tabSoundStatus(st);
+    return false;
+  }
   if (msg.to !== 'sw') return false;
   const run = async () => {
     switch (msg.op) {
@@ -512,6 +523,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       }
       case 'jobs':
         return listJobs();
+      // What is stored, for the sink (an offscreen document has no storage).
+      case 'settings':
+        return (await chrome.storage.local.get('settings')).settings || null;
       case 'save':
         return { jobId: await startSave(msg.sessionId, { finish: !!msg.finish, range: msg.range || null }) };
       case 'saved-direct':
@@ -595,7 +609,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'peek':
         return peek(msg.candidate, msg.referrer || '');
       case 'fastpath':
-        return { jobId: await startFastpath(msg.candidate, { title: msg.title, file: msg.file || '', tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '', sound: !!msg.sound, thumb: msg.thumb || '' }) };
+        return { jobId: await startFastpath(msg.candidate, { title: msg.title, file: msg.file || '', tabId: msg.tabId ?? null, duration: msg.duration ?? null, referrer: msg.referrer || '', sound: !!msg.sound, thumb: msg.thumb || '', tags: msg.tags || null, output: msg.output || null }) };
       case 'allow-reading': {
         // A page agent found its video unreadable (served from another site
         // without CORS): answer for that host so a reload can read it.
@@ -638,6 +652,28 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         return { ok: true };
       case 'download':
         await handOff(msg);
+        return { ok: true };
+      case 'side-file':
+        await sideFile(msg);
+        return { ok: true };
+      case 'tab-sound':
+        return startTabSound({ tabId: msg.tabId, card: msg.card || {} });
+      case 'images-save':
+        return startImages({ items: msg.items || [], multi: !!msg.multi, page: msg.page || sender.tab?.url || '', pageTitle: msg.pageTitle || sender.tab?.title || '', tabId: sender.tab?.id ?? null });
+      case 'images-done':
+        await imagesDone(msg);
+        return { ok: true };
+      case 'ctx-image':
+        imageMenu(!!msg.found);
+        return { ok: true };
+      case 'tab-sound-info':
+        return tabSoundInfo(msg.tabId);
+      case 'tab-sound-cancel':
+        return cancelTabSound(msg.tabId);
+      case 'tab-sound-act':
+        return tabSoundAct(msg);
+      case 'tab-sound-ended':
+        await tabSoundEnded(msg);
         return { ok: true };
       case 'keep-ended':
         await keepEnded(msg.tabId);
@@ -688,8 +724,8 @@ chrome.storage.local.get('reopenDock').then(({ reopenDock }) => {
   if (Date.now() - reopenDock.at < 60000) reviveTabs(reopenDock.tabId);
 });
 
-installExtras({ inject, openDock });
+installExtras({ inject, openDock, startImages });
 installCalls({ openDock, openHub });
 
 // Test hook for the end-to-end suite (harmless in normal use).
-globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, callInfo, startCall, startSave, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }) };
+globalThis.__reddot = { caps, toggleDock, openDock, clickIcon, summaries, store, ensureKeepAlive, keepState, listJobs, callInfo, startCall, startSave, setHover: (tabId, on) => setHover(tabId, on, { inject, openDock }), pressImageItem };

@@ -31,6 +31,11 @@ const TYPES = {
   '.css': 'text/css',
   '.jpg': 'image/jpeg',
   '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.opus': 'audio/ogg',
 };
 
 // site and media are the folders behind / and /media/ (the README's

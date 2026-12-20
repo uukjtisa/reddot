@@ -20,11 +20,16 @@ function runBoth(cmd, args) {
   return `${r.stdout || ''}\n${r.stderr || ''}`;
 }
 
+// streams: the file's tracks. A cover picture written into the file (ffprobe
+// lists it as a one-frame video stream, attached_pic) is not a track: it is
+// in `covers` instead.
 export function probe(file) {
-  const json = JSON.parse(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,nb_frames', '-of', 'json', file]));
+  const json = JSON.parse(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,nb_frames:stream_disposition=attached_pic', '-of', 'json', file]));
+  const all = (json.streams || []).map((s) => ({ type: s.codec_type, codec: s.codec_name, width: s.width, height: s.height, frames: Number(s.nb_frames) || null, cover: s.disposition?.attached_pic === 1 }));
   return {
     duration: Number(json.format?.duration) || 0,
-    streams: (json.streams || []).map((s) => ({ type: s.codec_type, codec: s.codec_name, width: s.width, height: s.height, frames: Number(s.nb_frames) || null })),
+    streams: all.filter((s) => !s.cover).map(({ cover, ...s }) => s),
+    covers: all.filter((s) => s.cover).map((s) => `${s.width}x${s.height}`),
   };
 }
 
@@ -71,6 +76,13 @@ export function pacing(file) {
     hitches: gaps.filter((d) => d > usual * 1.6).length,
     worstGap: gaps.length ? Math.round(Math.max(...gaps) * 1000) / 1000 : null,
   };
+}
+
+// The file's own tags (lower-case keys) and whether it carries a cover.
+export function tagsOf(file) {
+  const json = JSON.parse(run('ffprobe', ['-v', 'error', '-show_entries', 'format_tags:stream=codec_type,codec_name:stream_disposition=attached_pic', '-of', 'json', file]) || '{}');
+  const tags = Object.fromEntries(Object.entries(json.format?.tags || {}).map(([k, v]) => [k.toLowerCase(), v]));
+  return { tags, cover: (json.streams || []).some((s) => s.disposition?.attached_pic === 1) };
 }
 
 export function analyze(file) {

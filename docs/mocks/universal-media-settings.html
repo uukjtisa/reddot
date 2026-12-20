@@ -1,0 +1,732 @@
+<html lang="en" class="surface-glass" style="--c-surface: #15171c; --c-surfaceRaised: #1d2027; --c-line: #2b303a; --c-text: #e9ebef; --c-textDim: #9aa3b1; --c-rec: #e5484d; --c-catch: #8b6cf0; --c-covered: #3fb37f; --c-stall: #f5a524; --c-missing: #353b46; --c-button: #272b34; --c-buttonHover: #323845; --c-primary: #e9ebef; --c-onPrimary: #15171c; --c-focus: #34e3c8; --c-danger: #ff6b6b; --c-black: #000000; --c-white: #ffffff; --c-lineStrong: #3a4150; --c-recSoft: rgba(229, 72, 77, 0.16); --c-recText: #ff8a8d; --c-stallSoft: rgba(245, 165, 36, 0.15); --c-coveredSoft: rgba(63, 179, 127, 0.14); --c-focusSoft: rgba(52, 227, 200, 0.16); --c-focusWash: rgba(52, 227, 200, 0.06); --c-stallLine: rgba(245, 165, 36, 0.5); --c-roughLine: rgba(245, 165, 36, 0.85); --c-scrim: rgba(0, 0, 0, 0.72); --c-glass: rgba(21, 23, 28, 0.78); --c-headTop: rgba(255, 255, 255, 0.035); --c-page: #0b0c0f; --c-pageCard: #14161b; --c-skel: #1f232b; --c-accent: #34e3c8; --c-accentSoft: rgba(52, 227, 200, 0.16); --c-accentWash: rgba(52, 227, 200, 0.06); --c-onAccent: #08130f; --c-hl: #34e3c8; --c-hlGlow: rgba(52, 227, 200, 0.55); --c-hlSoft: rgba(52, 227, 200, 0.2); --c-hlDash: #f5a524; --c-trimOut: rgba(0, 0, 0, 0.5); --c-trimOut2: rgba(0, 0, 0, 0.28); --c-handleShadow: rgba(0, 0, 0, 0.4); --c-recRing: rgba(229, 72, 77, 0.25); --c-recRingGlow: rgba(229, 72, 77, 0.8); --c-recRingLine: rgba(229, 72, 77, 0.7); --c-dimPage: rgba(0, 0, 0, 0.35); --c-struckTop: rgba(255, 255, 255, 0.07); --c-struckBottom: rgba(0, 0, 0, 0.18); --c-lightPool: rgba(255, 255, 255, 0.055); --c-hoverScrim: rgba(0, 0, 0, 0.45); --c-hoverBtn: rgba(255, 255, 255, 0.92); --c-sigMuted: #7b878c; --r-s: 6px; --r-m: 10px; --r-l: 14px; --r-pill: 999px; --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --f-family: system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif; --f-mono: ui-monospace, &quot;Cascadia Mono&quot;, Consolas, monospace; --f-serif: &quot;SigFraunces&quot;, Georgia, serif; --f-xs: 10px; --f-s: 11px; --f-m: 12.5px; --f-l: 14px; --f-regular: 400; --f-medium: 550; --f-bold: 650; --shadow: 0 10px 30px rgba(0, 0, 0, 0.45); --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.35); --shadow-win: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); --shadow-tag: 0 4px 14px rgba(0, 0, 0, 0.35); --shadow-handle: 0 2px 6px rgba(0, 0, 0, 0.4); --shadow-toggle: 0 1px 3px rgba(0, 0, 0, 0.35); --glow-rec: 0 0 0 3px rgba(229, 72, 77, 0.18); --rainbow: conic-gradient(#ff5c8a, #ffb23d, #7cf29a, #34e3c8, #5aa9ff, #a78bfa, #ff5c8a); --m-fast: 150ms; --m-med: 220ms; --m-slow: 320ms; --m-blink: 1.2s; --m-slide: 1.1s; --e-out: cubic-bezier(.2,.8,.2,1); --e-emph: cubic-bezier(.2,0,0,1); --e-spring: cubic-bezier(.34,1.45,.64,1); --dock-width: 340px; --dock-r: 14px; --thumb-w: 64px; --thumb-h: 36px; --hl-t: 3px; --c-onHl: #08130f; color-scheme: dark;"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RedDot mock: Settings, audio and images (v1.4)</title>
+
+<style>/*
+ * Signature About page: the web implementation of references/contract.md.
+ * Copy this file, signature-about.js and assets/fonts/Fraunces.ttf (+ its OFL licence) into the
+ * app. Every class is prefixed sig- so the host app's styles cannot reach in (contract 11.6).
+ * Values are the contract's, not estimates: change the contract first, then this file.
+ */
+@font-face {
+  font-family: 'SigFraunces';
+  src: url('Fraunces.ttf') format('truetype');
+  font-weight: 100 900;           /* variable, one wght axis: declare the range, then ask for 700 */
+  font-display: block;
+}
+
+/* ---- palette (contract 2). Defaults are the reference palette; the app maps its own. ---- */
+.sig-about {
+  --sig-surface: #1C1C1A; --sig-raised: #232320; --sig-high: #2A2A26; --sig-accent-dim: #31434B;
+  --sig-accent: #7FA8B8; --sig-on: #E8E6E1; --sig-fg2: #9A968D; --sig-fg3: #6B6860; --sig-line-soft: #232320;
+  --sig-lit: color-mix(in srgb, var(--sig-accent) 45%, #fff);      /* lerp(accent, white, .55) */
+  color: var(--sig-on);
+  padding-bottom: 24px;
+  -webkit-font-smoothing: antialiased;
+}
+.sig-about.sig-light {
+  --sig-surface: #FFFFFF; --sig-raised: #FAF9F6; --sig-high: #E4E1DA; --sig-accent-dim: #CBDDE4;
+  --sig-accent: #3E6E82; --sig-on: #22211E; --sig-fg2: #615D55; --sig-fg3: #8B867C; --sig-line-soft: #E9E6DF;
+  --sig-lit: color-mix(in srgb, var(--sig-accent) 75%, #000);      /* lerp(accent, black, .25) */
+}
+/* An app with only surface + accent sets sig-derive: high and accentDim come from contract 2. */
+.sig-about.sig-derive { --sig-high: color-mix(in srgb, #fff 5.5%, var(--sig-surface));
+  --sig-accent-dim: color-mix(in srgb, color-mix(in srgb, var(--sig-accent) 45%, #7B878C) 27%, var(--sig-surface)); }
+.sig-about.sig-derive.sig-light { --sig-high: color-mix(in srgb, #000 8%, var(--sig-surface));
+  --sig-accent-dim: color-mix(in srgb, color-mix(in srgb, var(--sig-accent) 45%, #7B878C) 22%, #fff); }
+
+/* ---- 3. signature card ---- */
+.sig-wrap { padding: 10px; box-sizing: border-box; }   /* full column width, edge to edge with the rows (contract 3) */
+.sig-card {
+  position: relative; overflow: hidden; box-sizing: border-box; container-type: inline-size;
+  border-radius: 22px; padding: 18px;
+  background: linear-gradient(to bottom right, var(--sig-high) 0%, var(--sig-accent-dim) 55%, var(--sig-surface) 100%);
+  border: 1px solid var(--sig-line-soft);
+}
+/* light pool (radius 62% of width) and the struck edges: 7% light on top, 18% shade below */
+.sig-card::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(circle 62cqw at 22% 30%, rgba(255, 255, 255, .055), transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 -1px 0 rgba(0, 0, 0, .18);
+}
+.sig-wm { position: absolute; right: -28px; bottom: -24px; width: 158px; height: 158px; transform: rotate(-12deg);
+  color: var(--sig-on); opacity: .09; pointer-events: none; }
+.sig-hd { position: relative; display: flex; align-items: center; gap: 8px; }
+.sig-appicon { width: 20px; height: 20px; flex: none; display: block; }
+.sig-by { font-size: 9.5px; letter-spacing: .22em; font-weight: 700; color: var(--sig-fg2); line-height: 1.2; }
+
+/* the name: its own paint carries the glare (contract 3). The background is 4x the name's width
+   with the band (0.42 x width = 10.5% of it) centred, so base .34 / lit .46-.54 / base .66 land at
+   48.32 / 49.58-50.42 / 51.68. The positions move the band's start from -band to width + band
+   (73.667% to 12.333%), and at both ends the image still covers the whole name. A 3x image
+   leaves the first letters with no paint at the end of the sweep (contract 11.10). */
+.sig-name {
+  position: relative; display: inline-block; margin: 7px 0 -6px; padding: 2px 4px 6px 0;   /* room for the ink (11.5) */
+  font-family: 'SigFraunces', Georgia, serif; font-size: 37px; line-height: 37px; letter-spacing: .005em; font-weight: 700;
+  cursor: default; user-select: none; -webkit-user-select: none;
+  background: linear-gradient(90deg, var(--sig-on) 0 48.32%, var(--sig-lit) 49.58% 50.42%, var(--sig-on) 51.68% 100%) 12.333% 0 / 400% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: sig-glare 9000ms linear infinite;
+}
+.sig-name.sig-tap { animation: sig-glare-tap 1100ms linear; }
+@keyframes sig-glare { 0% { background-position: 73.667% 0; } 28.889%, 100% { background-position: 12.333% 0; } }
+@keyframes sig-glare-tap { from { background-position: 73.667% 0; } to { background-position: 12.333% 0; } }
+
+.sig-flo { position: relative; display: block; margin: 12px 0 10px; color: var(--sig-accent); overflow: visible; }
+.sig-card.sig-arrive .sig-flo { animation: sig-flo-in 1100ms cubic-bezier(.2, .85, .3, 1) 120ms backwards; }
+@keyframes sig-flo-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.sig-desc { position: relative; margin: 0; font-size: 12px; line-height: 17px; color: var(--sig-fg2); }
+
+/* ---- 4. section label ---- */
+.sig-label { padding: 7px 12px; font-size: 9.5px; letter-spacing: .9px; font-weight: 500; color: var(--sig-fg3);
+  text-transform: uppercase; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---- 6. about row ---- */
+.sig-row { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; margin: 0; padding: 10px 14px;
+  border: 0; border-radius: 0; background: transparent; color: var(--sig-on); text-align: left; font: inherit; cursor: pointer; }
+.sig-row:hover { background: color-mix(in srgb, var(--sig-on) 5%, transparent); }
+.sig-row:active { background: color-mix(in srgb, var(--sig-on) 9%, transparent); }
+.sig-row:focus-visible { outline: 2px solid var(--sig-accent); outline-offset: -2px; }
+.sig-ic { width: 17px; height: 17px; flex: none; color: var(--sig-fg2); }
+.sig-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sig-tt { font-size: 13px; font-weight: 400; line-height: 1.35; }
+.sig-st { font-size: 10.5px; color: var(--sig-fg3); line-height: 1.4; }
+.sig-go { color: var(--sig-fg3); font-size: 13px; }
+
+/* ---- 5. support card ---- */
+.sig-support { width: calc(100% - 20px); margin: 4px 10px; padding: 11px 12px; border-radius: 12px; gap: 11px; align-items: flex-start;
+  background: color-mix(in srgb, var(--sig-accent) 11%, transparent); }
+.sig-support:hover { background: color-mix(in srgb, var(--sig-accent) 15%, transparent); }
+.sig-support .sig-ic { color: var(--sig-accent); }
+.sig-support .sig-tt { font-weight: 600; }
+.sig-support .sig-body { margin-top: 2px; font-size: 10.5px; line-height: 15px; color: var(--sig-fg2); }
+.sig-support .sig-link { margin-top: 3px; font-size: 10.5px; color: var(--sig-accent); }
+
+/* ---- 7. credits ---- */
+.sig-credits { margin: 0 10px; padding: 4px 0; border-radius: 12px; border: 1px solid var(--sig-line-soft); background: var(--sig-raised); }
+.sig-cr { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
+.sig-cr .sig-tx b { font-size: 12.5px; font-weight: 500; }
+.sig-cr .sig-tx span { font-size: 10px; color: var(--sig-fg3); }
+.sig-lic { font-size: 9px; color: var(--sig-fg2); padding: 2px 7px; border-radius: 20px; border: 1px solid var(--sig-line-soft); white-space: nowrap; }
+
+/* ---- 8. version and the update panel ---- */
+.sig-avail { color: var(--sig-accent); }
+.sig-upd { margin: 0 10px; padding: 10px 12px; border-radius: 12px; display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--sig-accent) 45%, transparent); background: color-mix(in srgb, var(--sig-accent) 6%, transparent); }
+.sig-upd-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.sig-btn { height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--sig-line-soft); background: color-mix(in srgb, var(--sig-on) 6%, transparent);
+  color: var(--sig-on); font: inherit; font-size: 12px; cursor: pointer; }
+.sig-btn.sig-primary { background: var(--sig-accent); border-color: var(--sig-accent); color: var(--sig-surface); }
+.sig-upd-note { font-size: 10.5px; line-height: 15px; color: var(--sig-fg2); }
+
+/* ---- reduced motion: no glare (plain name), the flourish fully drawn (contract 10) ---- */
+@media (prefers-reduced-motion: reduce) {
+  .sig-name { animation: none; background: none; color: var(--sig-on); }
+  .sig-card.sig-arrive .sig-flo { animation: none; }
+}
+.sig-about.sig-reduced .sig-name { animation: none; background: none; color: var(--sig-on); }
+.sig-about.sig-reduced .sig-card.sig-arrive .sig-flo { animation: none; }
+
+/* RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md) */
+/* The hub page: Active, Unfinished, History, Settings (About inside).
+   Every colour, size and font comes from kit/tokens.js and the Appearance
+   settings (kit/theme.js) through CSS variables. The look is the approved
+   round-B mock (docs/mocks/round-b.html, "Hub page" and "Phone hub").
+   The small shared pieces (buttons, pills, chips, menus, toast) match
+   dock/dock.css value for value. */
+
+* { box-sizing: border-box; }
+html { color-scheme: dark; background: color-mix(in srgb, var(--c-surface) 78%, black); }
+html.light { color-scheme: light; background: color-mix(in srgb, var(--c-surface) 92%, black); }
+body {
+  margin: 0; min-height: 100vh; font-family: var(--f-family); font-size: var(--f-m); color: var(--c-text);
+  -webkit-font-smoothing: antialiased; padding: 28px 20px 40px;
+}
+button, select, input { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+svg { display: block; }
+h2, h3 { margin: 0; }
+
+/* ------------------------------------------------------------ shared pieces (as in the dock) */
+
+.sp { flex: 1; }
+.sub { color: var(--c-textDim); font-size: var(--f-s); line-height: 1.45; } /* standard-ok: the dim small text style, goes on any part */
+.icon {
+  width: 30px; height: 30px; flex: none; border: 0; border-radius: var(--r-s); background: transparent; color: var(--c-textDim);
+  cursor: pointer; display: grid; place-items: center; transition: background var(--m-fast), color var(--m-fast);
+}
+.icon:hover { background: var(--c-button); color: var(--c-text); }
+.logo { position: relative; width: 10px; height: 10px; flex: none; border-radius: var(--r-pill); background: var(--c-rec); box-shadow: var(--glow-rec); }
+.logo.live::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--c-rec); opacity: 0; animation: ring 1.8s var(--e-out) infinite; }
+@keyframes ring { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
+.title { font-size: 16px; font-weight: var(--f-bold); white-space: nowrap; letter-spacing: -.01em; }
+.card-name { font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pill { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; font-size: var(--f-xs); font-weight: var(--f-bold); letter-spacing: .05em; border-radius: var(--r-pill); padding: 1px 7px; background: var(--c-button); color: var(--c-textDim); }
+.pill.rec { background: var(--c-recSoft); color: var(--c-recText); }
+.pill.rec::before { content: ''; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--c-rec); animation: blink var(--m-blink) ease-in-out infinite; }
+.pill.held, .pill.rough, .pill.pause { background: var(--c-stallSoft); color: var(--c-stall); }
+.pill.ready, .pill.done { background: var(--c-coveredSoft); color: var(--c-covered); }
+.pill.fast { background: var(--c-accentSoft); color: var(--c-accent); }
+@keyframes blink { 50% { opacity: .35; } }
+
+.btn {
+  height: 34px; border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-button); cursor: pointer; font-weight: var(--f-medium);
+  transition: background var(--m-fast), transform var(--m-fast), border-color var(--m-fast);
+}
+.btn:hover { background: var(--c-buttonHover); }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--c-primary); color: var(--c-onPrimary); border-color: var(--c-primary); }
+.btn:disabled { opacity: .5; cursor: default; transform: none; }
+.btn.small { flex: none; height: 26px; padding: 0 var(--s-2); font-size: var(--f-s); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.btn.acc { color: var(--c-accent); border-color: var(--c-accentSoft); background: var(--c-accentWash); }
+.btn.acc:hover { background: var(--c-accentSoft); }
+.btn.warn { color: var(--c-danger); border-color: var(--c-danger); }
+
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: var(--f-s); padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--c-line); background: var(--c-surface); cursor: pointer; color: var(--c-textDim); }
+.chip.on { border-color: var(--c-accent); color: var(--c-text); }
+.chip.on::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--c-accent); }
+.kbd { font-family: var(--f-mono); font-size: var(--f-xs); padding: 1px 5px; border: 1px solid var(--c-lineStrong); border-bottom-width: 2px; border-radius: 4px; color: var(--c-text); background: var(--c-surfaceRaised); white-space: nowrap; }
+.kbd.none { color: var(--c-textDim); font-family: var(--f-family); }
+
+.select { height: 28px; min-width: 0; width: 200px; padding: 0 var(--s-2); background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); }
+.select.narrow { width: 140px; }
+.seg { display: inline-flex; background: var(--c-button); border: 1px solid var(--c-line); border-radius: var(--r-s); padding: 2px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; border-radius: 4px; padding: 3px var(--s-3); cursor: pointer; color: var(--c-textDim); transition: background var(--m-fast), color var(--m-fast); }
+.seg button.on { background: var(--c-buttonHover); color: var(--c-text); }
+.tg { position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--c-missing); border: 0; cursor: pointer; transition: background var(--m-med) var(--e-out); flex: none; }
+.tg::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--c-white); box-shadow: var(--shadow-toggle); transition: transform var(--m-med) var(--e-spring); }
+.tg.on { background: var(--c-accent); }
+.tg.on::after { transform: translateX(16px); }
+input[type=range] { accent-color: var(--c-accent); width: 160px; }
+.colin { width: 34px; height: 26px; padding: 0; border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-button); cursor: pointer; }
+
+/* ------------------------------------------------------------ frame (computer) */
+
+.hub {
+  max-width: 1120px; margin: 0 auto; background: var(--c-surface); border: 1px solid var(--c-line); border-radius: 16px;
+  box-shadow: var(--shadow-win); overflow: clip;
+}
+.hub-top {
+  position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 14px; padding: 16px 22px;
+  border-bottom: 1px solid var(--c-line); background: linear-gradient(180deg, var(--c-headTop), transparent), var(--c-surface);
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand .tagl { font-size: var(--f-s); color: var(--c-textDim); }
+.vlink { border: 0; background: none; cursor: pointer; padding: 4px 6px; border-radius: 6px; font-family: var(--f-mono); }
+.vlink:hover { background: var(--c-button); color: var(--c-text); }
+.vlink.upd { color: var(--c-accent); }
+.tabs { display: flex; gap: 4px; margin-left: 18px; position: relative; }
+.tab {
+  position: relative; border: 0; background: transparent; padding: 8px 14px; border-radius: 8px; cursor: pointer; color: var(--c-textDim);
+  font-weight: var(--f-medium); display: flex; align-items: center; gap: 7px; transition: color var(--m-fast), background var(--m-fast);
+}
+.tab:hover { color: var(--c-text); background: var(--c-button); }
+.tab.on { color: var(--c-text); }
+.tab .n { font-size: var(--f-xs); padding: 0 6px; border-radius: var(--r-pill); background: var(--c-button); color: var(--c-textDim); }
+.tab .n.live { background: var(--c-recSoft); color: var(--c-recText); }
+.tabline { position: absolute; bottom: -17px; height: 2px; border-radius: 2px; background: var(--c-accent); transition: left var(--m-med) var(--e-out), width var(--m-med) var(--e-out); }
+.hub-body { padding: 22px; min-height: 560px; }
+.pane { animation: paneIn var(--m-med) var(--e-out); }
+@keyframes paneIn { from { opacity: 0; transform: translateY(6px); } }
+.ph { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.ph h2 { font-size: 17px; letter-spacing: -.01em; }
+.empty { display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; padding: 56px 20px; border: 1px dashed var(--c-line); border-radius: 14px; }
+.empty b { font-weight: var(--f-medium); }
+.shot { position: relative; flex: none; border-radius: 8px; background: var(--c-scrim) center / cover no-repeat; overflow: hidden; }
+.shot.none { background-image: linear-gradient(125deg, var(--c-surfaceRaised), var(--c-button)); }
+.dur { position: absolute; right: 4px; bottom: 4px; padding: 0 4px; border-radius: 3px; font-size: var(--f-xs); font-family: var(--f-mono); background: var(--c-scrim); color: var(--c-white); }
+.bar { height: 6px; border-radius: 3px; background: var(--c-missing); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; background: var(--c-covered); transition: width var(--m-med) var(--e-out); }
+.bar i.live { background: linear-gradient(90deg, var(--c-covered) 0 40%, color-mix(in srgb, var(--c-covered) 55%, var(--c-white)) 50%, var(--c-covered) 60% 100%) 0 0 / 200% 100%; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes cardIn { from { opacity: 0; transform: translateY(6px); } }
+
+/* Active: a heading per section, the recordings' cards, then one row per save */
+.asec { margin-bottom: 20px; }
+.asec h3 { margin: 0 0 8px; font-size: var(--f-s); color: var(--c-textDim); letter-spacing: .06em; text-transform: uppercase; }
+.plist { border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surfaceRaised); padding: 2px 12px; }
+/* one save: as in dock/dock.css, with more room */
+.prow { display: flex; align-items: center; gap: 12px; padding: 10px 0; animation: cardIn var(--m-slow) var(--e-out) both; }
+.prow + .prow { border-top: 1px solid var(--c-line); }
+.pshot { flex: none; width: 80px; height: 45px; border-radius: 7px; background: var(--c-button) center / cover no-repeat; }
+.pmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ptop, .pline { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.pname { flex: 1; min-width: 0; font-weight: var(--f-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.psite { flex: none; max-width: 40%; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .pct { flex: none; min-width: 4ch; text-align: right; font-family: var(--f-mono); font-size: var(--f-s); }
+.pline { min-height: 26px; }
+.pwhat { flex: 0 1 auto; min-width: 0; font-size: var(--f-s); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pline .jbar { flex: 1; min-width: 40px; }
+.pline .btn.small { margin-left: auto; }
+.pdrop { width: 26px; height: 26px; }
+.prow.done .pwhat { color: var(--c-covered); }
+.prow.failed .pwhat { flex: 1; color: var(--c-danger); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+.prow.stuck .pwhat { color: var(--c-stall); }
+.jbar { position: relative; height: 4px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.jbar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: var(--r-pill); background: var(--c-accent); transition: width .5s linear; }
+.jbar.busy i { width: 30% !important; animation: slide var(--m-slide) ease-in-out infinite; }
+@keyframes slide { from { left: -30%; } to { left: 100%; } }
+.prow.stuck .jbar i { background: var(--c-stall); }
+
+.live-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.lcard { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--c-line); border-left: 3px solid var(--c-rec); border-radius: 12px; background: var(--c-surfaceRaised); animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(var(--i, 0) * 45ms); }
+.appask { display: flex; flex-direction: column; gap: var(--s-2); max-width: 420px; padding: 12px; border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surfaceRaised); }
+.appask .acts { display: flex; gap: 6px; }
+.micpage { margin: 0; padding: 26px 28px; box-sizing: border-box; font-family: var(--f-family); font-size: var(--f-m); background: var(--c-surface); color: var(--c-text); }
+.micpage h2 { margin: 0 0 8px; }
+.micpage .btn { margin-top: 14px; }
+.lcard.paused { border-left-color: var(--c-stall); }
+.lcard .shot { width: 128px; height: 72px; }
+.lcard .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.lcard .acts, .urow .acts { display: flex; gap: 6px; margin-top: auto; align-items: center; flex-wrap: wrap; }
+
+/* Unfinished */
+.urow { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surfaceRaised); margin-bottom: 10px; animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(var(--i, 0) * 40ms); }
+.urow .shot { width: 96px; height: 54px; border-radius: 7px; }
+.urow .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.urow .bar { max-width: 360px; }
+.urow .acts { margin-top: 0; flex: none; }
+
+/* History */
+.search { width: 280px; height: 32px; border-radius: 8px; border: 1px solid var(--c-line); background: var(--c-button); padding: 0 12px; color: var(--c-text); outline: none; }
+.search:focus { border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accentSoft); }
+.fchips { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.hgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+.hitem { border: 1px solid var(--c-line); border-radius: 12px; overflow: hidden; background: var(--c-surfaceRaised); transition: transform var(--m-med) var(--e-out), box-shadow var(--m-med), border-color var(--m-fast); animation: cardIn var(--m-slow) var(--e-out) both; animation-delay: calc(min(var(--i, 0), 16) * 35ms); }
+.hitem:hover { transform: translateY(-3px); box-shadow: var(--shadow-card); border-color: var(--c-lineStrong); }
+.hitem .shot { width: 100%; height: 126px; border-radius: 0; }
+.hitem .shot .kind { position: absolute; left: 8px; top: 8px; }
+.hitem .hov { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; padding: 8px; background: var(--c-scrim); opacity: 0; transition: opacity var(--m-fast); }
+.hitem:hover .hov, .hitem:focus-within .hov { opacity: 1; }
+.hov button { height: 28px; padding: 0 10px; border-radius: 7px; border: 0; background: var(--c-white); color: var(--c-black); font-size: 11px; font-weight: 600; cursor: pointer; }
+.hov button.x { width: 28px; padding: 0; position: absolute; right: 6px; top: 6px; display: grid; place-items: center; }
+.hitem .info { padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.hitem .gone { color: var(--c-stall); }
+
+/* Settings */
+.set { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 26px; }
+.snav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 84px; align-self: start; }
+.snav button { text-align: left; border: 0; background: transparent; padding: 8px 12px; border-radius: 8px; color: var(--c-textDim); cursor: pointer; font-weight: var(--f-medium); transition: background var(--m-fast), color var(--m-fast); }
+.snav button:hover { background: var(--c-button); color: var(--c-text); }
+.snav button.on { background: var(--c-accentSoft); color: var(--c-text); box-shadow: inset 3px 0 0 var(--c-accent); }
+.group { scroll-margin-top: 84px; border: 1px solid var(--c-line); border-radius: 14px; background: var(--c-surfaceRaised); margin-bottom: 16px; overflow: hidden; }
+.group h3 { padding: 14px 18px 4px; font-size: 13px; letter-spacing: .01em; }
+.group .gsub { padding: 0 18px 8px; color: var(--c-textDim); font-size: var(--f-s); }
+.srow { display: flex; align-items: center; gap: 16px; padding: 12px 18px; border-top: 1px solid var(--c-line); }
+.srow.first { border-top: 0; }
+.srow .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.srow .txt b { font-weight: var(--f-medium); }
+.srow .ctl { flex: none; display: flex; align-items: center; gap: 8px; }
+.fpath { display: inline-flex; align-items: center; gap: 5px; color: var(--c-text); font-family: var(--f-mono); font-size: var(--f-s); margin-top: 2px; }
+.fpath svg { color: var(--c-accent); flex: none; }
+.fpath.warn svg { color: var(--c-stall); }
+.space { height: 10px; border-radius: 5px; background: var(--c-missing); overflow: hidden; display: flex; width: 320px; max-width: 100%; margin: 6px 0 2px; }
+.space i { height: 100%; transition: width var(--m-slow) var(--e-out); }
+.space .sp-rec { background: var(--c-accent); }
+.space .sp-hist { background: var(--c-stall); }
+.warnrow { padding: 12px 18px; background: var(--c-stallSoft); border-top: 1px solid var(--c-line); color: var(--c-text); font-size: var(--f-s); line-height: 1.5; }
+
+/* Appearance */
+.sws { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.swc { display: flex; flex-direction: column; align-items: center; }
+button.sw { position: relative; width: 34px; height: 34px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; background: var(--sw); box-shadow: inset 0 0 0 3px var(--c-surfaceRaised); transition: transform var(--m-fast) var(--e-spring); }
+button.sw:hover { transform: scale(1.08); }
+button.sw.on { border-color: var(--sw); }
+button.sw.custom { background: var(--rainbow); }
+button.sw.custom.on { border-color: var(--c-accent); }
+.swl { font-size: var(--f-xs); color: var(--c-textDim); text-align: center; margin-top: 3px; }
+#ownCol { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.lookrow { display: flex; align-items: flex-start; border-top: 1px solid var(--c-line); }
+.lookctl { flex: 1; min-width: 0; }
+.prev {
+  position: relative; width: 260px; height: 146px; border-radius: 10px; margin: 14px 0 16px 18px; flex: none; overflow: visible; cursor: pointer;
+  background: linear-gradient(125deg, color-mix(in srgb, var(--c-accent) 22%, var(--c-scrim)), var(--c-scrim) 55%, color-mix(in srgb, var(--c-rec) 18%, var(--c-scrim)));
+}
+
+/* The file name's parts: a chip each, moved with its arrows */
+.srow.stack { flex-direction: column; align-items: stretch; gap: 8px; }
+.nparts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.npl { display: contents; }
+.npart { display: inline-flex; align-items: center; height: 28px; padding: 0 3px; border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-surface); }
+.npart b { padding: 0 4px; font-size: var(--f-s); font-weight: var(--f-medium); white-space: nowrap; }
+.npart button { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--c-textDim); cursor: pointer; display: grid; place-items: center; transition: background var(--m-fast), color var(--m-fast); }
+.npart button:hover { background: var(--c-button); color: var(--c-text); }
+.npart button:disabled { opacity: .3; background: transparent; cursor: default; }
+.npart button.x:hover { color: var(--c-danger); }
+.nex b { color: var(--c-text); font-family: var(--f-mono); font-weight: var(--f-medium); overflow-wrap: anywhere; }
+.opt.tick i { width: 14px; height: 14px; flex: none; border: 1.5px solid var(--c-lineStrong); border-radius: 4px; }
+.opt.tick.on i { border-color: var(--c-accent); background: var(--c-accent); box-shadow: inset 0 0 0 2px var(--c-surfaceRaised); }
+.opt:disabled { opacity: .5; cursor: default; }
+
+/* Saves running now, above every other tab (Active lists them in full) */
+.saving { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-surfaceRaised); }
+.saving h3 { margin: 0 0 8px; font-size: var(--f-s); color: var(--c-textDim); letter-spacing: .06em; text-transform: uppercase; }
+.sjob { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 6px 0; }
+.sjob + .sjob { border-top: 1px solid var(--c-line); }
+.sjob b { font-weight: var(--f-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sjob span { color: var(--c-textDim); font-size: var(--f-s); }
+.sjob .pct { font-family: var(--f-mono); color: var(--c-text); }
+.sjob .sbar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--c-missing); overflow: hidden; }
+.sjob .sbar i { display: block; height: 100%; background: var(--c-accent); transition: width .4s; }
+
+/* About: the signature card (vendor/signature-about) takes RedDot's palette */
+#about {
+  --sig-surface: var(--c-surfaceRaised); --sig-raised: var(--c-surface); --sig-accent: var(--c-accent);
+  --sig-on: var(--c-text); --sig-fg2: var(--c-textDim); --sig-fg3: color-mix(in srgb, var(--c-textDim) 72%, var(--c-surfaceRaised));
+  --sig-line-soft: var(--c-line);
+  padding-top: 4px;
+}
+#about .sig-upd-bar { height: 4px; margin: 2px 0; border-radius: 2px; background: var(--c-missing); overflow: hidden; }
+#about .sig-upd-bar i { display: block; height: 100%; width: 0; background: var(--c-accent); transition: width .25s; }
+#about .sig-upd-note b { color: var(--sig-on); font-weight: var(--f-medium); }
+#about .about-note { margin: 10px 14px 2px; text-align: center; font-size: var(--f-xs); color: var(--c-textDim); }
+.updauto { display: flex; align-items: center; gap: 10px; margin: 10px 14px 0; font-size: 10.5px; color: var(--c-textDim); cursor: pointer; }
+.updauto .tg { transform: scale(.8); }
+
+/* menu + toast */
+.pop-layer { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.pop { position: absolute; pointer-events: auto; padding: 6px; border-radius: 12px; background: var(--c-surfaceRaised); border: 1px solid var(--c-lineStrong); box-shadow: var(--shadow-win); max-width: 320px; transform-origin: var(--ox, left) var(--oy, top); animation: popIn 160ms var(--e-emph); }
+@keyframes popIn { from { opacity: 0; transform: scale(.95); } }
+.pop-h { padding: 6px 8px 4px; font-size: var(--f-xs); color: var(--c-textDim); font-weight: var(--f-bold); letter-spacing: .06em; text-transform: uppercase; }
+.pop-t { padding: 6px 8px 2px; max-width: 260px; line-height: 1.4; }
+.opt { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; transition: background var(--m-fast); }
+.opt:hover { background: var(--c-button); }
+.opt.danger { color: var(--c-danger); }
+.opt .fav { width: 26px; height: 26px; border-radius: 7px; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: var(--f-bold); background: var(--c-accentSoft); color: var(--c-accent); }
+.opt .ot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.opt .ot b { font-weight: var(--f-medium); }
+.opt .ot span { font-size: var(--f-xs); color: var(--c-textDim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-mono); }
+.pop-sep { height: 1px; background: var(--c-line); margin: 4px 6px; }
+.paste { display: flex; gap: 6px; padding: 4px 6px 6px; }
+.paste input { flex: 1; min-width: 0; height: 28px; border-radius: 7px; border: 1px solid var(--c-line); background: var(--c-button); padding: 0 8px; outline: none; font-size: var(--f-s); }
+.paste input:focus { border-color: var(--c-accent); }
+.toast { position: fixed; left: 50%; bottom: 28px; z-index: 50; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 9px 14px; border-radius: 12px; background: var(--c-surfaceRaised); border: 1px solid var(--c-line); box-shadow: var(--shadow-win); font-size: var(--f-s); opacity: 0; transform: translate(-50%, 14px); transition: opacity var(--m-med) var(--e-out), transform var(--m-med) var(--e-spring); pointer-events: none; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.toast i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 10px var(--c-accent); flex: none; }
+
+/* who sees what: a phone hides the computer's rows */
+html.mobile .pc-only, html:not(.mobile) .ph-only { display: none !important; }
+
+/* ------------------------------------------------------------ narrow: the phone hub */
+
+.pbar, .pnav, .sgl { display: none; }
+html.narrow body { padding: 0; }
+html.narrow .hub { max-width: none; min-height: 100vh; min-height: 100dvh; border: 0; border-radius: 0; box-shadow: none; display: flex; flex-direction: column; }
+html.narrow .hub-top { display: none; }
+html.narrow .pbar { position: sticky; top: 0; z-index: 10; height: 52px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--c-line); background: var(--c-surface); }
+html.narrow .pbar .logo { margin-left: 8px; }
+html.narrow .pbar .ttl { flex: 1; font-size: 16px; font-weight: var(--f-bold); letter-spacing: -.01em; margin-left: 4px; }
+html.narrow .hub-body { flex: 1; min-height: 0; padding: 12px 12px 84px; }
+html.narrow .ph h2 { display: none; }
+html.narrow .ph { margin-bottom: 10px; }
+html.narrow .search { width: 100%; height: 36px; border-radius: 10px; }
+html.narrow .pnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; height: 64px; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--c-line); background: var(--c-surfaceRaised); }
+.pnav button { position: relative; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--c-textDim); font-size: 10.5px; font-weight: var(--f-medium); cursor: pointer; }
+.pnav .ic { width: 56px; height: 28px; border-radius: 14px; display: grid; place-items: center; transition: background var(--m-med) var(--e-out), color var(--m-med); }
+.pnav button.on { color: var(--c-text); }
+.pnav button.on .ic { background: var(--c-accentSoft); color: var(--c-accent); }
+.pnav .bd { position: absolute; top: 7px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: 9.5px; font-weight: var(--f-bold); display: grid; place-items: center; background: var(--c-button); color: var(--c-textDim); }
+.pnav .bd.live { background: var(--c-rec); color: var(--c-white); }
+html.narrow .live-grid { grid-template-columns: minmax(0, 1fr); }
+html.narrow .lcard { flex-direction: column; }
+html.narrow .lcard .shot { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+html.narrow .urow { flex-wrap: wrap; }
+html.narrow .urow .acts { width: 100%; }
+html.narrow .urow .acts .grow { flex: 1; }
+html.narrow .hgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+html.narrow .hitem .shot { height: auto; aspect-ratio: 16 / 9; }
+html.narrow .hitem .hov { opacity: 1; background: none; align-items: flex-start; justify-content: flex-end; }
+html.narrow .hitem .hov button:not(.more) { display: none; }
+.hov button.more { display: none; }
+html.narrow .hov button.more { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: var(--c-scrim); color: var(--c-white); }
+html.narrow .set { display: block; }
+html.narrow .snav { display: none; }
+html.narrow .sgl { display: block; border: 1px solid var(--c-line); border-radius: 14px; background: var(--c-surfaceRaised); overflow: hidden; }
+.sgl button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 11px 12px; border: 0; border-top: 1px solid var(--c-line); background: none; text-align: left; cursor: pointer; transition: background var(--m-fast); }
+.sgl button:first-child { border-top: 0; }
+.sgl button:hover { background: var(--c-button); }
+.sgl .gi { width: 32px; height: 32px; border-radius: 9px; flex: none; display: grid; place-items: center; background: var(--c-accentSoft); color: var(--c-accent); }
+.sgl .gt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sgl .gt b { font-weight: var(--f-medium); }
+.sgl .gt .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sgl .gt .sub.warn { color: var(--c-stall); }
+.sgl .chev { color: var(--c-textDim); font-size: 10px; }
+html.narrow.in-group .sgl { display: none; }
+html.narrow #setBody .group { display: none; margin: 0; animation: slideIn var(--m-med) var(--e-emph); }
+html.narrow #setBody .group.open { display: block; }
+html.narrow .group h3, html.narrow .group .gsub { display: none; }
+html.narrow .srow { flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px; }
+html.narrow .srow.stack { flex-wrap: nowrap; }
+html.narrow .npart { height: 36px; }
+html.narrow .npart button { width: 32px; height: 32px; }
+html.narrow .pshot { width: 64px; height: 36px; }
+html.narrow .srow .txt { min-width: 62%; }
+html.narrow .srow .ctl { flex-wrap: wrap; }
+html.narrow .lookrow { flex-direction: column; align-items: stretch; }
+html.narrow .prev { width: auto; margin: 14px 14px 4px; }
+html.narrow .space { width: 100%; }
+html.narrow .toast { bottom: 80px; }
+@keyframes slideIn { from { transform: translateX(28px); opacity: 0; } }
+
+/* ------------------------------------------------------------ animations setting */
+
+html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; }
+html.motion-reduced .pane, html.motion-reduced .prow, html.motion-reduced .lcard, html.motion-reduced .urow, html.motion-reduced .hitem { animation: none; }
+html.motion-reduced .hitem:hover { transform: none; }
+.lcard.still, .urow.still { animation: none; }
+
+/* RedDot · Copyright (C) 2026 Niccc2007 · GPL-3.0-only with additional terms (ADDITIONAL-TERMS.md) */
+/* What a call's card is made of, in the dock and on the hub alike. */
+
+/* Ask first: open until agreed, then one line */
+.askfirst { border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-surface); padding: var(--s-2) var(--s-3); }
+.askfirst .line { display: flex; align-items: center; gap: 6px; min-height: 18px; font-size: var(--f-s); color: var(--c-textDim); }
+.askfirst .line b { color: var(--c-text); font-weight: var(--f-medium); }
+.askfirst .short .law { margin-left: auto; }
+.askfirst .fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--m-med) var(--e-emph), opacity var(--m-med); }
+.askfirst .fold > div { overflow: hidden; min-height: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.askfirst .fold .btn { align-self: flex-start; }
+.askfirst.agreed .fold { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows var(--m-med) var(--e-emph), opacity var(--m-med), visibility 0s var(--m-med); }
+.askfirst .laws { display: flex; align-items: center; gap: var(--s-2); }
+.askfirst .laws .select { width: auto; flex: 1; min-width: 0; height: 26px; font-size: var(--f-s); }
+.askfirst:not(.agreed) .short { display: none; }
+.askfirst a { color: var(--c-accent); text-decoration: none; font-size: var(--f-s); white-space: nowrap; }
+.askfirst a:hover { text-decoration: underline; }
+
+/* Sound meters: proof that sound is going into the file */
+.levels { display: grid; grid-template-columns: 52px 1fr; gap: 6px var(--s-2); align-items: center; font-size: var(--f-s); color: var(--c-textDim); }
+.levels[hidden] { display: none; }
+.lv { height: 6px; border-radius: var(--r-pill); background: var(--c-missing); overflow: hidden; }
+.lv i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--c-covered); transition: width var(--m-fast); }
+.lv.off i { width: 0 !important; }
+
+/* A small switch with its state in words beside it */
+.microw { display: flex; align-items: center; gap: var(--s-2); min-height: 28px; }
+.tgl { position: relative; width: 34px; height: 20px; border-radius: 10px; background: var(--c-missing); border: 0; padding: 0; cursor: pointer; transition: background var(--m-med) var(--e-out); flex: none; }
+.tgl::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--c-white); box-shadow: var(--shadow-toggle); transition: transform var(--m-med) var(--e-spring); }
+.tgl.on { background: var(--c-accent); }
+.tgl.on::after { transform: translateX(14px); }
+.saverow { display: flex; align-items: center; gap: var(--s-2); min-height: 28px; }
+.saverow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Step box: a click the browser insists on, as a step (the icon says GO meanwhile) */
+.steps { display: flex; flex-direction: column; gap: 6px; padding: var(--s-2) var(--s-3); border: 1px solid var(--c-line); border-left: 3px solid var(--c-stall); border-radius: var(--r-s); background: var(--c-surface); }
+.steps[hidden] { display: none; }
+.step { display: flex; align-items: flex-start; gap: var(--s-2); font-size: var(--f-s); color: var(--c-textDim); }
+.step .n { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: var(--f-xs); font-weight: var(--f-bold); background: var(--c-button); color: var(--c-textDim); }
+.step.done { opacity: 0.7; }
+.step.done .n { background: var(--c-coveredSoft); color: var(--c-covered); }
+.step.now { color: var(--c-text); }
+.step.now .n { background: var(--c-stallSoft); color: var(--c-stall); }
+.step.now b { font-weight: var(--f-medium); }
+.steps .why { display: flex; align-items: center; gap: var(--s-2); }
+.steps .why .sub { flex: 1; min-width: 0; }
+
+/* Picture: the whole call, or one picture of it */
+.viewrow { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-height: 28px; }
+.viewrow .chip[hidden] { display: none; }
+#callFiles .chip .x { margin-left: 2px; opacity: 0.7; }
+#callFiles .chip.off { opacity: 0.6; }
+</style>
+<style>.shownew .new { outline: 1px dashed #ff5cd0; outline-offset: -2px; } #mt { position: fixed; right: 14px; bottom: 14px; z-index: 99; background: #101217; color: #d9dde4; border: 1px solid #2c313b; border-radius: 9px; padding: 8px 12px; font: 13px system-ui; display: flex; gap: 12px; align-items: center; } #mt a { color: #aab2bf; }</style>
+</head>
+<body class="shownew">
+<!-- RedDot hub Settings, captured from the real v1.3.0 build. Proposed: only what is outlined pink (.new). -->
+<div class="hub" id="hub">
+  <!-- computer: one header with tabs -->
+  <header class="hub-top">
+    <div class="brand"><span class="logo" id="brandLogo"></span><span class="title">RedDot</span><span class="tagl">stream capture</span></div>
+    <nav class="tabs" id="tabs">
+      <button class="tab" data-tab="now">Active <span class="n" id="nNow" hidden="">0</span></button>
+      <button class="tab" data-tab="unf">Unfinished <span class="n" id="nUnf" hidden="">0</span></button>
+      <button class="tab" data-tab="hist">History <span class="n" id="nHist" hidden="">0</span></button>
+      <button class="tab on" data-tab="set">Settings</button>
+      <span class="tabline" id="tabline" style="left: 243px; width: 54px;"></span>
+    </nav>
+    <span class="sp"></span><button class="vlink sub" id="topVer">v1.3.0</button>
+  </header>
+  <!-- phone: a title bar with a back arrow -->
+  <header class="pbar">
+    <button class="icon" id="phBack" title="Back" hidden=""><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"></path></svg></button>
+    <span class="logo" id="phLogo"></span><span class="ttl" id="phTitle">Settings</span>
+  </header>
+
+  <main class="hub-body" id="hubBody">
+    <div class="saving" id="saving" hidden=""><h3>Saving</h3><div id="savingList"></div></div>
+    <section class="pane" data-pane="now" hidden="">
+      <div class="ph"><h2>Active</h2><span class="sub">Everything running right now, from every tab.</span></div>
+      <div class="asec" id="secApp" hidden=""><h3>Record a call in an app</h3><div class="appask">
+        <div id="appAsk"><div class="askfirst"><div class="line short"><b>Ask everyone first</b><a class="law" target="_blank" rel="noopener"></a></div><div class="fold"><div><div class="line"><b>Ask everyone in the call before you record.</b></div><div class="laws"><select class="select" aria-label="Your country" title="Guessed from this computer’s time zone. Change it if it’s wrong."><option>Australia</option><option>Canada</option><option>Czech Republic</option><option>Denmark</option><option>Finland</option><option>Germany</option><option>India</option><option>Ireland</option><option>Italy</option><option>Latvia</option><option>Netherlands</option><option>New Zealand</option><option>Philippines</option><option>Poland</option><option>Romania</option><option>South Korea</option><option>Sweden</option><option>Taiwan</option><option>Turkey</option><option>United Kingdom</option><option>United States</option><option>Another country</option></select><a class="law" target="_blank" rel="noopener"></a></div><div class="sub">What you record, and whether you may, is up to you and not RedDot.</div><button class="btn small acc agree">I agree</button></div></div></div></div>
+        <div class="sub" id="appSay"></div>
+        <div class="acts"><button class="btn primary small" id="appGo">Choose the window</button><button class="btn small" id="appNo">Cancel</button></div>
+      </div></div>
+      <div class="asec" id="secLive" hidden=""><h3>Recording now <span id="cLive"></span></h3><div class="live-grid" id="liveGrid"></div></div>
+      <div class="asec" id="secBuild" hidden=""><h3>Building <span id="cBuild"></span></h3><div class="plist" id="buildList"></div></div>
+      <div class="asec" id="secDown" hidden=""><h3>Downloading <span id="cDown"></span></h3><div class="plist" id="downList"></div></div>
+      <div class="empty" id="nowEmpty" hidden=""><b>Nothing is running</b><span class="sub">Recordings, files being built and direct copies show here while they run. Start one from the dock (the RedDot icon, or Alt+Shift+R) on a page with a video.</span></div>
+    </section>
+
+    <section class="pane" data-pane="unf" hidden="">
+      <div class="ph"><h2>Unfinished</h2><span class="sub" id="unfSub">Kept after their tab closed.</span></div>
+      <div id="unfList"></div>
+      <div class="empty" id="unfEmpty" hidden=""><b>No unfinished recordings</b><span class="sub">A recording that isn't saved when its tab closes waits here.</span></div>
+    </section>
+
+    <section class="pane" data-pane="hist" hidden="">
+      <div class="ph"><h2>History</h2><input class="search" id="hSearch" placeholder="Search names and sites" spellcheck="false"></div>
+      <div class="fchips" id="hChips"><button class="chip on" data-f="all">All</button><button class="chip" data-f="rec">Recordings</button><button class="chip" data-f="direct">Direct copies</button><button class="chip" data-f="week">This week</button></div>
+      <div class="hgrid" id="hgrid"></div>
+      <div class="empty" id="histEmpty" hidden=""><b id="histEmptyT">Nothing saved yet</b><span class="sub" id="histEmptyS">Every file RedDot saves is listed here.</span></div>
+    </section>
+
+    <section class="pane" data-pane="set">
+      <div class="sgl" id="sgl"><button data-g="g-save"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10"></path></svg></span><span class="gt"><b>Saving</b><span class="sub">Auto-save at 100% · Downloads › RedDot</span></span><span class="chev">▶</span></button><button data-g="g-rec"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"></circle><circle cx="8" cy="8" r="2.2" fill="currentColor"></circle></svg></span><span class="gt"><b>Recording</b><span class="sub">Same as source · sound on</span></span><span class="chev">▶</span></button><button data-g="g-call"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.5h7.5v7H2.5zM10 7l3.5-2v6L10 9"></path></svg></span><span class="gt"><b>Calls</b><span class="sub">Shows up when a call starts · my mic off</span></span><span class="chev">▶</span></button><button data-g="g-dock"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"></rect><path d="M2 6h12"></path></svg></span><span class="gt"><b>Dock</b><span class="sub">Opens on the icon · animations full</span></span><span class="chev">▶</span></button><button data-g="g-hover"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5"></circle><path d="M8 1v3M8 12v3M1 8h3M12 8h3"></path></svg></span><span class="gt"><b>Hover tool</b><span class="sub">Press and hold on a phone · hold + auto-record</span></span><span class="chev">▶</span></button><button data-g="g-store"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="4" rx="5" ry="2"></ellipse><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"></path></svg></span><span class="gt"><b>Storage &amp; history</b><span class="sub">History on · unfinished kept 14 days</span></span><span class="chev">▶</span></button><button data-g="g-look"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"></circle><circle cx="5.5" cy="6.5" r="1" fill="currentColor"></circle><circle cx="8.5" cy="5" r="1" fill="currentColor"></circle><circle cx="10.8" cy="7.5" r="1" fill="currentColor"></circle></svg></span><span class="gt"><b>Appearance</b><span class="sub">Dark · Sight palette</span></span><span class="chev">▶</span></button><button data-g="g-priv"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 7h12M4 7l1-4h6l1 4"></path><circle cx="5" cy="11" r="2"></circle><circle cx="11" cy="11" r="2"></circle><path d="M7 11h2"></path></svg></span><span class="gt"><b>Private windows</b><span class="sub warn">Not allowed by the browser</span></span><span class="chev">▶</span></button><button data-g="g-about"><span class="gi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"></circle><path d="M8 7v4M8 5v.01"></path></svg></span><span class="gt"><b>About</b><span class="sub">v1.3.0 · GPL-3.0</span></span><span class="chev">▶</span></button></div>
+      <div class="set">
+        <nav class="snav" id="snav">
+          <button data-go="g-save" class="on">Saving</button><button data-go="g-media" class="new">Audio &amp; images</button><button data-go="g-rec">Recording</button><button data-go="g-call" class="pc-only">Calls</button><button data-go="g-dock">Dock</button><button data-go="g-hover">Hover tool</button><button data-go="g-store">Storage &amp; history</button><button data-go="g-look">Appearance</button><button data-go="g-priv">Private windows</button><button data-go="g-about">About</button>
+        </nav>
+        <div id="setBody">
+          <div class="group" id="g-save"><h3>Saving</h3>
+            <div class="srow"><div class="txt"><b>Save automatically at 100%</b><span class="sub">When a recording has every second, it saves by itself.</span></div><div class="ctl"><button class="tg on" data-set="save.auto"></button></div></div>
+            <div class="srow pc-only"><div class="txt"><b>Ask where to save each file</b><span class="sub">Off: straight into the folder below.</span></div><div class="ctl"><button class="tg" data-set="save.ask"></button></div></div>
+            <div class="srow"><div class="txt"><b>Save to</b><span class="fpath"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"></path></svg><span id="fpathT">Downloads › RedDot</span></span><span class="sub" id="fpathSub">The default. Choose folder picks any folder on this computer.</span></div><div class="ctl"><button class="btn small" id="allowFolder" hidden="">Allow again</button><button class="btn small" id="chooseFolder">Choose folder</button><button class="icon" id="resetFolder" title="Back to Downloads › RedDot" hidden=""><svg width="12" height="12" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"></path></svg></button></div></div>
+            <div class="srow stack" data-names="named"><div class="txt"><b>File name, for a video with a name</b><span class="sub">Put the parts in the order you want. Name is the video's own name, or the one you type.</span></div><div class="nparts"><span class="npl" data-sig="name"><span class="npart" data-p="name"><button data-m="-1" title="Move Name left" aria-label="Move Name left" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Name</b><button data-m="1" title="Move Name right" aria-label="Move Name right" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button></span></span><button class="btn small" data-add="">+ Add</button></div><span class="sub nex">Example: <b>Pasta in 30 seconds.mp4</b></span></div>
+            <div class="srow stack" data-names="unnamed"><div class="txt"><b>File name, for a video without a name</b><span class="sub">Used when the page doesn't say what the video is called. Time goes down to the millisecond, so two never match.</span></div><div class="nparts"><span class="npl" data-sig="site|date|time|length"><span class="npart" data-p="site"><button data-m="-1" title="Move Site left" aria-label="Move Site left" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Site</b><button data-m="1" title="Move Site right" aria-label="Move Site right"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button><button class="x" data-m="0" title="Remove Site" aria-label="Remove Site"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l6 6M8 2L2 8"></path></svg></button></span><span class="npart" data-p="date"><button data-m="-1" title="Move Date left" aria-label="Move Date left"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Date</b><button data-m="1" title="Move Date right" aria-label="Move Date right"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button><button class="x" data-m="0" title="Remove Date" aria-label="Remove Date"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l6 6M8 2L2 8"></path></svg></button></span><span class="npart" data-p="time"><button data-m="-1" title="Move Time left" aria-label="Move Time left"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Time</b><button data-m="1" title="Move Time right" aria-label="Move Time right"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button><button class="x" data-m="0" title="Remove Time" aria-label="Remove Time"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l6 6M8 2L2 8"></path></svg></button></span><span class="npart" data-p="length"><button data-m="-1" title="Move Length left" aria-label="Move Length left"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Length</b><button data-m="1" title="Move Length right" aria-label="Move Length right" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button><button class="x" data-m="0" title="Remove Length" aria-label="Remove Length"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l6 6M8 2L2 8"></path></svg></button></span></span><button class="btn small" data-add="">+ Add</button></div><span class="sub nex">Example: <b>x.com · 2026-12-20 · 04.48.17.459 · 1m12s.mp4</b></span></div>
+          
+            <div class="srow stack new" data-names="audio" data-part="P1 Audio names"><div class="txt"><b>File name, for audio</b><span class="sub">Artist and Title come from the page’s player. With no artist or title, the list for a video without a name is used.</span></div><div class="nparts"><span class="npl"><span class="npart" data-p="artist"><button data-m="-1" title="Move Artist left" aria-label="Move Artist left" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Artist</b><button data-m="1" title="Move Artist right" aria-label="Move Artist right"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button></span><span class="npart" data-p="title"><button data-m="-1" title="Move Title left" aria-label="Move Title left"><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Title</b><button data-m="1" title="Move Title right" aria-label="Move Title right" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button></span></span><button class="btn small" data-add="">+ Add</button></div><span class="sub nex">Example: <b>Kaleo Vance - Night Drive.m4a</b> · parts join with “ - ”</span></div>
+            <div class="srow stack new" data-names="image" data-part="P2 Image names"><div class="txt"><b>File name, for an image</b><span class="sub">Name is the image’s alt text, or its file name when that reads like words. Never a code like “a8f3c2e1”: then the list for a video without a name is used.</span></div><div class="nparts"><span class="npl"><span class="npart" data-p="name"><button data-m="-1" title="Move Name left" aria-label="Move Name left" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5L3 5l3.5 3.5"></path></svg></button><b>Name</b><button data-m="1" title="Move Name right" aria-label="Move Name right" disabled=""><svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5 3.5 8.5"></path></svg></button></span></span><button class="btn small" data-add="">+ Add</button></div><span class="sub nex">Example: <b>Beach at sunset.jpg</b></span></div>
+          </div>
+
+                    <div class="group new" id="g-media" data-part="P3 Audio and images"><h3>Audio &amp; images</h3>
+            <div class="srow"><div class="txt"><b>Sound format</b><span class="sub">As sent keeps the site’s own sound (M4A, MP3 or Opus), no loss. MP3 re-encodes it, for players that only take MP3.</span></div><div class="ctl"><div class="seg"><button class="on">As sent</button><button>MP3</button></div></div></div>
+            <div class="srow"><div class="txt"><b>Cover in the file</b><span class="sub">The page’s cover or thumbnail, inside the audio file.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+            <div class="srow"><div class="txt"><b>Cover saved beside it</b><span class="sub">A .jpg with the same name, next to the file.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+            <div class="srow"><div class="txt"><b>Square covers</b><span class="sub">Wide thumbnails are cropped to the middle square. Square art stays as it is.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+            <div class="srow"><div class="txt"><b>Title, artist and album in audio files</b><span class="sub">With the page link, so you can always find where it came from.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+            <div class="srow"><div class="txt"><b>Tags and cover in video files</b><span class="sub">Title, uploader, page link, and the preview picture as the cover, where the format allows.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+            <div class="srow"><div class="txt"><b>Image format</b><span class="sub">Original is the exact file the site sent. PNG and JPG turn WebP and AVIF into files every viewer opens; JPG loses a little.</span></div><div class="ctl"><div class="seg"><button class="on">Original</button><button>PNG</button><button>JPG</button></div></div></div>
+            <div class="srow"><div class="txt"><b>Page link and title in images</b><span class="sub">Written into the image file’s details. The picture itself is untouched.</span></div><div class="ctl"><button class="tg on"></button></div></div>
+          </div>
+
+          <div class="group" id="g-rec"><h3>Recording</h3>
+            <div class="srow"><div class="txt"><b>Default output size</b></div><div class="ctl"><select class="select" data-sel="rec.size"><option value="source">Same as source</option><option value="auto">Auto (1080p+)</option><option value="2160">2160p</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></div></div>
+            <div class="srow"><div class="txt"><b>Record sound</b></div><div class="ctl"><button class="tg on" data-set="rec.sound"></button></div></div>
+            <div class="srow pc-only"><div class="txt"><b>Keep recording in background tabs</b><span class="sub">Needs one click on the RedDot icon per tab.</span></div><div class="ctl"><button class="tg on" data-set="rec.background"></button></div></div>
+            <div class="srow pc-only"><div class="txt"><b>Mute while recording</b><span class="sub">Only the tab goes quiet. The file keeps its sound either way.</span></div><div class="ctl"><div class="seg" data-seg="rec.mute"><button data-v="off">Off</button><button data-v="bg" class="on">In the background</button><button data-v="all">Always</button></div></div></div>
+            <div class="srow pc-only"><div class="txt"><b>After a recording, a tab muted with the dock's button</b><span class="sub">The speaker in the dock's title bar and the pill.</span></div><div class="ctl"><div class="seg" data-seg="rec.handMute"><button data-v="keep" class="on">Stays muted</button><button data-v="unmute">Unmutes</button></div></div></div>
+            <div class="srow ph-only"><div class="txt"><b>Recording in the background</b><span class="sub">On a phone, a recording pauses while its tab isn't in front, and when you leave the browser. Phone browsers don't let extensions keep it going.</span></div></div>
+          </div>
+
+          <div class="group pc-only" id="g-call"><h3>Calls</h3>
+            <div class="srow"><div class="txt"><b>Show RedDot when a call starts</b><span class="sub">As the small pill at the side. Classes, meetings, group and 1-to-1 calls.</span></div><div class="ctl"><button class="tg on" data-set="call.notice"></button></div></div>
+            <div class="srow"><div class="txt"><b>Keep RedDot out of the video</b><span class="sub">While a call records the dock hides instead of shrinking to the pill. The RedDot icon (REC) brings it back. Not in windows without a toolbar, like Messenger’s call window.</span></div><div class="ctl"><button class="tg" data-set="call.hide"></button></div></div>
+            <div class="srow"><div class="txt"><b>Follow a shared screen</b><span class="sub">On the whole call, it zooms in on a picture the call makes far bigger than the rest, like a shared screen, and back out when it ends.</span></div><div class="ctl"><button class="tg on" data-set="call.follow"></button></div></div>
+            <div class="srow"><div class="txt"><b>Record my mic</b><span class="sub" id="micSub">It keeps hearing you while the call has you muted.</span></div><div class="ctl"><button class="tg" id="callMic"></button></div></div>
+            <div class="srow"><div class="txt"><b>Save calls to</b><span class="fpath"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"></path></svg><span id="cpathT">Downloads › RedDot</span></span><span class="sub" id="cpathSub">The same place as everything else, unless you pick another folder. A long call is a big file.</span></div><div class="ctl"><button class="btn small" id="allowCalls" hidden="">Allow again</button><button class="btn small" id="chooseCalls">Change</button><button class="icon" id="resetCalls" title="Back to where everything else goes" hidden=""><svg width="12" height="12" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"></path></svg></button></div></div>
+            <div class="srow"><div class="txt"><b>Recording law for</b><span class="sub">Guessed from this computer’s time zone, which can be wrong.</span></div><div class="ctl"><select class="select" id="callCountry"><option>Australia</option><option>Canada</option><option>Czech Republic</option><option>Denmark</option><option>Finland</option><option>Germany</option><option>India</option><option>Ireland</option><option>Italy</option><option>Latvia</option><option>Netherlands</option><option>New Zealand</option><option>Philippines</option><option>Poland</option><option>Romania</option><option>South Korea</option><option>Sweden</option><option>Taiwan</option><option>Turkey</option><option>United Kingdom</option><option>United States</option><option>Another country</option></select></div></div>
+          </div>
+
+          <div class="group" id="g-dock"><h3>Dock</h3>
+            <div class="srow"><div class="txt"><b>Open by itself when a page plays a video</b></div><div class="ctl"><button class="tg" data-set="dock.autoOpen"></button></div></div>
+            <div class="srow"><div class="txt"><b>Start minimised</b><span class="sub">Opens as the pill.</span></div><div class="ctl"><button class="tg" data-set="dock.startMin"></button></div></div>
+            <div class="srow"><div class="txt"><b>Show direct copies</b></div><div class="ctl"><button class="tg on" data-set="dock.direct"></button></div></div>
+            <div class="srow"><div class="txt"><b>Playback controls on cards</b><span class="sub">A seek bar and Controls on every video’s card. Off: the bar only shows what is recorded.</span></div><div class="ctl"><button class="tg on" data-set="dock.seek"></button></div></div>
+            <div class="srow"><div class="txt"><b>Animations</b><span class="sub">Full by default. If your system asks for less motion, Full plays as Reduced.</span></div><div class="ctl"><div class="seg" data-seg="dock.motion"><button data-v="full" class="on">Full</button><button data-v="reduced">Reduced</button><button data-v="off">Off</button></div></div></div>
+            <div class="srow"><div class="txt"><b>Window position</b><span class="sub">Remembered on every site.</span></div><div class="ctl"><button class="btn small" id="resetPos">Put it back</button></div></div>
+          </div>
+
+          <div class="group" id="g-hover"><h3>Hover tool</h3>
+            <div class="srow"><div class="txt"><b>Hold a caught preview</b><span class="sub">Keeps it playing after your pointer leaves (or your finger lifts).</span></div><div class="ctl"><button class="tg on" data-set="hover.hold"></button></div></div>
+            <div class="srow"><div class="txt"><b>Record previews as soon as they play</b></div><div class="ctl"><button class="tg on" data-set="hover.auto"></button></div></div>
+            <div class="srow pc-only"><div class="txt"><b>Grab the video under the pointer</b><span class="sub">Direct copy if there is one, otherwise records it.</span></div><div class="ctl"><span class="kbd" data-key="grab">Alt+Shift+D</span><button class="btn small" data-act="keys">Change…</button></div></div>
+            <div class="srow pc-only"><div class="txt"><b>Turn hover mode on or off</b></div><div class="ctl"><span class="kbd" data-key="hover-mode">Alt+Shift+H</span><button class="btn small" data-act="keys">Change…</button></div></div>
+            <div class="srow pc-only"><div class="txt"><b>Open the dock</b></div><div class="ctl"><span class="kbd none" data-key="_execute_action">Not set</span><button class="btn small" data-act="keys">Change…</button></div></div>
+            <div class="srow ph-only"><div class="txt"><b>On a phone</b><span class="sub">Press and hold a preview to play and catch it. Hold time 0.45 s.</span></div></div>
+          </div>
+
+          <div class="group" id="g-store"><h3>Storage &amp; history</h3>
+            <div class="srow"><div class="txt"><b>Keep a history of saves</b></div><div class="ctl"><button class="tg on" data-set="store.history"></button></div></div>
+            <div class="srow"><div class="txt"><b>Delete unfinished recordings after</b></div><div class="ctl"><select class="select narrow" data-sel="store.keepDays" data-num=""><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="0">Never</option></select></div></div>
+            <div class="srow"><div class="txt"><b>Space used</b><div class="space" id="space"><i class="sp-rec" style="width: 99.9991%;"></i><i class="sp-hist" style="width: 0.0009339%;"></i></div><span class="sub" id="spaceT">209 KB recordings (0 unfinished) · 1 KB history</span></div><div class="ctl"><button class="btn small" id="clearUnf">Clear unfinished</button><button class="btn small" id="clearHist">Clear history</button></div></div>
+          </div>
+
+          <div class="group" id="g-look"><h3>Appearance</h3><div class="gsub">Changes apply at once, here and in every open dock.</div>
+            <div class="srow"><div class="txt"><b>Theme</b></div><div class="ctl"><div class="seg" data-seg="look.theme"><button data-v="dark" class="on">Dark</button><button data-v="light">Light</button><button data-v="system">System</button></div></div></div>
+            <div class="srow"><div class="txt"><b>Palette</b><span class="sub">The accent: highlight, focus, toggles, progress. Recording red never changes.</span></div><div class="ctl"><div class="sws" id="sws"><span class="swc"><button class="sw on" data-p="sight" title="Sight" style="--sw:#34e3c8" data-light="#0b9c86"></button><span class="swl">Sight</span></span><span class="swc"><button class="sw" data-p="ember" title="Ember" style="--sw:#ff8a3d" data-light="#c25410"></button><span class="swl">Ember</span></span><span class="swc"><button class="sw" data-p="violet" title="Violet" style="--sw:#a78bfa" data-light="#6b4ad6"></button><span class="swl">Violet</span></span><span class="swc"><button class="sw" data-p="ocean" title="Ocean" style="--sw:#5aa9ff" data-light="#1d6ccf"></button><span class="swl">Ocean</span></span><span class="swc"><button class="sw" data-p="rose" title="Rose" style="--sw:#ff5c8a" data-light="#cc2a5b"></button><span class="swl">Rose</span></span><span class="swc"><button class="sw custom" data-p="own" title="Your colour"></button><span class="swl">Yours</span></span></div><input type="color" id="ownCol" tabindex="-1"></div></div>
+            <div class="lookrow">
+              <div class="prev" id="hlPrev" title="Preview"><div style="position: absolute; inset: 0px;"></div></div>
+              <div class="lookctl">
+                <div class="srow first"><div class="txt"><b>Highlight style</b></div><div class="ctl"><div class="seg" data-seg="hl.style"><button data-v="sight" class="on">Sight</button><button data-v="ring">Glow ring</button><button data-v="frame">Frame</button></div></div></div>
+                <div class="srow"><div class="txt"><b>Highlight animation</b><span class="sub">Works with every style. The preview replays every few seconds.</span></div><div class="ctl"><div class="seg" data-seg="hl.anim"><button data-v="lock" class="on">Lock on</button><button data-v="sweep">Sweep</button><button data-v="pulse">Pulse</button><button data-v="none">None</button></div></div></div>
+                <div class="srow"><div class="txt"><b>Highlight colour</b></div><div class="ctl"><div class="seg" data-seg="hl.col"><button data-v="accent" class="on">Palette</button><button data-v="own">Own colour</button></div><input type="color" id="hlOwn" class="colin" hidden=""></div></div>
+                <div class="srow"><div class="txt"><b>Dashed outline</b><span class="sub">The yellow dashed frame inside the sight.</span></div><div class="ctl"><button class="tg on" data-set="hl.dash"></button></div></div>
+                <div class="srow"><div class="txt"><b>Thickness</b></div><div class="ctl"><input type="range" id="hlThick" min="2" max="5" step="1"></div></div>
+                <div class="srow"><div class="txt"><b>Clicking the highlight</b><span class="sub">Picks the video in the dock; or lets clicks through to the page.</span></div><div class="ctl"><div class="seg" data-seg="hl.click"><button data-v="pick" class="on">Picks the video</button><button data-v="pass">Clicks through</button></div></div></div>
+                <div class="srow"><div class="txt"><b>Dim the rest of the page</b></div><div class="ctl"><button class="tg" data-set="hl.dim"></button></div></div>
+              </div>
+            </div>
+            <div class="srow"><div class="txt"><b>Dock size</b></div><div class="ctl"><div class="seg" data-seg="dock.size"><button data-v="compact">Compact</button><button data-v="normal" class="on">Normal</button><button data-v="large">Large</button></div></div></div>
+            <div class="srow"><div class="txt"><b>Dock surface</b><span class="sub">Glass lets the page show through, blurred.</span></div><div class="ctl"><div class="seg" data-seg="dock.surf"><button data-v="glass" class="on">Glass</button><button data-v="solid">Solid</button></div></div></div>
+            <div class="srow"><div class="txt"><b>Corners</b></div><div class="ctl"><div class="seg" data-seg="dock.corn" data-num=""><button data-v="6">Square</button><button data-v="14" class="on">Soft</button><button data-v="22">Round</button></div></div></div>
+          </div>
+
+          <div class="group" id="g-priv"><h3>Private windows</h3>
+            <div class="srow"><div class="txt"><b>Allowed in private windows</b><span class="sub">The browser decides this, not RedDot. Without it the icon does nothing in a private window.</span></div><div class="ctl"><span class="pill held" id="privPill">NOT ALLOWED</span><button class="btn small" data-act="details">Open RedDot's details</button></div></div>
+            <div class="warnrow" id="privWarn"><span>Turn on <b>Allow in private</b> (Vivaldi, Chrome, Brave) or <b>Allow in InPrivate</b> (Edge) on RedDot's details page. A reinstall or a new folder switches it off again.</span></div>
+          </div>
+
+          <div class="group" id="g-about"><h3>About</h3>
+            <div id="about" class="sig-about sig-derive">
+      <div class="sig-wrap"><div class="sig-card"><svg class="sig-wm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18V6l12 12V6"></path><path d="M4.5 20.4c5-1.6 11-2.2 15 .2"></path></svg>
+        <div class="sig-hd"><span class="sig-appicon"><svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="7.2" fill="none" stroke="var(--sig-fg2)" stroke-width="1.6"></circle><circle cx="10" cy="10" r="3.3" fill="var(--c-rec)"></circle></svg></span><span class="sig-by">BUILT BY</span></div>
+        <span class="sig-name" title="">niccc2007</span>
+        <svg class="sig-flo" width="210" height="14" viewBox="0 0 210 14" aria-hidden="true">
+      <defs><linearGradient id="sig-flo-1" gradientUnits="userSpaceOnUse" x1="0" y1="7" x2="210" y2="7">
+        <stop offset="0" stop-color="currentColor"></stop><stop offset=".34" stop-color="currentColor" stop-opacity=".62"></stop>
+        <stop offset=".72" stop-color="currentColor" stop-opacity=".16"></stop><stop offset="1" stop-color="currentColor" stop-opacity="0"></stop></linearGradient></defs>
+      <line x1="0" y1="7" x2="210" y2="7" stroke="url(#sig-flo-1)" stroke-width="1.6" stroke-linecap="round"></line>
+      <line x1=".8" y1="3" x2=".8" y2="11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></line>
+      <path d="M50.4 2.5999999999999996L54.8 7 50.4 11.4 46 7z" fill="currentColor"></path><circle cx="29.4" cy="7" r="1.6" fill="currentColor" fill-opacity="0.85"></circle><circle cx="71.4" cy="7" r="1.6" fill="currentColor" fill-opacity="0.85"></circle><circle cx="105.0" cy="7" r="1.6" fill="currentColor" fill-opacity="0.5"></circle><circle cx="132.3" cy="7" r="1.6" fill="currentColor" fill-opacity="0.32"></circle><circle cx="155.4" cy="7" r="1.6" fill="currentColor" fill-opacity="0.18"></circle></svg>
+        <p class="sig-desc">Records the videos a page plays, from inside the page, following each video's own timeline. Save all of it or just a part. Open source, GPL-3.0, no ads, no accounts, no paywalls.</p>
+      </div></div><p class="about-note">Save only what you're allowed to. RedDot doesn't break DRM.</p>
+      <div class="sig-label">Project</div>
+      <button type="button" class="sig-row sig-support" data-sig-url="https://ko-fi.com/thethirdy2007"><svg class="sig-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-9.4A4.1 4.1 0 0 1 12 8a4.1 4.1 0 0 1 7.5 2.6c0 4.8-7.5 9.4-7.5 9.4z"></path></svg><span class="sig-tx"><span class="sig-tt">Support RedDot</span><span class="sig-body">Free and open source, always. Nothing is locked — Any value helps especially for a student like me. You could help my daily: Public transportation, food, and school supplies/materials.</span><span class="sig-link">ko-fi.com/thethirdy2007</span></span></button>
+      <button type="button" class="sig-row" data-sig-url="https://github.com/uukjtisa/reddot/issues/new/choose"><svg class="sig-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5 21 19.5H3z"></path><path d="M12 10v4.4M12 17v.01"></path></svg><span class="sig-tx"><span class="sig-tt">Report a problem</span><span class="sig-st">Or suggest something. On GitHub, so it needs a GitHub account</span></span><span class="sig-go" aria-hidden="true">↗</span></button>
+      <button type="button" class="sig-row" data-sig-url="https://github.com/uukjtisa/reddot"><svg class="sig-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 8-4 4 4 4M15 8l4 4-4 4"></path></svg><span class="sig-tx"><span class="sig-tt">Source</span><span class="sig-st">github.com/uukjtisa/reddot</span></span><span class="sig-go" aria-hidden="true">↗</span></button>
+      <button type="button" class="sig-row" data-sig-url="https://www.gnu.org/licenses/gpl-3.0.html"><svg class="sig-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg><span class="sig-tx"><span class="sig-tt">Licence</span><span class="sig-st">GNU General Public License v3.0</span></span><span class="sig-go" aria-hidden="true">↗</span></button>
+      <button type="button" class="sig-row" data-sig-url="https://github.com/uukjtisa/trawl"><svg class="sig-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"></path></svg><span class="sig-tx"><span class="sig-tt">Trawl</span><span class="sig-st">A recommended multi-platform media downloader</span></span><span class="sig-go" aria-hidden="true">↗</span></button>
+      <div class="sig-label">Built on</div>
+      <div class="sig-credits"><div class="sig-cr"><span class="sig-tx"><b>mediabunny 1.66.7</b><span>writes the MP4, vendored unmodified</span></span><span class="sig-lic">MPL-2.0</span></div><div class="sig-cr"><span class="sig-tx"><b>Fraunces</b><span>the name on the card</span></span><span class="sig-lic">OFL-1.1</span></div></div>
+      <div class="sig-label">Version</div>
+      <div class="sig-version"><button type="button" class="sig-row" data-sig-version=""><svg class="sig-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0"></path><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"></path></svg><span class="sig-tx"><span class="sig-tt">v1.3.0 · niccc2007</span><span class="sig-st">Check for updates</span></span></button><label class="updauto"><button class="tg on" data-set="upd.auto"></button>Check once a day (asks GitHub for the latest release)</label></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- phone: the same four tabs, evenly spaced -->
+  <nav class="pnav" id="pnav">
+    <button data-tab="now"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"></circle><circle cx="8" cy="8" r="2.2" fill="currentColor"></circle></svg></span>Active<span class="bd" id="bNow" hidden="">0</span></button>
+    <button data-tab="unf"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 4v4l2.5 1.5"></path><circle cx="8" cy="8" r="6"></circle></svg></span>Unfinished<span class="bd" id="bUnf" hidden="">0</span></button>
+    <button data-tab="hist"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"></rect><path d="M6.5 6.2v3.6L9.6 8z" fill="currentColor"></path></svg></span>History</button>
+    <button data-tab="set" class="on"><span class="ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.3"></circle><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"></path></svg></span>Settings</button>
+  </nav>
+</div>
+<div class="pop-layer" id="popLayer"></div>
+<div class="toast" id="toast"><i></i><span></span></div>
+
+
+
+
+<div id="mt"><b>Mock: Settings</b><span>Pink = new; the rest is the real v1.3.0 hub.</span><a href="universal-media.html">← the dock</a><label><input type="checkbox" id="showNew" checked> Outline new</label></div>
+<script>
+document.getElementById('showNew').addEventListener('change', (e) => document.body.classList.toggle('shownew', e.target.checked));
+document.querySelectorAll('.tg').forEach((b) => b.addEventListener('click', () => b.classList.toggle('on')));
+document.querySelectorAll('.seg').forEach((s) => s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; s.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }));
+document.querySelectorAll('#snav button').forEach((b) => b.addEventListener('click', () => document.getElementById(b.dataset.go)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
+setTimeout(() => document.getElementById('g-save')?.scrollIntoView({ block: 'start' }), 50);
+</script>
+</body></html>

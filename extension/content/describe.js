@@ -2,12 +2,16 @@
 // What the agent knows about each <video> on the page: where it is, how much
 // of it is on screen, a name a person recognises, the clip's own address,
 // a thumbnail and a picture fingerprint. The dock builds its cards from this.
+// Players with sound and no picture (<audio>, `new Audio()`, a <video> with
+// no picture track) are described too, with audio: true, the page's player
+// details (title, artist, album) and its cover.
 
 import { videoKey, dHash } from '../kit/names.js';
 import { CLIP_PATH, classify } from '../kit/shapes.js';
 import { idTokens, mediaId } from '../kit/media-id.js';
 import { tokens } from '../kit/tokens.js';
 import { siteName, siteTitle, stripSite } from './site-names.js';
+import { quietedByUs } from './quieted.js';
 
 const ids = new WeakMap();
 let nextId = 1;
@@ -16,22 +20,63 @@ export const idOf = (v) => {
   return ids.get(v);
 };
 
-export function allVideos() {
-  const out = [...document.querySelectorAll('video')];
+// One walk of the page (and its shadow roots) finds both kinds of player;
+// what it found is kept until the next task, since one tick asks for videos
+// and sound in turn.
+let found = null;
+function players() {
+  if (found) return found;
+  const video = [...document.querySelectorAll('video')];
+  const audio = [...document.querySelectorAll('audio')];
   const walk = (root) => {
     for (const el of root.querySelectorAll('*')) {
       if (el.shadowRoot) {
-        out.push(...el.shadowRoot.querySelectorAll('video'));
+        video.push(...el.shadowRoot.querySelectorAll('video'));
+        audio.push(...el.shadowRoot.querySelectorAll('audio'));
         walk(el.shadowRoot);
       }
     }
   };
   walk(document);
+  found = { video, audio };
+  setTimeout(() => (found = null), 0);
+  return found;
+}
+
+export const allVideos = () => [...players().video];
+
+// Sound players: <audio> on the page (shadow roots too), and the ones that
+// play without ever being added to it (media-page.js hands those over).
+const offPage = new Set(); // WeakRef<HTMLMediaElement>
+document.addEventListener(
+  'reddot-media!',
+  (e) => {
+    const el = e.relatedTarget;
+    if (el instanceof HTMLMediaElement && ![...offPage].some((r) => r.deref() === el)) offPage.add(new WeakRef(el));
+  },
+  true,
+);
+document.dispatchEvent(new CustomEvent('reddot-media?'));
+
+export function allAudio() {
+  const out = [...players().audio];
+  for (const r of offPage) {
+    const el = r.deref();
+    if (!el) offPage.delete(r);
+    else if (!el.isConnected && !out.includes(el)) out.push(el);
+  }
   return out;
 }
 
+// Every player RedDot can make a card of: videos first, then sound.
+export const allMedia = () => [...allVideos(), ...allAudio()];
+
+// Sound with no picture: an <audio>, or a <video> whose stream has no
+// picture track (its size is known once its details have loaded).
+export const isAudio = (v) => v instanceof HTMLAudioElement || (v.readyState >= 1 && !v.videoWidth && !!v.currentSrc);
+
 export function findVideo(id) {
-  return allVideos().find((v) => idOf(v) === id) || null;
+  return allMedia().find((v) => idOf(v) === id) || null;
 }
 
 // ------------------------------------------------------------ geometry
@@ -95,7 +140,25 @@ export function seenAt(v) {
 // generic search: the player's own label, then the nearest heading or
 // caption, then the page's title.
 export function nameInfo(v) {
+  if (isAudio(v)) {
+    const meta = playerMeta(v);
+    if (meta?.title && named(meta.title)) return { name: clean(meta.title), who: '', from: 'player' };
+    const own = genericName(v);
+    if (own.name) return { ...own, who: '' };
+    const title = stripSite(document.title);
+    return { name: named(title) && !siteTitle(title, location) ? title : '', who: '', from: 'page' };
+  }
   const site = siteName(v, v === mainVideo);
+  // What the page's own player says is playing (media keys) names the video
+  // heard best: on a music site the page's title is the site's ("Into It |
+  // YouTube Music"), and the track is "Into It". It names the page's main
+  // video, muted or not (the viewer's mute, or Max filling a catch, once
+  // made the name fall back to "YouTube Music" for the whole save), and any
+  // other video only while it plays with sound: the page's one title is not
+  // a muted feed preview's.
+  const meta = playerMeta(v);
+  const heard = v === mainVideo || (!v.paused && (!v.muted || quietedByUs.has(v)));
+  if (meta?.title && named(meta.title) && heard) return { name: clean(meta.title), who: site?.who || '', from: 'player' };
   if (site?.name && named(site.name)) return { name: site.name, who: site.who || '', from: 'site' };
   return { ...genericName(v), who: site?.who || '' };
 }
@@ -226,7 +289,7 @@ let shape = 'single';
 // page's shape; checking an element against a stored recording passes the
 // recording's own flag, so a page that changes shape mid-recording (a feed
 // loading more players) cannot make a healthy recording look like another clip.
-export function keyOf(v, { reel = shape === 'reel' || shape === 'feed' } = {}) {
+export function keyOf(v, { reel = shape === 'reel' || shape === 'feed' || isAudio(v) } = {}) {
   return videoKey(location.href, v.duration, { src: v.currentSrc, link: linkOf(v), reel });
 }
 
@@ -246,6 +309,15 @@ function thumbSig(v) {
 // sites that forbid reading their pixels fall back to the poster; with
 // neither, the dock may crop one from a screenshot of the tab.
 function takeThumb(v, id) {
+  if (isAudio(v)) {
+    const url = coverOf(v);
+    const sig = `cover|${url || ''}`;
+    const have = thumbs.get(id);
+    if (have && have.sig === sig) return have;
+    const entry = { sig, url, kind: url ? 'cover' : 'none' };
+    thumbs.set(id, entry);
+    return entry;
+  }
   const sig = thumbSig(v);
   const have = thumbs.get(id);
   if (have && have.sig === sig) return have;
@@ -293,6 +365,69 @@ export function thumbsFor(idList) {
 
 export function thumbNow(v) {
   return takeThumb(v, idOf(v))?.url || null;
+}
+
+// ------------------------------------------------------------ player details
+
+// What the page tells the browser about what is playing, for the lock screen
+// and media keys (Media Session): title, artist, album, cover. It is one for
+// the whole page, so it belongs to the sound that is playing (or the only
+// sound player there is), and to the main video for its uploader.
+let lastSounding = null;
+
+let soundNow = null; // the sound players of the last look over the page
+function playerMeta(v) {
+  let m = null;
+  try {
+    m = navigator.mediaSession?.metadata || null;
+  } catch {
+    m = null;
+  }
+  if (!m) return null;
+  if (!v.paused) lastSounding = v;
+  const sound = (soundNow || allAudio()).filter((x) => x.currentSrc);
+  const mine = !v.paused || v === lastSounding || (sound.length === 1 && sound[0] === v) || (!isAudio(v) && v === mainVideo);
+  if (!mine) return null;
+  const art = [...(m.artwork || [])]
+    .map((a) => ({ src: a.src, size: Math.max(0, ...String(a.sizes || '').split(/\s+/).map((x) => Number(x.split(/x/i)[0]) || 0)) }))
+    .sort((a, b) => b.size - a.size)[0];
+  let cover = '';
+  try {
+    cover = art?.src ? new URL(art.src, location.href).href : '';
+  } catch {
+    cover = '';
+  }
+  return { title: m.title || '', artist: m.artist || '', album: m.album || '', cover };
+}
+
+// What a saved file is tagged with (Settings, Audio & images): who made it,
+// the album, the cover's address. Empty strings when the page doesn't say.
+export function soundInfo(v) {
+  const meta = playerMeta(v);
+  const sound = isAudio(v);
+  // A video's maker: what its player says (YouTube's names the channel), else
+  // the uploader the page shows.
+  const artist = meta?.artist || (sound ? '' : nameInfo(v).who || '');
+  return { artist, album: meta?.album || '', cover: sound ? coverOf(v) || '' : meta?.cover || '' };
+}
+
+// A cover for a sound player: the player's own, else the page's preview picture.
+function coverOf(v) {
+  const meta = playerMeta(v);
+  if (meta?.cover) return meta.cover;
+  const og = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]')?.content;
+  try {
+    return og ? new URL(og, location.href).href : null;
+  } catch {
+    return null;
+  }
+}
+
+// How long it has played so far, in its own seconds.
+function playedFor(v) {
+  let n = 0;
+  for (let i = 0; i < v.played.length; i++) n += v.played.end(i) - v.played.start(i);
+  return Math.round(n * 10) / 10;
 }
 
 // ------------------------------------------------------------ fingerprint
@@ -387,13 +522,22 @@ export function describeAll(recordingOf) {
     }
   });
   mainVideo = window === window.top ? best : null;
-  const out = list.map((v, i) => {
-    const r = rects[i];
+  soundNow = allAudio();
+  const all = [...list, ...soundNow];
+  const out = all.map((v, i) => {
+    const r = rects[i] || v.getBoundingClientRect();
     const src = v.currentSrc || '';
     const id = idOf(v);
     const thumb = takeThumb(v, id);
+    const audio = isAudio(v);
+    const meta = playerMeta(v);
     return {
       id,
+      audio,
+      played: playedFor(v),
+      artist: meta?.artist || '',
+      album: meta?.album || '',
+      cover: audio ? thumb?.url || null : meta?.cover || null,
       width: v.videoWidth,
       height: v.videoHeight,
       area: Math.max(0, r.width) * Math.max(0, r.height),
@@ -423,6 +567,6 @@ export function describeAll(recordingOf) {
     };
   });
   shape = classify(out, location.href);
-  for (const d of out) d.key = keyOf(list.find((v) => idOf(v) === d.id));
+  for (const d of out) d.key = keyOf(all.find((v) => idOf(v) === d.id));
   return { videos: out, shape };
 }
