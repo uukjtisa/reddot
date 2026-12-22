@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { noteLinks, linkList, shortUrl } from '../../extension/kit/links.js';
+import { noteLinks, linkList, shortUrl, savedFrom } from '../../extension/kit/links.js';
 
 test('a feed scrolled into keeps the start, follows the page, and names the video', () => {
   let l = noteLinks(null, { start: 'https://x.com/bo/status/123', page: 'https://x.com/bo/status/123', video: 'https://x.com/bo/status/123' });
@@ -34,4 +34,12 @@ test('at most five, each address once (trailing slash and fragment ignored)', ()
   assert.equal(list.length, 4);
   assert.equal(new Set(list.map((x) => x.url.replace(/[#/].*$/, ''))).size >= 1, true);
   assert.equal(shortUrl('https://www.s.com/feed/'), 's.com/feed');
+});
+
+test('a copied video is remembered by the page, not by an embedded player on another site', () => {
+  assert.equal(savedFrom('https://site.example/v/1', 'https://cdn.host.net/e/abc'), 'https://site.example/v/1');
+  assert.equal(savedFrom('https://www.site.example/feed', 'https://site.example/v/1'), 'https://site.example/v/1');
+  assert.equal(savedFrom('https://site.example/', 'https://player.site.example/e/1'), 'https://player.site.example/e/1');
+  assert.equal(savedFrom('chrome://newtab', 'https://site.example/v/1'), 'https://site.example/v/1');
+  assert.equal(savedFrom('', ''), null);
 });

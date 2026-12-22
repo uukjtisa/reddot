@@ -2269,6 +2269,29 @@ const scenarios = {
     return fastpath(env, '/stream.html?manifest=/media/hls/master.m3u8', /HLS 720p/, 16);
   },
 
+  // A copy started on one page and finished while another tab is in front: the
+  // history still names the page it was started on.
+  async savedfrom(env) {
+    const page = await env.ctx.newPage();
+    const from = `${env.base}/stream.html?manifest=/slow/hls/master.m3u8`;
+    await page.goto(from);
+    const dock = await activate(env, page);
+    await waitText(dock, '#dcTitle', /HLS 720p/, 20000);
+    const since = Date.now();
+    await press(dock, '#dcGo');
+    const other = await env.ctx.newPage();
+    await other.goto(`${env.base}/feed.html`);
+    await other.bringToFront();
+    await newDownload(env, since);
+    let link = null;
+    for (let i = 0; i < 40 && link == null; i++) {
+      link = await env.sw.evaluate(async () => (await chrome.storage.local.get('history')).history?.[0]?.link ?? null);
+      if (link == null) await new Promise((r) => setTimeout(r, 250));
+    }
+    expect(link === from, 'the page it was started on', { link });
+    return { link: link.replace(/^https?:\/\/[^/]+/, '') };
+  },
+
   // A slow direct copy (segments 1.5 s late): its percent never goes back
   // within a phase. The sink's live progress and the worker's stored copy
   // (kept a tenth at a time) both reach the dock, and the stored one flipped

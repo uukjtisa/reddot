@@ -64,6 +64,17 @@ export function linkList(links) {
   return out;
 }
 
+// The page a copied video is remembered by. The player's own address is used
+// only when it is on the tab's site: an embedded player's is just a video host.
+export function savedFrom(tabUrl, playerUrl) {
+  const tab = web(tabUrl);
+  const player = web(playerUrl);
+  if (!tab || !player) return tab || player;
+  const site = (u) => new URL(u).hostname.replace(/^www\./i, '').toLowerCase();
+  const [a, b] = [site(tab), site(player)];
+  return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`) ? player : tab;
+}
+
 // How an address reads in a narrow menu: no scheme, no "www.", no slash.
 export function shortUrl(u) {
   return String(u || '')

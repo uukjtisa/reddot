@@ -14,6 +14,7 @@ import { attached, broadcast, settle, ensureSink, sessionValue } from './state.j
 import { sendReferrer, dropRules } from './net.js';
 import { howToFetch } from './manifests.js';
 import { ENDED } from '../kit/processing.js';
+import { savedFrom } from '../kit/links.js';
 import { ROOM, ONE_FILE_MAX, HEAVY_PC, HEAVY_PHONE, SMALL, estimate, copyEstimate, plan, partsFor, cutTimes, partRanges } from '../kit/room.js';
 
 const JOB_KEEP_MS = 10 * 60 * 1000;
@@ -369,13 +370,16 @@ export async function dropJob(jobId) {
 // file: the file's name as the dock shows it (Settings > File name).
 // tags: what the page's player says (artist, album, cover); output: 'mp3'
 // or 'audio' for a sound copy (the card's Output), null for the setting.
-export async function startFastpath(candidate, { title, file = '', tabId = null, duration = null, referrer = '', sound = false, thumb = '', tags = null, output = null } = {}) {
+export async function startFastpath(candidate, { title, file = '', tabId = null, duration = null, referrer = '', sound = false, thumb = '', tags = null, output = null, page = '' } = {}) {
+  // Where it was started, asked now: by the time the file is written the tab
+  // may show another page. A retry brings the page of the first try.
+  if (!page) page = savedFrom(tabId == null ? '' : (await chrome.tabs.get(tabId).catch(() => null))?.url, referrer) || '';
   const running = Object.values(await jobsNow()).find((j) => j.candKey === candidate.key && !ENDED.has(j.phase));
   if (running) return running.jobId;
   const jobId = crypto.randomUUID();
   const site = hostOf(referrer || candidate.url);
-  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', site, file, name: title || '', thumb, from: tabId };
-  const again = { candidate, title, file, tabId, duration, referrer, sound, thumb, tags, output };
+  const base = { sessionId: null, direct: true, kind: 'direct', title, tabId, duration: duration ?? candidate.duration ?? null, candKey: candidate.key, label: candidate.label || '', site, file, name: title || '', thumb, from: tabId, page };
+  const again = { candidate, title, file, tabId, duration, referrer, sound, thumb, tags, output, page };
   await setJob(jobId, { ...base, phase: 'downloading', pct: 0, started: Date.now(), again });
   // RedDot fetches a plain file itself. A browser download can't name the page
   // it comes from, and what it gets then is the site's error page, saved as a
@@ -669,6 +673,8 @@ async function remember(job, s, path, bytes) {
   const set = await getSettings();
   if (!set.store.history) return;
   const { history = [] } = await chrome.storage.local.get('history');
+  // The sink's answer names the file, not the page: that is on the job's row.
+  const row = (await jobsNow())[job.jobId] || {};
   history.unshift({
     id: job.jobId,
     at: Date.now(),
@@ -684,8 +690,8 @@ async function remember(job, s, path, bytes) {
     folder: !!job.folder,
     downloadId: job.downloadId ?? null,
     sessionId: s && !job.part && s.state !== 'recording' ? s.id : null,
-    link: s?.link || s?.key?.url || job.referrer || null,
-    host: s?.key?.host || job.site || null,
+    link: s?.link || s?.key?.url || row.page || job.referrer || row.referrer || null,
+    host: s?.key?.host || job.site || row.site || null,
     thumb: s?.thumb || null,
   });
   await chrome.storage.local.set({ history: history.slice(0, HISTORY_MAX) });
