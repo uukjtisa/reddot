@@ -25,6 +25,7 @@ import {
 } from '../vendor/mediabunny/mediabunny.min.mjs';
 import { BlobWriter } from '../kit/blob-writer.js';
 import { fromB64 } from '../kit/b64.js';
+import { soundConfig } from '../kit/sound-config.js';
 import { readChunks } from '../background/store.js';
 import { Timeline, SOUND_RUNS } from '../content/timeline.js';
 
@@ -32,7 +33,6 @@ const MIN_DUR = 1e-4;
 const SOUND_PAGE = 2000;
 
 const videoConfig = (v) => ({ codec: v.codec, codedWidth: v.codedWidth, codedHeight: v.codedHeight, ...(v.description ? { description: fromB64(v.description) } : {}) });
-const audioConfig = (a) => ({ codec: a.codec, sampleRate: a.sampleRate, numberOfChannels: a.numberOfChannels, ...(a.description ? { description: fromB64(a.description) } : {}) });
 
 export async function muxCaught(session, { onProgress, signal, range = null, tags = null } = {}) {
   const timeline = new Timeline(session);
@@ -128,7 +128,7 @@ class CopiedVideo {
 
 class CopiedSound {
   constructor(cfg) {
-    this.cfg = audioConfig(cfg);
+    this.cfg = soundConfig(cfg);
     this.source = new EncodedAudioPacketSource(cfg.mb);
     this.first = true;
   }
@@ -221,7 +221,7 @@ class RemadeSound extends Remade {
       await this.finish();
       this.cfg = cfg;
       this.dec = new AudioDecoder({ output: (a) => this.out.push(a), error: (e) => (this.error = e) });
-      this.dec.configure(audioConfig(cfg));
+      this.dec.configure(soundConfig(cfg));
     }
     this.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(t * 1e6), duration: Math.round((c.d || 0.02) * 1e6), data: c.data }));
     await this.settle(this.write, 40);

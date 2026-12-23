@@ -11,6 +11,7 @@ import {
   EncodedPacketSink,
 } from '../vendor/mediabunny/mediabunny.min.mjs';
 import { BlobWriter } from './blob-writer.js';
+import { trueSound } from './sound-config.js';
 
 // tracks: InputTrack[] (one video, optionally one audio). Returns a Blob.
 export async function remuxToMp4(tracks, { onProgress, duration } = {}) {
@@ -23,7 +24,7 @@ export async function remuxToMp4(tracks, { onProgress, duration } = {}) {
     const source = track.type === 'video' ? new EncodedVideoPacketSource(codec) : new EncodedAudioPacketSource(codec);
     if (track.type === 'video') output.addVideoTrack(source);
     else output.addAudioTrack(source);
-    lanes.push({ track, source, config: await track.getDecoderConfig(), iter: new EncodedPacketSink(track).packets(), head: null, first: true });
+    lanes.push({ track, source, config: trueSound(await track.getDecoderConfig()), iter: new EncodedPacketSink(track).packets(), head: null, first: true });
   }
   await output.start();
 

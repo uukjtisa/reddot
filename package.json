@@ -1,6 +1,6 @@
 {
   "name": "reddot",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "private": true,
   "type": "module",
   "description": "A universal media downloader for Chromium browsers (Manifest V3): records or copies the videos and sound a page plays, from inside the page, and saves its images at full size.",
